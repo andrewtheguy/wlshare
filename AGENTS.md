@@ -91,9 +91,8 @@
   `scripts/build-debs.sh` for wlshare and `scripts/build-sway-debs.sh` for the
   wlroots, Sway and labwc the APT repository serves, never on the host.
 - Rust is kept as `cargo fmt` formats it under `rustfmt.toml`, and CI checks
-  it. For codex only no `cargo fmt`: when it does git diff, it gets stuck
-  after cargo fmt. Use `anyhow` for application errors and `thiserror` for
-  typed protocol errors.
+  it. Use `anyhow` for application errors and `thiserror` for typed protocol
+  errors.
 - Translate the READMEs' Simplified (`zh-CN`) and Traditional (`zh-TW`)
   Chinese each from the English, never one by converting the other's
   characters: their technical terms differ (网关/閘道, 配置/設定,
