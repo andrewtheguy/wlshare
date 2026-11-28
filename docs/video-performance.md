@@ -16,7 +16,9 @@ and the processor times measured before that day, libx264's on more than
 one thread, read low ([The clock](#the-clock)). What the hardware's encoder
 sends beside it is [The hardware beside libx264](#the-hardware-beside-libx264),
 and what the encoding agent's link costs is
-[The encoding agent's link](#the-encoding-agents-link).
+[The encoding agent's link](#the-encoding-agents-link). HEVC at 4:4:4
+from libx265 was measured against the progressive tiles and not taken
+([HEVC at 4:4:4 in software](#hevc-at-444-in-software)).
 
 **How.** lab1 (8 vCPUs of an AMD EPYC Rome, 4 cores with 2 threads each,
 16 GB), idle and alone, swap off, libx264 by `--libx264`, so the encoder had
@@ -389,6 +391,169 @@ again, for a frame of 12 to 73 KB at 1920x1080. Over the mixed session at
 206 KB, and the changes shown are as late as they were: 245 ms at the 95th
 percentile where 234. What a settle can add to a picture already at its
 quantizer is little, x264 dropping a residual that small.
+
+## HEVC at 4:4:4 in software
+
+Measured on 2026-11-28. The question was whether HEVC at 4:4:4 from a
+software encoder could be a picture of its own for text that is to stay
+crisp, where the progressive tiles are
+([Progressive tiles](tiles-performance.md#progressive-tiles)): libx265
+coding the shape hevc-wasm decodes in the page (4:4:4 at 8 bits, one slice,
+the rows a wavefront, I and P pictures, none of the tools it refuses),
+since a browser's own decoder takes HEVC only where its machine's does. It
+is not taken. libx265 costs nine times the progressive tiles' processor for
+a sixth more bytes, no setting or layout of it closes that, hevc-wasm's
+refusals are not what it costs, and the standard's screen-content extension
+is coded by libx265 only at its slowest and decoded by nothing. A run of
+2026-11-03 against libx264 (the artifacts' `bench/x265-444-20261103/`) had
+found the same order of cost at x265's own `ultrafast`.
+
+**How.** lab1 (the instance of 2026-11-28: four vCPUs of an AMD EPYC 9845,
+Zen 5, four cores of one thread, 8 GB), idle and alone, swap off. Debian
+trixie's `x265` 4.1 and `x264` 0.164 command lines over the twelve samples
+at 1920x1080 and 2880x1800@2 (browser, drag, terminal, uncover, video and
+window; 120 frames, uncover 48 and 49), each captured frame once, converted
+to BT.601 studio swing at 4:4:4. Two threads each, what the daemon gives
+libx264 on four; `zerolatency`, a constant QP 18 on every picture (the
+dial's 90), one keyframe, psy off, since with it x265 sets 4:4:4's chroma
+six coarser. Processor time is the process's user and system time a frame,
+reading the file included. The progressive tiles are `tiles-walk-sim` on a
+link of 100 Mbit/s over the same samples, each update's processor time and
+bytes summed. PSNR is over R, G and B: FFmpeg's of each decoded stream
+against the source, and for the tiles the simulator's own, so the two sit
+beside each other and are not one measure. One pass each. The runs, their
+scripts and the browser page are the artifacts' `bench/hevc-444-20261128/`.
+
+**The settings.** x265's `ultrafast` as it ships does not find a scroll:
+the browser at 1920x1080 is 271 KB and 102 ms of the processor a frame.
+With `--me umh --merange 128` it is 45 KB and 40 ms, and with
+`--min-cu-size 8`, `ultrafast`'s least block being 16x16, 26 KB and 41 ms
+at 48.4 dB of luma, where libx264 at 4:4:4 and the same QP sends 16 KB in
+6 ms at 51.7. Nothing else moves the processor: the transform's depth, the
+largest block, the merge candidates, the decision's level, the deblocking
+filter off and AVX-512 leave that sample between 38 and 61 ms. With every
+decision read back from a pass before (`--analysis-load` at its fullest),
+the same bytes cost 16 ms there and 12 on the terminal, which is the least
+any word of what did not change could leave. At 4:2:0 the same settings
+are 33 and 17 ms where 4:4:4 is 41 and 26, so it is not the chroma's. A
+coarser quantizer saves bytes and not the processor: at QP 24, 30 and 36
+the terminal is 25 ms at each and the browser 41 to 45, and only the video
+falls, from 105 to 88, 72 and 58.
+
+**Against the progressive tiles**, the whole of each sample, `ultrafast`
+with the wide search and the 8x8 block:
+
+| Sample | Tiles, ms | libx265, ms | | Tiles, KB | libx265, KB |
+|---|---:|---:|---:|---:|---:|
+| terminal-1920x1080 | 94 | 3,096 | 33× | 659 | 710 |
+| terminal-2880x1800@2 | 220 | 7,176 | 33× | 1,577 | 1,240 |
+| drag-1920x1080 | 170 | 3,396 | 20× | 284 | 153 |
+| drag-2880x1800@2 | 653 | 6,480 | 9.9× | 840 | 297 |
+| uncover-1920x1080 | 158 | 1,690 | 11× | 993 | 454 |
+| uncover-2880x1800@2 | 409 | 3,832 | 9.4× | 1,783 | 751 |
+| browser-1920x1080 | 750 | 4,920 | 6.6× | 3,180 | 3,123 |
+| browser-2880x1800@2 | 1,738 | 17,184 | 9.9× | 6,067 | 14,661 |
+| window-1920x1080 | 671 | 6,624 | 9.9× | 4,341 | 5,448 |
+| window-2880x1800@2 | 1,105 | 12,324 | 11× | 7,468 | 9,221 |
+| video-1920x1080 | 1,674 | 12,564 | 7.5× | 11,638 | 13,248 |
+| video-2880x1800@2 | 4,219 | 26,976 | 6.4× | 27,050 | 26,985 |
+| all twelve | 11.9 s | 106.3 s | 9.0× | 65.9 MB | 76.3 MB |
+
+libx265 holds 43 to 55 dB throughout, where the tiles show 36 to 42 while
+the desktop moves (47 on the terminal) and 42 to 49 at rest. On its two
+threads at 2880x1800 a frame of the browser takes 76 ms and one of the
+video 115, 13 and 9 frames a second. Against this libx264 at 4:2:0 over the
+same twelve it is 7.7 times the processor and 8% more bytes, 1.2 to 3.9 dB
+lower in luma on the terminal and the browser and level on the video and
+the windows.
+
+**Only what changed.** The cost follows the pixels handed over, so each
+1920x1080 sample was cut into streams of their own and each coded: one
+region, the box around what changed, begun again with an intra picture
+where a change falls outside it; and a fixed grid of 16 or 4 streams, a
+cell coded when a pixel of it changed.
+
+| The six at 1920x1080 | Processor | Bytes |
+|---|---:|---:|
+| Progressive tiles | 3.5 s | 21.1 MB |
+| libx265, the whole frame | 32.3 s | 23.1 MB |
+| one region | 48.1 s | 27.5 MB |
+| a grid of 4x4 | 42.5 s | 27.3 MB |
+| a grid of 2x2 | 39.0 s | 22.8 MB |
+
+Only the terminal gains, 3,096 ms to 1,190 on the 4x4 grid, 13 times the
+tiles' 94 still: libx265 is dear on the pixels that change, not only on
+those that do not. The drag and the uncover took 24 and 17 streams, each
+begun with an intra picture, for three and four times the whole frame's
+processor and 15 and 6 times its bytes, and a scroll, which cannot be
+predicted from the stream beside it, sends 2.7 times the bytes on the 4x4
+grid. Five of the six samples change half the grid's cells or more a
+frame; the tiles are cheap on a drag because a window moved is a copy.
+
+**Without hevc-wasm's refusals.** With sign hiding, the asymmetric
+partitions, the temporal motion vectors, weighted prediction and the strong
+intra smoothing back, at the same settings, the six samples at 1920x1080
+take 31.9 s and 22.9 MB where the restricted stream takes 31.7 and 23.1:
+nothing, once the search is wide. (On 2026-11-03, under x265's own search,
+the temporal vectors' refusal had cost a drag most of its bytes.) Transform
+skip takes 7% off the bytes for 29% more of the processor, `superfast` 6%
+for 12%, and `veryfast` reaches 19.1 MB, 9% under the tiles, at 52.9 s, 15
+times theirs.
+
+**The screen-content extension** (intra block copy) is not in Debian's
+build. Built from 4.1's source with `ENABLE_SCC_EXT`, x265 refuses it
+below `--rd 6`, its fullest decision:
+
+| 1920x1080, a frame | `--rd 6` | with `--scc 1` | with `--scc 2` |
+|---|---:|---:|---:|
+| terminal | 65 ms, 4.4 KB | 84 ms, 2.9 KB | 109 ms, 3.1 KB |
+| browser | 113 ms, 13.8 KB | 152 ms, 13.2 KB | 224 ms, 13.0 KB |
+| video | 681 ms, 95.4 KB | 1,102 ms, 95.4 KB | 1,885 ms, 95.4 KB |
+
+A third off the terminal's bytes, 5% off a scroll's and nothing off the
+video's, for 3 to 18 times the processor the settings above take. FFmpeg's
+decoder does not implement it.
+
+**The decoders.** Every stream in hevc-wasm's shape, the regions' down to
+128x128 among them, decoded by hevc-wasm's native `hevc-bench` gives
+FFmpeg's pictures. A page that decodes ten frames of 960x544 through
+WebCodecs and compares the last with the source, and a clip of one-pixel
+stripes of colour alone, which only a 4:4:4 picture holds:
+
+| Browser | HEVC 4:2:0 | HEVC 4:4:4 | The stripes at 4:4:4 | Screen content |
+|---|---|---|---|---|
+| Chrome 158, macOS (M2 Max) | 41.6 dB | 44.4 dB | kept, 26.7 dB | refused |
+| Safari 27.2, the same machine | 37.6 dB | 37.8 dB, as NV12 | lost, 5.3 dB; kept by `<video>` | refused |
+| Safari 27.2, an iPhone | 37.6 dB | 37.8 dB, as NV12 | lost, 5.3 dB | refused |
+| Firefox 158, the same machine | none | none | | none |
+| Chrome 158, Windows | 41.6 dB | a decoding error | | refused |
+
+The stripes coded at 4:2:0 show 8.5 dB on each. Safari 27.2's WebCodecs
+decoder takes the 4:4:4 stream and hands the page a 4:2:0 picture, on the
+Mac and on the iPhone: an NV12 frame of a byte and a half a pixel, its
+chroma every other sample's, the stripes gone from it on a 2D canvas, as an
+image bitmap and as a WebGL texture alike, the paths read on the Mac. Its
+`<video>` element there, given the same stream in an MP4 and drawn to a 2D
+canvas, keeps them, and as a WebGL texture does not. Chrome keeps them on
+every one of those paths. Ten pictures of a capture of a High Performance
+Mac's own Screen Sharing stream, coloured text at 2880x464 a strip, say the
+same against FFmpeg's of the same frame: Safari's WebCodecs is 33.6 dB from
+it, where a 4:2:0 copy of the frame is 34.1, its `<video>` element 55.5 and
+Chrome's WebCodecs 49.9. WebKit asked VideoToolbox for a 4:2:0 buffer
+whatever the stream's chroma until
+[327385@main](https://commits.webkit.org/327385@main) of 2026-11-20
+([bug 331764](https://bugs.webkit.org/show_bug.cgi?id=331764)), which no
+Safari measured here has: one that has it should keep the colour. Until
+then a page that decodes frame by frame has 4:4:4's colour on Safari only
+from hevc-wasm, which decodes the shape in the page whatever the browser,
+and was not timed here. No browser decodes the screen-content extension.
+
+**Beside it**, the same day, samples and measures: libvpx 1.15's VP9 and
+libaom 3.12's AV1 at 4:4:4, realtime with their screen tuning, two threads,
+a quantizer of 16 of 63, took 44.2 and 57.8 s, 3.7 and 4.9 times the tiles'
+processor, for 47.5 and 40.2 MB, 28 and 39% fewer bytes, at 42 to 52 dB.
+Chrome decodes both itself, on macOS and on Windows, Firefox the VP9 alone
+and Safari neither.
 
 ## The processor ahead of the bytes
 

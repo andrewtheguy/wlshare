@@ -20,7 +20,9 @@ text's colour, which 4:2:0 halves.
   and would be a backend of its own over NVENC, and AMD has no 4:4:4
   encoder at all. A browser decodes HEVC only where its machine's decoder
   does, and 4:4:4 on fewer, so the gateway keeps a 4:2:0 stream for the
-  rest.
+  rest. In software it is not an option: libx265 costs nine times the
+  progressive tiles' processor
+  ([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)).
 
 ## A drag from one display onto the other
 
