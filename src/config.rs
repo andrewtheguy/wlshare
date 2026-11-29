@@ -140,8 +140,9 @@ pub struct EncAgent {
     /// the pictures cross the connection.
     pub shared_memory: Option<PathBuf>,
     /// Whether the pictures that cross the connection are packed first
-    /// (`wlshare_core::agent::pack`): a quarter of a video's bytes, sample
-    /// for sample, for a millisecond and a half of this end's processor a
+    /// (`wlshare_core::agent::pack`): a quarter of the bytes of the video
+    /// measured, and how far another packs is its own, sample for sample,
+    /// for a millisecond and a half of this end's processor a
     /// 1920×1080 picture and two of the agent's. For a LAN, where the link
     /// is what holds a picture up; off, as it is unless set, between a
     /// virtual machine and its host, where the packing would take longer

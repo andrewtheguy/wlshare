@@ -64,11 +64,12 @@
 //! kilobytes, and a frame that only refines no pixels at all. A video filling
 //! the screen is the whole picture every frame, 3 MB at 1920×1080: 93 MB a
 //! second at 30 frames, three quarters of a gigabit link. A daemon set to
-//! pack them ([`crate::agent::pack`]) sends a quarter of that, the samples
-//! the same, which is for a LAN and not for the link a virtual machine has
-//! to its host, where a picture crosses sooner than it packs. Where the two
-//! ends share memory ([`crate::agent::shared`]), the rows are written there
-//! and the rectangles alone are sent.
+//! pack them ([`crate::agent::pack`]) sends the video measured in a quarter
+//! of that, and one of noise in no less, the samples the same, which is for
+//! a LAN and not for the link a virtual machine has to its host, where a
+//! picture crosses sooner than it packs. Where the two ends share memory
+//! ([`crate::agent::shared`]), the rows are written there and the
+//! rectangles alone are sent.
 //!
 //! **No fallback.** An agent that is away, refuses the key or fails a frame
 //! fails the stream as any coder's failure does, and the session with it: a

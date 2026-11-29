@@ -1,13 +1,17 @@
 //! A picture's rows packed for the link, where the daemon is set to
 //! ([`crate::agent::client::Agent::packing`]): what a frame sends of its
-//! picture in a quarter of the bytes where it is a video's, and a tenth to
-//! a quarter where it is a desktop's, sample for sample as it was, for a
-//! millisecond and a half of the daemon's processor a 1920×1080 picture and
-//! two of the agent's. Measured in `docs/video-performance.md`, *The
-//! encoding agent's link*.
+//! picture in a quarter of the bytes where it is the video measured, and a
+//! tenth to a quarter where it is a desktop's, sample for sample as it was,
+//! for a millisecond and a half of the daemon's processor a 1920×1080
+//! picture and two of the agent's. Measured in `docs/video-performance.md`,
+//! *The encoding agent's link*. What it comes to is the picture's: noise, or
+//! a pattern a pixel wide, packs to no less than it was, a whole picture of
+//! it to 3% more for its blocks' widths, a rectangle 16 samples wide to 6%,
+//! and a picture's edge narrower than a block to a whole block a row.
 //!
-//! It is for a link the bytes are short on, a LAN: a video filling a
-//! 1920×1080 screen is 750 Mbit/s as it is and under 200 packed. Between a
+//! It is for a link the bytes are short on, a LAN: the video measured,
+//! filling a 1920×1080 screen, is 750 Mbit/s as it is and about 190 packed,
+//! and one that packs no better than noise is as it was. Between a
 //! virtual machine and its host a whole picture crosses in a millisecond,
 //! and packing it would cost more than sending it, so it is off unless the
 //! daemon is told.

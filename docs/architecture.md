@@ -798,11 +798,14 @@ quantizer each was asked at.
   to its left, above and above-left, and the differences are written a
   block of 16 at a time at the one width the block's largest needs, 0 to 8
   bits: no table and no code a symbol, which is where an entropy coder's
-  processor goes, four times this for the same bytes. A video is a quarter
-  of what it was and a desktop a tenth to a quarter, exactly, for a
-  millisecond and a half of the daemon's processor a 1920×1080 picture and
+  processor goes, four times this for the same bytes. The video measured is
+  a quarter of what it was and a desktop a tenth to a quarter, exactly, for
+  a millisecond and a half of the daemon's processor a 1920×1080 picture and
   two of the agent's
-  ([measured](video-performance.md#the-encoding-agents-link)). A frame says
+  ([measured](video-performance.md#the-encoding-agents-link)). What a
+  picture packs to is its own: noise, or a pattern a pixel wide, packs to no
+  less than it was, a whole picture of it to 3% more for its blocks' widths,
+  and a rectangle 16 samples wide to 6%. A frame says
   whether its rows are packed, and the agent reads either, so nothing is
   agreed and nothing set at the agent; a picture in shared memory is never
   packed, not being sent. The coder is one source for every processor,
