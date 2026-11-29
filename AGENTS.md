@@ -42,7 +42,8 @@
   `src/rfb/progressive.rs`) and the lossless tiles' (`encode` in
   `src/rfb/planar.rs`, and `residuals` in `src/rfb/median.rs`), each compiled
   a second time for AVX2 on x86-64 and chosen at run time, the same source,
-  which a test holds to the baseline's bytes; and the release builds each suite (Debian trixie, Ubuntu 26.04) and
+  which a test holds to the baseline's bytes, as `wlshare-core` does the
+  packer of the agent's pictures (`agent/pack.rs`), for AVX2 and BMI2; and the release builds each suite (Debian trixie, Ubuntu 26.04) and
   architecture in Docker on its architecture's native runner.
   Linking the daemon and its tests needs `libpam0g-dev` and
   `libxkbcommon-dev`, and building it needs
@@ -68,8 +69,10 @@
 - Every protocol byte comes from the daemon's `rfb` module or, for a private
   extension, from `wlshare-proto`; the rest of the daemon writes none itself.
   The encoding agent's link is not RFB and no extension: its bytes are
-  `wlshare-core`'s (`agent/link.rs`), versioned by the link's own `VERSION`,
-  which any change to them bumps, both ends being one release of wlshare.
+  `wlshare-core`'s (`agent/link.rs`, and `agent/pack.rs` for a picture's
+  rows packed, where the daemon's `compress` says to), versioned by the
+  link's own `VERSION`, which any change to them bumps, both ends being one
+  release of wlshare.
   Every encoder gets an independent decoder in its tests. The daemon's
   H.264 encoder (`h264/`) is tested against libavcodec's software decoder:
   libx264 on every machine, and the hardware, through libva, where

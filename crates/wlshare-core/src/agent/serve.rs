@@ -42,6 +42,7 @@ use crate::agent::link::{
     Role, SEEN, Span, Timed, coded_head, failed, hello, keepalive, nonce, placed, proof,
     read_hello, read_open_request, read_places,
 };
+use crate::agent::pack::Unpacker;
 use crate::agent::shared::Places;
 use crate::h264::{Backend, Planes};
 
@@ -344,13 +345,15 @@ fn accept(
 }
 
 /// What a stream came to, for the log: the frames coded, the bytes of
-/// picture they were sent as over the connection (none in shared memory)
-/// and of stream they were coded into, and how long the encoder took over
-/// them.
+/// picture they were sent as over the connection (none in shared memory),
+/// what of those crossed it packed and in how many bytes, the bytes of
+/// stream they were coded into, and how long the encoder took over them.
 #[derive(Default)]
 struct Served {
     frames: u64,
     pictures: u64,
+    /// The bytes of picture that crossed packed, and what they crossed as.
+    packed: (u64, u64),
     stream: u64,
     coding: Duration,
 }
@@ -360,9 +363,21 @@ impl std::fmt::Display for Served {
         let frames = self.frames.max(1) as f64;
         write!(
             f,
-            "{} frames: {:.1} MB of pictures in and {:.1} MB of stream out, {:.1} ms a frame in the encoder",
+            "{} frames: {:.1} MB of pictures in",
             self.frames,
-            self.pictures as f64 / 1e6,
+            self.pictures as f64 / 1e6
+        )?;
+        if self.packed.0 > 0 {
+            write!(
+                f,
+                ", {:.1} MB of them packed into {:.1} MB,",
+                self.packed.0 as f64 / 1e6,
+                self.packed.1 as f64 / 1e6
+            )?;
+        }
+        write!(
+            f,
+            " and {:.1} MB of stream out, {:.1} ms a frame in the encoder",
             self.stream as f64 / 1e6,
             self.coding.as_secs_f64() * 1e3 / frames
         )
@@ -495,6 +510,7 @@ fn connection(
     // In shared memory only the headers cross the connection.
     let mut from = BufReader::with_capacity(if shares { HEADS_AHEAD } else { READ_AHEAD }, from);
     let mut served = Served::default();
+    let mut unpacker = Unpacker::default();
     let mut reply = Vec::new();
     loop {
         // Between frames the daemon is owed nothing and may say nothing for
@@ -514,12 +530,23 @@ fn connection(
         reply.extend_from_slice(&coded_head(0));
         let coded: anyhow::Result<bool> = (|| {
             let frame = Frame::read(tag[0], &mut from)?;
+            anyhow::ensure!(
+                !(shares && frame.packed),
+                "a frame of packed rows, on a stream whose picture is in shared memory"
+            );
             for _ in 0..frame.spans {
                 let span = Span::read(&mut from, (width, height))?;
                 // In shared memory the rows are where the daemon wrote them.
                 if !shares {
-                    span.read_rows(&mut from, &mut planes)?;
-                    served.pictures += (span.w * span.h * 3 / 2) as u64;
+                    let rows = (span.w * span.h * 3 / 2) as u64;
+                    if frame.packed {
+                        let read = unpacker.read_rows(&span, &mut from, &mut planes)?;
+                        served.packed.0 += rows;
+                        served.packed.1 += read as u64;
+                    } else {
+                        span.read_rows(&mut from, &mut planes)?;
+                    }
+                    served.pictures += rows;
                 }
                 planes.touch((span.x, span.y), (span.x + span.w, span.y + span.h));
             }
@@ -650,15 +677,17 @@ mod tests {
     /// picture is sent zero-copy where the account may pin it, and copied
     /// from then on, loopback having copied it ([`crate::agent::zerocopy`]).
     /// And each again in memory the two ends share, the stream's planes
-    /// being its picture there.
+    /// being its picture there; and each again from a daemon that packs its
+    /// pictures, which packs those that cross the connection and none in
+    /// shared memory.
     #[test]
     fn the_agents_picture_is_the_daemons() {
-        for shared in [false, true] {
-            the_agents_picture_is_the_daemons_at(149, 89, shared);
+        for (shared, packing) in [(false, false), (true, false), (false, true), (true, true)] {
+            the_agents_picture_is_the_daemons_at(149, 89, shared, packing);
             let across = Planes::new(128, 70);
             assert_eq!(across.stride, across.coded.0);
-            the_agents_picture_is_the_daemons_at(128, 70, shared);
-            the_agents_picture_is_the_daemons_at(1920, 1080, shared);
+            the_agents_picture_is_the_daemons_at(128, 70, shared, packing);
+            the_agents_picture_is_the_daemons_at(1920, 1080, shared, packing);
         }
     }
 
@@ -672,7 +701,7 @@ mod tests {
         (file, daemon, agent)
     }
 
-    fn the_agents_picture_is_the_daemons_at(width: u16, height: u16, sharing: bool) {
+    fn the_agents_picture_is_the_daemons_at(width: u16, height: u16, sharing: bool, packing: bool) {
         let size = Planes::coded_size(width, height);
         let (_file, agent) = if sharing {
             let (file, region, places) = shared("picture", picture_bytes(size));
@@ -681,8 +710,10 @@ mod tests {
         } else {
             (None, Agent::new(agent(), KEY.to_vec()))
         };
+        let agent = if packing { agent.packing() } else { agent };
         let mut stream = Stream::open(&agent, Planes::coded_size(width, height)).unwrap();
         assert_eq!(stream.shares(), sharing);
+        assert_eq!(stream.packs(), packing && !sharing);
         let mut planes = stream.planes(width, height);
         let (w, h) = planes.coded;
         let mut state = 0x2545_F491u32;
@@ -703,14 +734,28 @@ mod tests {
                 let (rw, rh) = (2 + next() % 30 * 2, 2 + next() % 20 * 2);
                 let (x, rw) = if next() % 5 == 0 { (0, w) } else { (x, rw) };
                 let (right, bottom) = ((x + rw).min(w), (y + rh).min(h));
+                // Noise, a ramp or one colour: what packs to more than it
+                // is, to less, and to next to nothing.
+                let kind = next() % 3;
+                let mut sample_at = |at: usize| match kind {
+                    0 => next() as u8,
+                    1 => (at * 3) as u8,
+                    _ => 90,
+                };
                 for row in y..bottom {
-                    for sample in &mut planes.y[row * planes.stride + x..][..right - x] {
-                        *sample = next() as u8;
+                    for (at, sample) in planes.y[row * planes.stride + x..][..right - x]
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        *sample = sample_at(at + row);
                     }
                 }
                 for row in y / 2..bottom / 2 {
-                    for sample in &mut planes.uv[row * planes.stride + x..][..right - x] {
-                        *sample = next() as u8;
+                    for (at, sample) in planes.uv[row * planes.stride + x..][..right - x]
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        *sample = sample_at(at + row);
                     }
                 }
                 planes.touch((x, y), (right, bottom));
@@ -738,9 +783,16 @@ mod tests {
     /// was sent from are the caller's again at once, as they were, while
     /// the kernel still holds their pages: their buffers are kept until it
     /// lets go, which it does here only once the agent's end goes, and the
-    /// planes are given copies.
+    /// planes are given copies. Packed, it is the stream's buffer of packed
+    /// rows the kernel holds and that is kept, and the planes stay where
+    /// they are.
     #[test]
     fn a_frame_never_read_fails_in_its_time_and_keeps_its_planes() {
+        a_frame_never_read_fails_in_its_time(false);
+        a_frame_never_read_fails_in_its_time(true);
+    }
+
+    fn a_frame_never_read_fails_in_its_time(packing: bool) {
         let listener =
             socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
         listener.set_recv_buffer_size(64 << 10).unwrap();
@@ -771,9 +823,12 @@ mod tests {
             let _ = ended.recv();
         });
         let agent = Agent::new(address.to_string(), KEY.to_vec());
+        let agent = if packing { agent.packing() } else { agent };
         let mut planes = Planes::new(1920, 1080);
+        // Samples no neighbour predicts, so that packed they are megabytes
+        // too, which no socket's buffers take whole.
         for (n, sample) in planes.y.iter_mut().chain(&mut planes.uv).enumerate() {
-            *sample = (n * 7 + n / 4093) as u8;
+            *sample = (n.wrapping_mul(0x9E37_79B9) >> 13) as u8;
         }
         let before = (planes.y.clone(), planes.uv.clone());
         let at = planes.y.as_ptr();
@@ -798,10 +853,18 @@ mod tests {
             "the planes are not as they were"
         );
         let handed = planes.y.as_ptr() != at;
-        if crate::agent::zerocopy::unlimited() {
-            assert!(handed, "the buffers the kernel holds were not kept");
-        }
-        if handed {
+        // Whether buffers were kept for the kernel: the planes, which are
+        // then others, or the packed rows, where the frame went zero-copy.
+        let kept = if packing {
+            assert!(!handed, "the planes were handed over, and were never sent");
+            crate::agent::zerocopy::unlimited()
+        } else {
+            if crate::agent::zerocopy::unlimited() {
+                assert!(handed, "the buffers the kernel holds were not kept");
+            }
+            handed
+        };
+        if kept {
             // Kept for as long as the kernel holds them, past the frame.
             assert!(was_freed.recv_timeout(Duration::from_millis(200)).is_err());
             drop(over);

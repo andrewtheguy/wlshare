@@ -13,7 +13,9 @@
 //! It is for two machines with a fast link of their own between them: a
 //! virtual machine or container with no GPU and the host it runs on, or a
 //! sibling of it there, that has the host's encoder; or a machine wired to a
-//! LAN faster than gigabit and another on it.
+//! LAN and another on it, the LAN faster than gigabit, or gigabit where the
+//! daemon packs its pictures ([`wlshare_core::agent::pack`]), which the
+//! agent reads as it reads any without being told.
 //!
 //! Where it is on the host of the daemon's virtual machine, or in a
 //! container there, the two can share memory (`--shared-memory`, the file
@@ -36,7 +38,7 @@ use wlshare_core::h264::{Backend, vaapi};
     name = "wlshare-enc-agent",
     version,
     about = "Lends this machine's hardware H.264 encoder to a wlshare daemon on another (experimental)",
-    long_about = "Lends this machine's hardware H.264 encoder, through VA-API, to a wlshare daemon on a machine that has none. The daemon names this one in its [enc_agent] table and holds a copy of the key file. For two machines with a fast link of their own: a virtual machine or container and its host, or a sibling there, that has the host's GPU, or two wired machines on a LAN faster than gigabit. --allow says where the daemon is, and a connection from anywhere else is closed unanswered, as is one with another key: name the daemon's own address, since an agent that allows a whole network lets every machine on it try the key. One daemon at a time: while one has a stream open, nobody is let in from any other address. Experimental: the pictures cross the network in the clear, so this is for a trusted LAN, or inside a tunnel."
+    long_about = "Lends this machine's hardware H.264 encoder, through VA-API, to a wlshare daemon on a machine that has none. The daemon names this one in its [enc_agent] table and holds a copy of the key file. For two machines with a fast link of their own: a virtual machine or container and its host, or a sibling there, that has the host's GPU, or two wired machines on a LAN, faster than gigabit, or gigabit where the daemon is set to compress its pictures. --allow says where the daemon is, and a connection from anywhere else is closed unanswered, as is one with another key: name the daemon's own address, since an agent that allows a whole network lets every machine on it try the key. One daemon at a time: while one has a stream open, nobody is let in from any other address. Experimental: the pictures cross the network in the clear, so this is for a trusted LAN, or inside a tunnel."
 )]
 struct Args {
     /// The address and port to listen on for daemons.

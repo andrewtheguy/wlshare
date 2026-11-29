@@ -1203,6 +1203,14 @@ mod tests {
         Encoder::Remote(remote::Agent::new(agent_at(encoder), KEY.to_vec()))
     }
 
+    /// [`agent`], sent its pictures packed.
+    fn packing_agent(encoder: Encoder) -> Encoder {
+        let agent = remote::Agent::new(agent_at(encoder), KEY.to_vec()).packing();
+        let stream = remote::Stream::open(&agent, (64, 64)).unwrap();
+        assert!(stream.packs(), "the stream's pictures are not packed");
+        Encoder::Remote(agent)
+    }
+
     /// [`agent`], the two sharing 16 MiB of memory for their pictures: a
     /// stream opened on it has its picture there, and does not cross the
     /// connection unseen.
@@ -1323,10 +1331,12 @@ mod tests {
     /// picture is the daemon's, and its encoder is told the same of it. A
     /// picture, damage in two places, a frame of none at a finer dial, one
     /// that refines, a keyframe, and a walk down the dial under more damage.
-    /// Over the connection, and through memory the two share.
+    /// Over the connection, as they are and packed, and through memory the
+    /// two share.
     #[test]
     fn an_agent_codes_what_its_encoder_codes_at_home() {
         an_agent_codes_what_its_encoder_codes_at_home_by(agent(Encoder::X264));
+        an_agent_codes_what_its_encoder_codes_at_home_by(packing_agent(Encoder::X264));
         an_agent_codes_what_its_encoder_codes_at_home_by(sharing_agent(Encoder::X264));
     }
 

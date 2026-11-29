@@ -47,12 +47,13 @@
 //! its memory has them there, or [`FAILED`]: the two ends map other memory.
 //!
 //! Then a frame at a time. The daemon: [`FRAME`], a flags byte ([`KEYFRAME`],
-//! [`REFINE`]), the quantizer, a `u32` count of rectangles, and each
-//! rectangle as its `x`, `y`, width and height, each `u16` and even, and,
-//! where the picture is not in shared memory, its luma rows and then its
-//! chroma rows, half as many, each row the rectangle's width in bytes; in
-//! shared memory the rows are in the picture already. The agent: [`OK`], a
-//! `u32` length and the access unit;
+//! [`REFINE`], [`PACKED`]), the quantizer, a `u32` count of rectangles, and
+//! each rectangle as its `x`, `y`, width and height, each `u16` and even,
+//! and, where the picture is not in shared memory, its luma rows and then
+//! its chroma rows, half as many, each row the rectangle's width in bytes,
+//! or, in a frame that is [`PACKED`], each row packed
+//! ([`crate::agent::pack`]); in shared memory the rows are in the picture
+//! already. The agent: [`OK`], a `u32` length and the access unit;
 //! [`NONE`] where its encoder made no frame; or [`FAILED`] and why, after
 //! which the connection is closed. The daemon closes the connection to end
 //! the stream.
@@ -62,9 +63,13 @@
 //! down: a stream's first frame is the whole picture, a typed letter a few
 //! kilobytes, and a frame that only refines no pixels at all. A video filling
 //! the screen is the whole picture every frame, 3 MB at 1920×1080: 93 MB a
-//! second at 30 frames, three quarters of a gigabit link. Where the two ends
-//! share memory ([`crate::agent::shared`]), the rows are written there and
-//! the rectangles alone are sent.
+//! second at 30 frames, three quarters of a gigabit link. A daemon set to
+//! pack them ([`crate::agent::pack`]) sends the video measured in a quarter
+//! of that, and one of noise over the whole range in no less, the samples
+//! the same, which is for a LAN and not for the link a virtual machine has
+//! to its host, where a picture crosses sooner than it packs. Where the two
+//! ends share memory ([`crate::agent::shared`]), the rows are written there
+//! and the rectangles alone are sent.
 //!
 //! **No fallback.** An agent that is away, refuses the key or fails a frame
 //! fails the stream as any coder's failure does, and the session with it: a
@@ -96,7 +101,7 @@ const MAGIC: [u8; 4] = *b"WLEA";
 
 /// The link's version, which both ends must share: any change to its bytes
 /// is another.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 
 /// A hello's random.
 pub const NONCE: usize = 32;
@@ -155,6 +160,9 @@ pub const KEYFRAME: u8 = 1;
 /// A frame's flag: the encoder is to look at every macroblock again
 /// ([`crate::h264::Planes::refine`]).
 pub const REFINE: u8 = 2;
+/// A frame's flag: its rectangles' rows are packed
+/// ([`crate::agent::pack`]).
+pub const PACKED: u8 = 4;
 
 /// The agent's status: done, and for a frame, the access unit follows.
 pub const OK: u8 = 0;
@@ -553,6 +561,8 @@ pub struct Frame {
     pub keyframe: bool,
     /// The encoder is to look at every macroblock again.
     pub refine: bool,
+    /// The rectangles' rows are packed.
+    pub packed: bool,
     /// The quantizer, H.264's 0 to 51.
     pub qp: u8,
     /// How many rectangles follow.
@@ -562,7 +572,9 @@ pub struct Frame {
 impl Frame {
     /// The frame's head.
     pub fn header(&self) -> [u8; FRAME_HEAD] {
-        let flags = if self.keyframe { KEYFRAME } else { 0 } | if self.refine { REFINE } else { 0 };
+        let flags = if self.keyframe { KEYFRAME } else { 0 }
+            | if self.refine { REFINE } else { 0 }
+            | if self.packed { PACKED } else { 0 };
         let [a, b, c, d] = self.spans.to_be_bytes();
         [FRAME, flags, self.qp, a, b, c, d]
     }
@@ -578,6 +590,7 @@ impl Frame {
         Ok(Self {
             keyframe: flags & KEYFRAME != 0,
             refine: flags & REFINE != 0,
+            packed: flags & PACKED != 0,
             qp,
             spans: u32::from_be_bytes(spans),
         })
@@ -758,6 +771,7 @@ mod tests {
         let frame = Frame {
             keyframe: true,
             refine: false,
+            packed: false,
             qp: 28,
             spans: 0x0102_0304,
         };
@@ -765,11 +779,20 @@ mod tests {
         let refining = Frame {
             keyframe: false,
             refine: true,
+            packed: false,
             qp: 51,
             spans: 0,
         };
         assert_eq!(refining.header(), [FRAME, REFINE, 51, 0, 0, 0, 0]);
-        for frame in [frame, refining] {
+        let packed = Frame {
+            keyframe: true,
+            refine: false,
+            packed: true,
+            qp: 0,
+            spans: 1,
+        };
+        assert_eq!(packed.header(), [FRAME, KEYFRAME | PACKED, 0, 0, 0, 0, 1]);
+        for frame in [frame, refining, packed] {
             let header = frame.header();
             assert_eq!(Frame::read(header[0], &mut &header[1..]).unwrap(), frame);
         }

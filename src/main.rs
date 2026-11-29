@@ -199,6 +199,17 @@ fn enc_agent(
         );
         lent = lent.sharing(region);
     }
+    if agent.compress {
+        // A picture in the shared memory is not sent, and so not packed.
+        if agent.shared_memory.is_some() {
+            info!(
+                "the encoding agent's pictures packed on their way to it, a stream's that the shared memory has no room for: none that is in it"
+            );
+        } else {
+            info!("the encoding agent's pictures packed on their way to it");
+        }
+        lent = lent.packing();
+    }
     Ok(Some(lent))
 }
 
@@ -541,6 +552,11 @@ mod tests {
         assert!(enc_agent(&config(false), &path).unwrap().is_none());
         let agent = enc_agent(&config(true), &path).unwrap().expect("an agent");
         assert_eq!(agent.address(), "192.0.2.1:5990");
+        assert!(!agent.packs());
+        let packing: config::Config =
+            toml::from_str("[enc_agent]\naddress = \"192.0.2.1:5990\"\ncompress = true\n").unwrap();
+        let agent = enc_agent(&packing, &path).unwrap().expect("an agent");
+        assert!(agent.packs(), "compress = true packs the agent's pictures");
 
         // Memory shared with it is mapped as the daemon starts, and memory
         // that is not there stops it.

@@ -87,7 +87,7 @@ impl Budget {
     /// A place, where one is left.
     fn take(&self) -> bool {
         self.0
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |taken| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |taken| {
                 (taken < MOST_HELD).then_some(taken + 1)
             })
             .is_ok()
