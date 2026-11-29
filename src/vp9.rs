@@ -120,9 +120,10 @@ pub struct Stream {
     /// The quantizer the encoder is set to.
     set: u8,
     pts: i64,
-    y: Vec<u8>,
-    u: Vec<u8>,
-    v: Vec<u8>,
+    /// The picture's three planes, Y, U and V, each the picture's size, one
+    /// after another in one buffer: what libvpx wraps as a 4:4:4 image at a
+    /// stride of the width, whose planes it places so itself.
+    yuv: Vec<u8>,
     /// The bottom row of a conversion, copied: `B, G, R, X`, and its planes.
     row: Vec<u8>,
     line: [Vec<u8>; 3],
@@ -198,9 +199,7 @@ impl Stream {
                 size,
                 set: ANCHOR,
                 pts: 0,
-                y: vec![0; size.0 * size.1],
-                u: vec![0; size.0 * size.1],
-                v: vec![0; size.0 * size.1],
+                yuv: vec![0; 3 * size.0 * size.1],
                 row: Vec::new(),
                 line: [Vec::new(), Vec::new(), Vec::new()],
                 filled: false,
@@ -314,15 +313,13 @@ impl Stream {
         (right, bottom): (usize, usize),
     ) -> anyhow::Result<()> {
         let w = self.size.0;
+        let (y, chroma) = self.yuv.split_at_mut(w * self.size.1);
+        let (u, v) = chroma.split_at_mut(w * self.size.1);
         let (width, last) = (right - left, bottom - 1);
         if last > top {
             let span = top * w + left..last * w + left;
             planes(
-                [
-                    &mut self.y[span.clone()],
-                    &mut self.u[span.clone()],
-                    &mut self.v[span],
-                ],
+                [&mut y[span.clone()], &mut u[span.clone()], &mut v[span]],
                 w,
                 &pixels[top * stride + left * 4..last * stride + left * 4],
                 stride,
@@ -332,15 +329,21 @@ impl Stream {
         self.row.clear();
         self.row
             .extend_from_slice(&pixels[last * stride + left * 4..last * stride + right * 4]);
-        let [y, u, v] = &mut self.line;
-        for plane in [&mut *y, &mut *u, &mut *v] {
+        for plane in &mut self.line {
             plane.resize(width, 0);
         }
-        planes([y, u, v], width, &self.row, width * 4, (width, 1))?;
+        let [line_y, line_u, line_v] = &mut self.line;
+        planes(
+            [line_y, line_u, line_v],
+            width,
+            &self.row,
+            width * 4,
+            (width, 1),
+        )?;
         let span = last * w + left..last * w + right;
-        self.y[span.clone()].copy_from_slice(&self.line[0]);
-        self.u[span.clone()].copy_from_slice(&self.line[1]);
-        self.v[span].copy_from_slice(&self.line[2]);
+        y[span.clone()].copy_from_slice(&self.line[0]);
+        u[span.clone()].copy_from_slice(&self.line[1]);
+        v[span].copy_from_slice(&self.line[2]);
         Ok(())
     }
 
@@ -409,9 +412,12 @@ impl Stream {
         let rows = self.changed.len() / self.cols;
         // SAFETY: the map is a flag for each of the picture's blocks, read
         // within the call; no map at all has every block looked at. The
-        // picture points into the planes, which outlive the encode and which
-        // libvpx reads and does not keep; the packet it returns is its own
-        // until its next call, read within the size it says.
+        // picture wraps the one buffer of the three planes, which is the
+        // whole of what libvpx lays a 4:4:4 image of this size out over at a
+        // stride of its width, so every plane it points at is inside it; the
+        // buffer outlives the encode, and libvpx reads it and does not keep
+        // it. The packet it returns is its own until its next call, read
+        // within the size it says.
         unsafe {
             let mut map = v::vpx_active_map_t {
                 active_map: if whole {
@@ -433,18 +439,18 @@ impl Stream {
                 error(&mut self.context)
             );
             let mut picture: v::vpx_image_t = std::mem::zeroed();
-            v::vpx_img_wrap(
+            let wrapped = v::vpx_img_wrap(
                 &mut picture,
                 v::vpx_img_fmt::VPX_IMG_FMT_I444,
                 w as c_uint,
                 h as c_uint,
                 1,
-                self.y.as_mut_ptr(),
+                self.yuv.as_mut_ptr(),
             );
-            picture.planes[0] = self.y.as_mut_ptr();
-            picture.planes[1] = self.u.as_mut_ptr();
-            picture.planes[2] = self.v.as_mut_ptr();
-            picture.stride[..3].fill(w as c_int);
+            anyhow::ensure!(
+                !wrapped.is_null() && picture.stride[..3] == [w as c_int; 3],
+                "libvpx did not wrap a {w}x{h} picture at 4:4:4 as three planes at a stride of its width"
+            );
             let flags = if keyframe { v::VPX_EFLAG_FORCE_KF } else { 0 };
             let coded = v::vpx_codec_encode(
                 &mut *self.context,
