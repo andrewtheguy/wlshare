@@ -539,7 +539,8 @@ over the six scenarios at 1920x1080 (120 frames, each captured frame once),
 the lower processor time of two passes, FFmpeg decoding each stream for the
 PSNR over R, G and B. For the walk, a `walk-sim` with libvpx behind it,
 which `walk-sim --vp9` has since replaced with the same bytes, beside
-`tiles-walk-sim --libx264` on the same modelled links. The runs, their
+`tiles-walk-sim --libx264` on the same modelled links, the samples first
+and whole sessions the day after (Whole sessions, below). The runs, their
 scripts and the tables are the artifacts' `bench/vp9-444-20261128/`.
 
 **The settings.** The base is speed 9, two threads with row
@@ -664,6 +665,70 @@ one core. At 1920x1080 but for the last two rows:
   in the bench (the browser 24.5 ms a frame against 19.0), the page's
   decode run between frames; the conversion to 4:4:4 is 0.7 ms a whole
   frame at 1920x1080.
+
+**Whole sessions.** Measured on 2026-11-29 on the same machine, alone, by
+`walk-sim --vp9` and `tiles-walk-sim --libx264` as they are at 0.0.136:
+the whole window captures, 20 s of a video in a window over a page, and
+the mixed sessions, 300 s at a desk, the last 73 of them still, on links
+of 100, 10 and 5 Mbit/s, and the windows on one of 50 that falls to 5 from
+6 s to 14 s. Each cell is frames or updates a second, Mbit/s, the mean PSNR of
+what the page showed, the time within which 95% of the desktop's changes
+were shown, and the encoder's share of one core:
+
+| Capture, link | Progressive tiles | VP9 4:4:4 |
+|---|---|---|
+| window, 1920x1080, 100 | 25.7, 5.76, 41.2 dB, 31 ms, 11.0% | 25.3, 4.63, 45.5 dB, 38 ms, 32.3% |
+| window, 1920x1080, 10 | 25.6, 5.76, 41.2 dB, 62 ms, 10.6% | 24.6, 4.23, 45.3 dB, 123 ms, 31.1% |
+| window, 1920x1080, 5 | 24.4, 4.01, 38.0 dB, 119 ms, 9.5% | 22.9, 3.15, 43.7 dB, 259 ms, 27.0% |
+| window, 1920x1080, 50 → 5 → 50 | 25.2, 4.41, 38.4 dB, 120 ms, 9.8% | 24.2, 3.86, 44.7 dB, 148 ms, 30.9% |
+| window, 2880x1800@2, 100 | 24.0, 9.01, 43.8 dB, 34 ms, 16.5% | 23.5, 6.97, 47.7 dB, 48 ms, 53.4% |
+| window, 2880x1800@2, 10 | 24.6, 6.78, 40.6 dB, 105 ms, 15.7% | 22.4, 6.10, 47.3 dB, 177 ms, 50.0% |
+| window, 2880x1800@2, 5 | 18.2, 4.07, 37.4 dB, 184 ms, 12.5% | 19.3, 3.01, 43.6 dB, 238 ms, 40.0% |
+| window, 2880x1800@2, 50 → 5 → 50 | 21.9, 6.10, 39.6 dB, 214 ms, 14.4% | 21.7, 5.04, 46.1 dB, 239 ms, 49.4% |
+| window, 3840x2160@2, 100 | 22.9, 14.15, 43.8 dB, 40 ms, 26.6% | 22.3, 10.40, 47.5 dB, 67 ms, 86.1% |
+| window, 3840x2160@2, 10 | 21.4, 7.90, 36.2 dB, 149 ms, 23.3% | 17.9, 6.77, 46.1 dB, 423 ms, 66.1% |
+| window, 3840x2160@2, 5 | 6.9, 3.02, 36.4 dB, 392 ms, 10.4% | 17.5, 2.89, 40.1 dB, 435 ms, 53.8% |
+| window, 3840x2160@2, 50 → 5 → 50 | 17.2, 7.99, 37.2 dB, 480 ms, 20.1% | 20.1, 6.27, 43.7 dB, 348 ms, 70.4% |
+| mixed, 1920x1080, 100 | 16.1, 5.38, 41.3 dB, 39 ms, 10.2% | 16.0, 3.77, 46.1 dB, 57 ms, 31.0% |
+| mixed, 1920x1080, 10 | 15.6, 3.49, 39.1 dB, 126 ms, 9.1% | 14.9, 2.86, 45.7 dB, 154 ms, 26.9% |
+| mixed, 1920x1080, 5 | 12.2, 2.06, 38.5 dB, 316 ms, 6.3% | 14.3, 1.82, 43.8 dB, 216 ms, 24.2% |
+| mixed, 2880x1800@2, 100 | 15.6, 11.42, 43.1 dB, 55 ms, 23.6% | 14.0, 6.98, 47.6 dB, 143 ms, 67.5% |
+| mixed, 2880x1800@2, 10 | 11.2, 4.10, 38.8 dB, 294 ms, 16.2% | 12.0, 3.38, 45.3 dB, 234 ms, 53.5% |
+| mixed, 2880x1800@2, 5 | 6.3, 2.11, 39.8 dB, 559 ms, 10.0% | 12.4, 1.78, 41.8 dB, 266 ms, 50.2% |
+
+Over the mixed session on the link of 100 Mbit/s, where nothing is held
+back, the processor's time, the bytes and the picture the session ends at:
+
+| | Progressive tiles | VP9 4:4:4 |
+|---|---:|---:|
+| mixed, 1920x1080 | 22.9 s, 151 MB, 47.0 dB | 69.9 s, 3.1×, 106 MB, −30%, 50.0 dB |
+| mixed, 2880x1800@2 | 53.2 s, 322 MB, 47.6 dB | 152.2 s, 2.9×, 197 MB, −39%, 50.4 dB |
+
+- The samples' figures hold over a session: 2.8 to 3.8 times the tiles'
+  share of the processor on all but the two runs below where the tiles
+  fall far behind, 20 to 39% fewer bytes on a link with room, and what the
+  page shows 2 to 10 dB finer on every capture and link, 3.8 to 4.9 on the
+  links with room.
+- On a link with room its changes are shown later, by the encode: 38 ms at
+  p95 where the tiles are at 31, 67 where they are at 40 on the 4K window.
+  At 2880x1800@2 the mixed session's full-screen video outruns it, 14.0
+  frames a second and 143 ms where the tiles make 15.6 and 55.
+- On a slow link it keeps more of a large or busy desktop: the mixed
+  session at 2880x1800@2 over 5 Mbit/s at 12.4 frames a second and 266 ms
+  where the tiles have 6.3 updates and 559, the 4K window over 5 at 17.5
+  where they have 6.9, for about five times the tiles' processor there,
+  the tiles coding so much less. The mixed session at 1920x1080 over 5 is
+  14.3 against 12.2, 216 ms against 316.
+- A window's video on a link it fills is where the tiles show a change
+  sooner: over 10 and 5 Mbit/s at 1920x1080, 62 and 119 ms at p95 where
+  VP9 is at 123 and 259, and the 4K window over 10 at 21.4 updates a
+  second and 149 ms where VP9 has 17.9 frames and 423, the tiles showing
+  it coarser, 36.2 dB where VP9 shows 46.1.
+- Over the mixed sessions the longest wait is the tiles': 668 to 873 ms at
+  1920x1080 where VP9's is 101 to 531, and 2.1 s at 2880x1800@2 over
+  5 Mbit/s where VP9's is under a second. Over the windows it is VP9's on
+  every run but the 4K window on the falling link, the most 1.0 s on the
+  4K window over 5 Mbit/s where the tiles' is 792 ms.
 
 ## The processor ahead of the bytes
 
