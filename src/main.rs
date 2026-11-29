@@ -200,7 +200,14 @@ fn enc_agent(
         lent = lent.sharing(region);
     }
     if agent.compress {
-        info!("the encoding agent's pictures packed on their way to it");
+        // A picture in the shared memory is not sent, and so not packed.
+        if agent.shared_memory.is_some() {
+            info!(
+                "the encoding agent's pictures packed on their way to it, a stream's that the shared memory has no room for: none that is in it"
+            );
+        } else {
+            info!("the encoding agent's pictures packed on their way to it");
+        }
         lent = lent.packing();
     }
     Ok(Some(lent))
