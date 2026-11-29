@@ -191,18 +191,26 @@ tenth to a quarter of what it sent, which was less to begin with:
 | 3840×2160 | 3 Gbit/s | about 590 |
 
 How far a picture packs is the picture's. Each sample is predicted from its
-neighbours and what that misses is what is sent, so samples that do not
-follow from their neighbours, noise or a camera's grain, pack to little
-less than they were, and at their worst to more: each row carries half a
-byte for every 16 of its samples and is written out to a whole 16. That is
-about 3% more where a row is a multiple of 32 samples wide, as a whole
-1920×1080 or 3840×2160 picture's is, and more in proportion where it is
-narrower or no multiple of 16: 6% at 16 wide, 15% at 130. A
-gigabit LAN therefore carries any video filling a 1920×1080 screen at 30
+neighbours, and each block of 16 is written at the bits its largest miss
+needs: none where the picture is flat, 2 of a sample's 8 where every one
+is within a level of its prediction, 4 where they are within 7 levels, and
+all 8 where one is more than 64 out, as in noise over the whole range. It
+is the size of the misses that counts, not whether the picture is noisy:
+faint noise still packs well.
+
+Beside its blocks each row carries half a byte for each of them, rounded up
+to a whole byte, and its last block is written whole. So a row that needs
+all 8 bits is more than it was: 3% more where it is a multiple of 32
+samples wide, 128 the same as 1920 or 3840, and more where its blocks are
+an odd number or its last is not full, 4% at 48 samples, 6% at 16 and 15%
+at 130.
+
+A gigabit LAN therefore carries any video filling a 1920×1080 screen at 30
 frames a second, which is under 800 Mbit/s whatever it shows, and at
-3840×2160 one that packs as the measured one did: one that packs to a third
-of its bytes or more is past the link, and its frame rate falls as it would
-with nothing compressed.
+3840×2160 one that packs as the measured one did. One that packs to a third
+of its bytes or more is past the link, as a 3840×2160 video is whose
+samples are commonly more than a level or two from their prediction, and
+its frame rate falls as it would with nothing compressed.
 
 It costs wlshare's machine about a millisecond and a half of its processor
 for a whole 1920×1080 picture, and the agent's about two to unpack it; four

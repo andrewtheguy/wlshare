@@ -4,19 +4,22 @@
 //! tenth to a quarter where it is a desktop's, sample for sample as it was,
 //! for a millisecond and a half of the daemon's processor a 1920×1080
 //! picture and two of the agent's. Measured in `docs/video-performance.md`,
-//! *The encoding agent's link*. What it comes to is the picture's: samples
-//! that do not follow from their neighbours, as noise does not, pack to no
-//! less than they were, and a row of them to more, by half a byte for each
-//! of its blocks and by what fills its last one out: 3% more where the row
-//! is a multiple of 32 samples wide, as a whole 1920 or 3840 wide picture's
-//! is, 6% where it is 16, 15% where it is 130, and 17 bytes where it is 2.
+//! *The encoding agent's link*. What it comes to is the picture's, by how
+//! far its samples are from what their neighbours predict: 2 bits of a
+//! sample's 8 where every one in a block is within a level, 4 where they
+//! are within 7, and all 8 where one is more than 64 out, as noise over the
+//! whole range has. A row of those is more than it was, by its widths, half
+//! a byte a block rounded up to a whole byte, and by what fills its last
+//! block out: 3% more where the row is a multiple of 32 samples wide, 128
+//! as 1920 or 3840, 4% where it is 48, 6% where it is 16, 15% where it is
+//! 130, and 17 bytes where it is 2.
 //!
 //! It is for a link the bytes are short on, a LAN: the video measured,
 //! filling a 1920×1080 screen, is 750 Mbit/s as it is and about 190 packed,
-//! and one that packs no better than noise is as it was. Between a
-//! virtual machine and its host a whole picture crosses in a millisecond,
-//! and packing it would cost more than sending it, so it is off unless the
-//! daemon is told.
+//! and one whose samples are far from their prediction is as it was.
+//! Between a virtual machine and its host a whole picture crosses in a
+//! millisecond, and packing it would cost more than sending it, so it is
+//! off unless the daemon is told.
 //!
 //! **Why this and not a compressor.** LZ4 and zstd find what repeats, which
 //! is most of a desktop and little of a video: a video's samples do not

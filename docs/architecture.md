@@ -803,12 +803,17 @@ quantizer each was asked at.
   a millisecond and a half of the daemon's processor a 1920×1080 picture and
   two of the agent's
   ([measured](video-performance.md#the-encoding-agents-link)). What a
-  picture packs to is its own: samples that do not follow from their
-  neighbours, as noise does not, pack to no less than they were, and a row
-  of them to more, by half a byte for each of its blocks and by what fills
-  its last one out: 3% more where the row is a multiple of 32 samples wide,
-  as a whole 1920 or 3840 wide picture's is, and more in proportion where
-  it is narrower or no multiple of 16. A frame says
+  picture packs to is its own, by how far its samples are from what their
+  neighbours predict: 2 bits of a sample's 8 where every one in a block is
+  within a level, 4 where they are within 7, and all 8 where one is more
+  than 64 out, as noise over the whole range has. A row of those is more than it was, by its widths, half a byte a
+  block rounded up to a whole byte, and by what fills its last block out:
+  3% more where the row is a multiple of 32 samples wide, 128 as 1920 or
+  3840, and more where its blocks are an odd number or its last is not
+  full, 4% at 48 samples, 6% at 16 and 15% at 130. At 3840×2160 and 30
+  frames a second a gigabit link carries a video that packs to under a
+  third of its bytes, which one whose samples are commonly more than a
+  level or two from their prediction does not. A frame says
   whether its rows are packed, and the agent reads either, so nothing is
   agreed and nothing set at the agent; a picture in shared memory is never
   packed, not being sent. The coder is one source for every processor,
