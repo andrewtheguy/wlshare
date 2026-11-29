@@ -8,8 +8,8 @@ description = "libvpx's encoder API as wlshare's VP9 encoder calls it, generated
 links = "vpx"
 
 # libvpx's bindings for the daemon's VP9 at 4:4:4 (`src/vp9.rs` at the root),
-# an encoder no session offers yet, which only the daemon's tests and examples
-# call. Generated when it is built (build.rs), from the headers of the libvpx
+# the video of a client that asks for it in that codec. Generated when it is
+# built (build.rs), from the headers of the libvpx
 # it links, the system's, dynamically: libvpx names the encoder's ABI by a
 # number its headers carry and checks it when an encoder is opened, and its
 # configuration has grown fields between releases, so the bindings are the

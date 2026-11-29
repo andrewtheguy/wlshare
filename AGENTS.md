@@ -28,7 +28,9 @@
   in a file of its own, `src/<module>/tests.rs` (`src/tests.rs` for the
   crate's root), which the check leaves out by its path. Every private extension's bytes, both
   directions, are built and parsed there, never in the daemon or the gateway.
-  Nothing on the wire says how a picture is coded: the dial is the daemon's
+  The wire names a picture, and for the video its codec, H.264 or VP9 at
+  4:4:4 where the client lists `WLS9` beside it, and nothing of how either is
+  coded: the dial is the daemon's
   (`QUALITY` in `src/rfb/mod.rs`), and its one codec setting is
   `hardware_h264`. Everything is built for its target's baseline, with no CPU floor:
   a wider instruction set is used only where the processor says at run time it
@@ -52,11 +54,10 @@
   decoder, and `libx264-dev` and `libva-dev` for the H.264 encoder of the
   video and the tiles' regions (`h264/`), libx264 through its own API and the
   GPU through libva itself, each linked dynamically from the system; and
-  `libvpx-dev` for VP9 at 4:4:4 (`src/vp9.rs`), libvpx through its own API
-  by `wlshare-vpx-sys`' bindings, linked as libx264 is. It is an encoder no
-  session offers yet: the daemon is built with it and only its tests and
-  `walk-sim --vp9` call it, so the linker leaves libvpx out of the daemon's
-  binary, and no package depends on it until a session does.
+  `libvpx-dev` for VP9 at 4:4:4 (`src/vp9.rs`), the video of a client that
+  asks for it in that codec (zDesk's *VP9 4:4:4 (alpha)*), libvpx through its
+  own API by `wlshare-vpx-sys`' bindings, linked as libx264 is, which the
+  package depends on.
   The audio extension's FLAC coding is not here: it is the `sound-flac`
   repository, shared with the zDesk gateway and pinned by its release tag,
   its own encoder in plain Rust: nothing is needed to build or to run.

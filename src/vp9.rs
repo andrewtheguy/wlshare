@@ -1,10 +1,11 @@
 //! VP9 at 4:4:4 for a stream over the whole desktop, by libvpx on the
 //! processor: text's colour kept, which the H.264 video's 4:2:0 halves, in a
-//! stream a browser's own decoder takes (profile 1, eight bits). No session
-//! offers it yet and nothing on the wire names it: the daemon is built with
-//! it and only its tests call it, and `walk-sim`, which plays it over a
-//! modelled link, so that what a picture of it would cost and send is
-//! measured on the code that would send it
+//! stream a browser's own decoder takes (profile 1, eight bits). It is the
+//! video of a client that lists `WLS9` beside the video encoding
+//! ([`wlshare_proto::video::Codec::Vp9`]), as zDesk does for a session
+//! started with its *VP9 4:4:4 (alpha)*, and `walk-sim --vp9` plays it over a
+//! modelled link, so that what it costs and sends is measured on the code
+//! that sends it
 //! ([measured](../docs/video-performance.md#vp9-at-444-in-software)).
 //!
 //! **What a stream is.** One as the video's encoder takes one

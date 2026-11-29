@@ -4,8 +4,8 @@
 # shares with the encoding agent, `wlshare-core`, the hardware H.264 encoder
 # and the agent's link; the agent, `wlshare-enc-agent`, experimental; and
 # libvpx's bindings, `wlshare-vpx-sys`, for the daemon's VP9 encoder
-# (src/vp9.rs), which no session offers yet. The FLAC coding is sound-flac and
-# the Opus coding sound-opus, each its own repository.
+# (src/vp9.rs). The FLAC coding is sound-flac and the Opus coding sound-opus,
+# each its own repository.
 #
 # All are default members, so a plain `cargo test` and `cargo clippy` on the
 # Linux host the daemon builds on check the whole workspace, the Opus tests
@@ -132,9 +132,9 @@ ffmpeg-sys-next = { version = "9.0", default-features = false, features = ["avco
 # picture where libavcodec's wrapper fixes it at open, linked from the system's
 # libx264. The GPU's, through libva itself, is `wlshare-core`'s.
 x264-sys = "0.2.3"
-# VP9 at 4:4:4 (vp9.rs), an encoder no session offers yet: libvpx through its
-# own API, linked from the system's libvpx as libx264 is, its bindings this
-# workspace's own, generated against the headers installed.
+# VP9 at 4:4:4 (vp9.rs), the video of a client that asks for it in that codec:
+# libvpx through its own API, linked from the system's libvpx as libx264 is,
+# its bindings this workspace's own, generated against the headers installed.
 wlshare-vpx-sys = { path = "crates/wlshare-vpx-sys" }
 # The conversion from the framebuffer's pixels to the NV12 the H.264
 # encoders take: pure Rust, AVX2 or NEON chosen at run time.
@@ -194,10 +194,8 @@ desktop's applications a camera and a microphone fed from the client's."""
 section = "net"
 priority = "optional"
 # libpipewire, libpam, libavcodec/libavutil (the camera's H.264 decoder),
-# libx264 and libva/libva-drm (the H.264 encoders) are linked, so $auto names
-# them from the binary. libvpx (the VP9 encoder no session offers yet) is not
-# among them: nothing of the daemon's calls it, so the linker leaves it out,
-# and $auto will name it once a session does.
+# libx264 and libva/libva-drm (the H.264 encoders) and libvpx (the VP9
+# encoder) are linked, so $auto names them from the binary.
 # libxkbcommon too. libopus, the audio extension's Opus encoder, libwebp, the
 # tiles' lossless stills, and jemalloc, the allocator, are linked statically
 # and need nothing; its FLAC encoder is

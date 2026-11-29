@@ -13,8 +13,8 @@
 //!
 //! The stream is the daemon's H.264 ([`h264`]): the hardware's where the
 //! machine has a VA-API encoder, unless `--libx264` takes libx264; or, with
-//! `--vp9`, VP9 at 4:4:4 by libvpx ([`vp9`]), which no session offers and
-//! which is framed here as the H.264 is. `--link`
+//! `--vp9`, VP9 at 4:4:4 by libvpx ([`vp9`]), the video of a client that
+//! asks for it in that codec, framed as the H.264 is. `--link`
 //! is the browser's link in Mbit/s, 10 by default, and the rate it changes to
 //! from each `@` second on; `--rtt` its round trip, 40 ms; `--hop` the round
 //! trip between the session and the gateway, 1 ms; `--paint` how long the

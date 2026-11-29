@@ -37,12 +37,8 @@ wlroots compositor ── Wayland socket ──▶ compositor thread ──▶ F
   how it is set up.
 - `crates/wlshare-vpx-sys` is libvpx's encoder API, bound by bindgen as it
   is built, from the headers of the libvpx installed, which it links: for
-  VP9 at 4:4:4 (`src/vp9.rs`), an encoder no session offers yet and nothing
-  on the wire names
-  ([measured](video-performance.md#vp9-at-444-in-software)). The daemon is
-  built with it, and only its tests and `walk-sim --vp9` call the encoder,
-  so the linker leaves libvpx out of the daemon's binary and no package
-  depends on it until a session does.
+  VP9 at 4:4:4 (`src/vp9.rs`), the video of a client that asks for it in
+  that codec ([As VP9 at 4:4:4](#as-vp9-at-444)).
 - The package at the root, `wlshare`, is the daemon. `rfb/` decides every byte on the wire that
   is not a private extension's: handshake, message parsing and building,
   RSA-AES and its frames, the ZRLE encoder, the video encoder, the tiles
@@ -391,25 +387,27 @@ not version the extensions is not one it can speak them to.
 ## The video encoding
 
 A private encoding, `WLSV` (`0x574c5356`), for the zDesk gateway: the whole
-desktop as one H.264 stream, for a client that would rather have a picture
-that moves than one that is lossless. While the framebuffer is within its video
+desktop as one stream, H.264 or VP9 at 4:4:4, for a client that would rather
+have a picture that moves than one that is lossless. While the framebuffer is within its video
 ceiling, zDesk lists it for every browser on a target with
 `subtype = "wlshare"` whose picture is the video, and passes each frame to the
 browser as it came. A client that does not list it is unchanged.
 
 A client that lists it gets it instead of a standard pixel encoding, wherever
-in the list it is, and nothing beside it in the list says what the stream is
-to be: there is one way to code it, wlshare's, and the gateway has no setting
-for it. Each pixel update is then one rectangle covering the whole
-framebuffer, whose body is a length word and one access unit:
+in the list it is. One thing beside it in the list says what the stream is to
+be: `WLS9` (`0x574c5339`) asks for it as VP9 at 4:4:4
+([below](#as-vp9-at-444)), and without it the stream is H.264. How either is
+coded is wlshare's, and the gateway has no setting for it. Each pixel update
+is then one rectangle covering the whole framebuffer, whose body is a length
+word and one frame:
 
 ```text
-u32 length   the access unit's bytes
-u8[length]   one H.264 access unit, Annex B
+u32 length   the frame's bytes
+u8[length]   one H.264 access unit, Annex B, or one VP9 frame
 ```
 
 Successive rectangles are one stream, each frame coded against the ones before it, so a client decodes them
-all with one decoder, in order. The coding is the daemon's H.264
+all with one decoder, in order. The H.264's coding is the daemon's
 (`src/h264/`), the one the tiles picture's regions are coded by
 ([below](#the-tiles-encoding)): the host's hardware encoder through libva
 where the startup finds one, libx264 at its `superfast` preset, its motion
@@ -555,6 +553,53 @@ the rectangle's framing. A coder that cannot be opened, or fails a frame,
 ends the session, as it does a tiles picture's; one that makes no frame sends
 nothing: the damage stays unseen and the IDR owed, for the frame the next
 change brings.
+
+### As VP9 at 4:4:4
+
+A client that lists `WLS9` beside the encoding is sent the stream as VP9,
+profile 1: eight bits at 4:4:4, a colour sample for every pixel, so text
+keeps the colour that 4:2:0 halves, in a stream a browser's own decoder
+takes, Chrome's and Firefox's, and Safari's does not. zDesk lists it for a
+session started with its picker's *VP9 4:4:4 (alpha)*, which it greys in a
+browser whose decoder refuses the profile. A list that names `WLS9` without
+the encoding asks for nothing by it, and one that changes the codec of a
+running stream starts it over at a keyframe, on a fresh walk.
+
+Everything above holds of it but the codec: the rectangle and its framing,
+a keyframe wherever a decoder has to be able to start, a frame at each dial
+the walk asks with no keyframe between, the settle frames, the fence that
+keeps one frame in flight. What is its own (`src/vp9.rs`):
+
+- **libvpx on the processor**, through its own API, bound by
+  `wlshare-vpx-sys`. There is no hardware encoder for it, and the encoding
+  agent codes none of it.
+- **The picture is the framebuffer's own size**, 4:4:4 having no side to
+  round up to even, BT.601 at studio swing as the H.264's is, which each
+  keyframe's header says. One frame a rectangle, shown, with none hidden
+  behind it, which is what a browser's decoder takes a chunk at a time and
+  what lets the gateway read a frame's header alone: whether a decoder can
+  start at it, and at a keyframe the profile, the colour and the size its
+  `vp09` codec string is written from.
+- **Each frame at the quantizer its dial asks**, of VP9's 0 to 63: 16 at
+  wlshare's dial, and at every other dial the one whose step is to 16's as
+  H.264's QP there is to QP 18's, 12 at the dial's fine end. libvpx's
+  constant quality with its bounds held to the one quantizer, set again
+  between frames.
+- **The settings the sweep left standing**: the realtime deadline at speed
+  9, screen content tuning, one tile column, the loop filter on, and row
+  multithreading on at most two of the threads libx264 would get, so a
+  machine of three processors or fewer codes on one.
+- **What did not change is not looked at.** libvpx is handed the 16×16
+  blocks worth its look, those the damage touches and those last coded
+  coarser than the frame asks, widened in each row of 64×64 blocks to
+  everything from the first to the last, and copies the rest. A settle
+  frame and a keyframe look at everything.
+
+It costs about three times the progressive tiles' processor for about a
+quarter fewer bytes, and shows a desktop that moves 3 to 13 dB finer
+([VP9 at 4:4:4 in software](video-performance.md#vp9-at-444-in-software)).
+Its tests read every frame back with libavcodec's VP9 decoder, which shares
+nothing with libvpx.
 
 ### Capturing what the encoder is handed
 
@@ -1427,7 +1472,7 @@ the picture.
   carry. A frame the driver flags as overflowed or a bad bitstream fails its
   stream, and is neither sent nor made the reference. The log says
   what it found, and with nothing found the daemon does not start: neither a
-  region nor the video stream has another codec. A coder that cannot be opened for a session's tiles
+  region nor the video stream as it is asked for alone has another codec. A coder that cannot be opened for a session's tiles
   picture, refuses a stream or fails one midway ends that session, as any
   encoder's failure does. Each session opens the device itself, so a VA
   display is one session's.

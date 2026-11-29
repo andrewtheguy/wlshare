@@ -16,9 +16,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # with nothing to link: pipewire-sys, libspa-sys, ffmpeg-sys-next, x264-sys and
 # wlshare-vpx-sys generate their bindings with bindgen, which loads libclang, and
 # without it a clean build fails with "Unable to find libclang". libvpx-dev is
-# for the last, the VP9 encoder's bindings: no session offers that encoder yet,
-# so nothing of the daemon's calls it, the linker leaves libvpx out of the
-# binary, and the package does not depend on it.
+# for the last, the VP9 encoder's bindings, and libvpx is linked as libx264 is.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         build-essential ca-certificates curl pkg-config \

@@ -120,12 +120,12 @@ pub type CoderError = Box<dyn std::error::Error + Send + Sync>;
 /// The coder of video streams the daemon hands the video encoding's encoder
 /// and the tiles encoding's ([`video::VideoEncoder`], [`tiles::TilesEncoder`]),
 /// named for no codec: a frame is whatever its coder makes of the picture.
-/// The one every session is handed is H.264's (`src/h264/`): its host's
-/// encoder, the hardware's where the host has one and libx264 otherwise, each
-/// frame one Annex B access unit, the parameter sets ahead of each keyframe's
-/// slices, 8-bit 4:2:0 BT.601 at studio swing, the picture the stream's size
-/// rounded up to even sides. VP9's at 4:4:4 (`src/vp9.rs`) is one no session
-/// is handed yet.
+/// The one of the tiles and of the video as it is asked for alone is H.264's
+/// (`src/h264/`): its host's encoder, the hardware's where the host has one
+/// and libx264 otherwise, each frame one Annex B access unit, the parameter
+/// sets ahead of each keyframe's slices, 8-bit 4:2:0 BT.601 at studio swing,
+/// the picture the stream's size rounded up to even sides. VP9's at 4:4:4
+/// (`src/vp9.rs`) is the video's where the client asks for that.
 /// The video encoding opens a stream of its coder over the whole desktop, the
 /// tiles one for each region that moves, and a failure to open or to code is
 /// its encode's.

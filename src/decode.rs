@@ -2,7 +2,7 @@
 //! was coded at, for the H.264 encoder's trial frames: the system's
 //! libavcodec, linked dynamically, and nothing else of FFmpeg's. VP9 at 4:4:4
 //! too ([`Decoder::vp9`]), for the tests of the VP9 encoder (`src/vp9.rs`)
-//! and the page `walk-sim` draws, which no session decodes.
+//! and the page `walk-sim` draws: the daemon decodes none of what it sends.
 //!
 //! The client encoded the stream — a browser's `VideoEncoder`, Constrained
 //! Baseline — so what arrives is one Annex B access unit at a time, parameter
