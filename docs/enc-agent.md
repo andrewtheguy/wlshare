@@ -32,7 +32,8 @@ How fast depends on what moves. Only what changed of a picture is sent, so a
 still desktop sends nothing and a typed letter a few kilobytes; a video
 filling the screen is the whole picture every frame. At 1920×1080 that is
 3 MB a frame, about 750 Mbit/s at 30 frames a second, and at 3840×2160 four
-times that, 3 Gbit/s; compressed, about a quarter of it. A link that cannot
+times that, 3 Gbit/s; compressed, about a quarter of it where it packs as
+the video measured did. A link that cannot
 carry it has the frame rate fall, and a frame that takes five seconds ends
 the session.
 
@@ -181,17 +182,26 @@ needing H.264 fail until it does. The daemon starts either way.
 Between two machines on a LAN, the link is what a picture waits on, and
 wlshare can pack each one before it is sent. It is exact: the agent's
 encoder is handed the same picture, sample for sample, and codes the same
-stream. A video is then about a quarter of the bytes, a desktop a tenth to
-a quarter of what it sent, which was less to begin with:
+stream. The video measured is then about a quarter of the bytes, a desktop a
+tenth to a quarter of what it sent, which was less to begin with:
 
-| A video filling the screen, 30 frames a second | as it is | compressed |
+| The video measured, filling the screen, 30 frames a second | as it is | compressed |
 | --- | --- | --- |
 | 1920×1080 | 750 Mbit/s | about 190 |
 | 3840×2160 | 3 Gbit/s | about 590 |
 
-So a gigabit LAN carries either. It costs wlshare's machine about a
-millisecond and a half of its processor for a whole 1920×1080 picture, and
-the agent's about two to unpack it; four times that at 3840×2160
+How far a picture packs is the picture's. Each sample is predicted from its
+neighbours and what that misses is what is sent, so noise, a camera's grain
+or a fine pattern, a checkerboard a pixel wide, packs to little less than it
+was, and at its worst to about 3% more. A gigabit LAN therefore carries any
+video at 1920×1080 and 30 frames a second, which is under 800 Mbit/s
+whatever it shows, and at 3840×2160 one that packs as the measured one did:
+one that packs to a third of its bytes or more is past the link, and its
+frame rate falls as it would with nothing compressed.
+
+It costs wlshare's machine about a millisecond and a half of its processor
+for a whole 1920×1080 picture, and the agent's about two to unpack it; four
+times that at 3840×2160
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
 
 Turn it on in the daemon's `[enc_agent]` table, and restart the daemon:

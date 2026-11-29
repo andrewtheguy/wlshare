@@ -211,8 +211,11 @@ name = "wlshare"
 # to be on one host.
 #
 # compress = true has wlshare pack the pictures before it sends them, exactly,
-# sample for sample: a video is then a quarter of the bytes, under 200 Mbit/s
-# at 1920x1080 and under 600 at 3840x2160, which a gigabit LAN carries. It
+# sample for sample. How far one packs is the picture's: the video measured
+# is then a quarter of the bytes, about 190 Mbit/s at 1920x1080 and 590 at
+# 3840x2160, which a gigabit LAN carries; noise, a camera's grain or a fine
+# pattern packs to little less than it was, and a 3840x2160 video of such is
+# more than a gigabit link carries, packed or not, its frame rate falling. It
 # costs this host about a millisecond and a half of its processor a 1920x1080
 # picture, and the agent's two. It is for a LAN. Leave it off between a
 # virtual machine and its host: a picture crosses that link sooner than it
