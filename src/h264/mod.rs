@@ -8,7 +8,7 @@
 //!
 //! The video stream is one stream over the whole desktop
 //! ([`crate::rfb::video`]), and a region of the tiles picture one over its
-//! rectangle alone ([`crate::rfb::tiles`]), each coded by the [`H264Coder`]
+//! rectangle alone ([`crate::rfb::tiles`]), each coded by the [`VideoCoder`]
 //! the daemon hands its encoder. This is that coder. On a host whose GPU has
 //! an H.264 encoder a VA-API driver reaches — Intel's iHD, AMD's Mesa — a
 //! picture that moves costs the processor its conversion to NV12 and nothing
@@ -78,7 +78,7 @@ mod x264;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::rfb::{H264Coder, H264Error, H264Stream, Rect};
+use crate::rfb::{CoderError, Rect, VideoCoder, VideoStream};
 use anyhow::Context as _;
 use log::{info, warn};
 use wlshare_core::agent::client as remote;
@@ -187,14 +187,14 @@ impl Encoder {
 
     /// A stream over the trial's picture, opened: for an agent, that it is
     /// there, holds the key and has an encoder.
-    fn trial_stream(&self) -> anyhow::Result<Box<dyn H264Stream>> {
+    fn trial_stream(&self) -> anyhow::Result<Box<dyn VideoStream>> {
         let (w, h) = PROBE_SIZE;
         self.coder()?.open(w, h).map_err(|e| anyhow::anyhow!("{e}"))
     }
 
     /// The trial of an encoder, on a stream of it over the trial's picture
     /// ([`Self::try_frames`]).
-    fn trial(mut stream: Box<dyn H264Stream>) -> anyhow::Result<()> {
+    fn trial(mut stream: Box<dyn VideoStream>) -> anyhow::Result<()> {
         let (w, h) = PROBE_SIZE;
         let mut decoder = crate::decode::Decoder::with_qps()?;
         for (n, (quality, nal, kind)) in [(50, 5, "an IDR picture"), (100, 1, "a P frame")]
@@ -265,9 +265,9 @@ impl Coder {
     }
 }
 
-impl H264Coder for Coder {
-    fn open(&mut self, width: u16, height: u16) -> Result<Box<dyn H264Stream>, H264Error> {
-        let opened: anyhow::Result<Box<dyn H264Stream>> = (|| {
+impl VideoCoder for Coder {
+    fn open(&mut self, width: u16, height: u16) -> Result<Box<dyn VideoStream>, CoderError> {
+        let opened: anyhow::Result<Box<dyn VideoStream>> = (|| {
             anyhow::ensure!(
                 width > 0 && height > 0,
                 "a {width}x{height} picture has no pixels"
@@ -277,7 +277,7 @@ impl H264Coder for Coder {
             // before it is made room for.
             let mut backend = self.backend(Planes::coded_size(width, height))?;
             let planes = backend.planes(width, height);
-            let stream: Box<dyn H264Stream> = Box::new(Stream {
+            let stream: Box<dyn VideoStream> = Box::new(Stream {
                 backend,
                 picture: Picture::new(width, height, planes),
             });
@@ -294,13 +294,13 @@ struct Stream {
     backend: Box<dyn Backend>,
 }
 
-impl H264Stream for Stream {
+impl VideoStream for Stream {
     fn read_bgrx(
         &mut self,
         pixels: &[u8],
         stride: usize,
         changed: Option<&[Rect]>,
-    ) -> Result<(), H264Error> {
+    ) -> Result<(), CoderError> {
         self.picture
             .read_bgrx(pixels, stride, changed)
             .map_err(|e| format!("{e:#}").into())
@@ -315,7 +315,7 @@ impl H264Stream for Stream {
         keyframe: bool,
         quality: u8,
         out: &mut Vec<u8>,
-    ) -> Result<bool, H264Error> {
+    ) -> Result<bool, CoderError> {
         let coded: anyhow::Result<bool> = (|| {
             anyhow::ensure!(
                 self.picture.filled,
