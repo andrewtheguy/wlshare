@@ -3,9 +3,10 @@
 Experimental. A wlshare daemon on a machine with no GPU codes its H.264 with
 libx264, on its processor. The encoding agent, `wlshare-enc-agent`, runs on
 another machine that has a hardware H.264 encoder and lends it to that
-daemon: the daemon sends it what changed of each picture, uncompressed, and
-is sent the coded frame back. It is for a wired link that is very fast, as
-a virtual machine has to the host it runs on.
+daemon: the daemon sends it what changed of each picture, uncompressed
+unless it is [told to pack it](#compressing-the-pictures-on-a-lan), and is
+sent the coded frame back. It is for a wired link that is very fast, as a
+virtual machine has to the host it runs on.
 [`architecture.md`](https://github.com/andrewtheguy/wlshare/blob/main/docs/architecture.md#the-encoding-agent)
 says how it works and why; this is how to set it up.
 
@@ -23,18 +24,21 @@ Two machines with a wired link between them that is very fast:
   the host. A QEMU guest can also share memory with the agent and not send
   it the pictures at all:
   [Shared memory with the guest](#shared-memory-with-the-guest).
-- **Two wired machines on a LAN faster than gigabit**, 2.5 Gbit/s or more.
+- **Two wired machines on a LAN**: faster than gigabit, 2.5 Gbit/s or more,
+  as the pictures are, or a gigabit one with wlshare
+  [compressing them](#compressing-the-pictures-on-a-lan).
 
 How fast depends on what moves. Only what changed of a picture is sent, so a
 still desktop sends nothing and a typed letter a few kilobytes; a video
 filling the screen is the whole picture every frame. At 1920×1080 that is
 3 MB a frame, about 750 Mbit/s at 30 frames a second, and at 3840×2160 four
-times that, 3 Gbit/s. A link that cannot carry it has the frame rate fall,
-and a frame that takes five seconds ends the session.
+times that, 3 Gbit/s; compressed, about a quarter of it. A link that cannot
+carry it has the frame rate fall, and a frame that takes five seconds ends
+the session.
 
 It is not for Wi-Fi, a link between sites, or the internet. The pictures
-cross the link uncompressed and in the clear: the key the two machines share
-proves each to the other and encrypts nothing.
+cross the link in the clear, compressed or not: the key the two machines
+share proves each to the other and encrypts nothing.
 
 Two things to know before choosing it:
 
@@ -149,7 +153,9 @@ address = "192.168.1.20:5990"
 ```
 
 `hardware_h264` has to be on, which it is by default: with it off the table
-is not used.
+is not used. On a LAN, `compress = true` in the table sends the pictures in
+a quarter of the bytes:
+[Compressing the pictures on a LAN](#compressing-the-pictures-on-a-lan).
 
 `address` is the agent's own address and the port it listens on, what its
 `LISTEN` says: with `LISTEN=0.0.0.0:5990`, an address of the agent's machine
@@ -169,6 +175,45 @@ hardware H.264: the agent at 192.168.1.20:5990, experimental
 
 or, with the agent not answering, a warning that says why, and that sessions
 needing H.264 fail until it does. The daemon starts either way.
+
+## Compressing the pictures on a LAN
+
+Between two machines on a LAN, the link is what a picture waits on, and
+wlshare can pack each one before it is sent. It is exact: the agent's
+encoder is handed the same picture, sample for sample, and codes the same
+stream. A video is then about a quarter of the bytes, a desktop a tenth to
+a quarter of what it sent, which was less to begin with:
+
+| A video filling the screen, 30 frames a second | as it is | compressed |
+| --- | --- | --- |
+| 1920×1080 | 750 Mbit/s | about 190 |
+| 3840×2160 | 3 Gbit/s | about 590 |
+
+So a gigabit LAN carries either. It costs wlshare's machine about a
+millisecond and a half of its processor for a whole 1920×1080 picture, and
+the agent's about two to unpack it; four times that at 3840×2160
+([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
+
+Turn it on in the daemon's `[enc_agent]` table, and restart the daemon:
+
+```toml
+[enc_agent]
+address = "192.168.1.20:5990"
+compress = true
+```
+
+The agent needs nothing set: it reads each picture as it was sent. Its log
+says what a stream came to once it ends:
+
+```
+its stream ended after 497 frames: 1545.9 MB of pictures in, 1545.9 MB of them packed into 409.2 MB, and 31.9 MB of stream out, 6.0 ms a frame in the encoder
+```
+
+Leave it off where the agent is on the host of wlshare's virtual machine,
+or in a container there: a whole picture crosses that link in about a
+millisecond, sooner than it packs, and the packing would only cost. With
+[shared memory](#shared-memory-with-the-guest) the pictures are not sent at
+all, and `compress` then touches only a stream the memory had no room for.
 
 ## A virtual machine and its host
 

@@ -139,6 +139,15 @@ pub struct EncAgent {
     /// `ivshmem-plain` device's BAR as sysfs gives it to map. Absent means
     /// the pictures cross the connection.
     pub shared_memory: Option<PathBuf>,
+    /// Whether the pictures that cross the connection are packed first
+    /// (`wlshare_core::agent::pack`): a quarter of a video's bytes, sample
+    /// for sample, for a millisecond and a half of this end's processor a
+    /// 1920×1080 picture and two of the agent's. For a LAN, where the link
+    /// is what holds a picture up; off, as it is unless set, between a
+    /// virtual machine and its host, where the packing would take longer
+    /// than the link does.
+    #[serde(default)]
+    pub compress: bool,
 }
 
 /// The key file's name where none is given, beside the configuration file.
@@ -336,6 +345,10 @@ mod tests {
         c.validate().unwrap();
         let agent = c.enc_agent.as_ref().unwrap();
         assert_eq!(agent.address, "gpu.lan:5990");
+        assert!(!agent.compress, "pictures are packed only where it is said");
+        let packing: Config =
+            toml::from_str("[enc_agent]\naddress = \"gpu.lan:5990\"\ncompress = true").unwrap();
+        assert!(packing.enc_agent.unwrap().compress);
         assert_eq!(
             agent.key_file(Path::new("/etc/x/config.toml")),
             PathBuf::from("/etc/x/enc_agent.key")

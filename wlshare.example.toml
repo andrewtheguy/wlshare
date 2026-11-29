@@ -192,7 +192,8 @@ name = "wlshare"
 # two machines are a virtual machine or container, as this host would be, and
 # the host it runs on, or a sibling there, that has the host's GPU, the
 # pictures crossing a bridge inside the one machine; or two wired machines on
-# a LAN faster than gigabit. It is not for Wi-Fi or a link between sites.
+# a LAN, faster than gigabit, or gigabit with compress on, below. It is not
+# for Wi-Fi or a link between sites.
 #
 # --allow is where this host connects from, as an IPv4 or IPv6 CIDR block,
 # and the agent does not start without one: a single address is a /32 (a
@@ -208,6 +209,14 @@ name = "wlshare"
 # fills a 1920x1080 screen is 3 MB a frame, about 750 Mbit/s at 30 frames a
 # second, so the two machines want a link faster than gigabit between them, or
 # to be on one host.
+#
+# compress = true has wlshare pack the pictures before it sends them, exactly,
+# sample for sample: a video is then a quarter of the bytes, under 200 Mbit/s
+# at 1920x1080 and under 600 at 3840x2160, which a gigabit LAN carries. It
+# costs this host about a millisecond and a half of its processor a 1920x1080
+# picture, and the agent's two. It is for a LAN. Leave it off between a
+# virtual machine and its host: a picture crosses that link sooner than it
+# packs. The agent takes either without being told.
 #
 # The agent is then the only H.264 encoder: there is no fallback. wlshare
 # starts without it and says so, and a session that needs H.264 while the
@@ -238,6 +247,7 @@ name = "wlshare"
 # address = "192.168.1.20:5990"
 # key_file = "/home/me/.config/wlshare/enc_agent.key"   # default: beside this file
 # shared_memory = "/sys/bus/pci/devices/0000:00:14.0/resource2_wc"   # default: none
+# compress = true   # default: false
 
 # The keymap the virtual keyboard uploads and keysyms are resolved through, as
 # XKB rules/model/layout/variant/options names. Empty means the library default.

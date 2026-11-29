@@ -741,10 +741,11 @@ another processor to run libx264 on.
 It is for two machines with a fast link of their own between them, and no
 others: a virtual machine or container with no GPU and the host it runs on,
 or a sibling of it there, that has the host's encoder, the pictures crossing
-a bridge inside one machine; or a machine wired to a LAN faster than gigabit
-and another on it. Everything below is built for that link and is wrong for
-any other: raw pictures, in the clear, to an agent that is told its daemon's
-address and serves that one daemon.
+a bridge inside one machine; or a machine wired to a LAN and another on it,
+the LAN faster than gigabit, or gigabit with the pictures packed. Everything
+below is built for that link and is wrong for any other: whole pictures, in
+the clear, to an agent that is told its daemon's address and serves that one
+daemon.
 
 To the daemon the agent is one more H.264 coder (`Encoder::Remote` in
 `src/h264/`), and a stream on it one more backend beside VA-API's and
@@ -776,15 +777,38 @@ quantizer each was asked at.
   it; a link that is not a trusted LAN goes inside a tunnel (WireGuard, SSH).
   Encrypting the link itself, a megabyte or a hundred a second through an
   AEAD at each end, is the step after this one.
-- **What changed, uncompressed.** The daemon's planes know which macroblocks
+- **What changed, as it is.** The daemon's planes know which macroblocks
   a read wrote into since the last frame, and those are what is sent, as
   rectangles of whole macroblocks merged across and down: a stream's first
   frame is the whole picture, a typed letter a few kilobytes, a frame that
   only refines no pixels at all. A video filling a 1920×1080 screen is the
   whole picture every frame, 3 MB, 93 MB a second at 30 frames: three
   quarters of a gigabit link, so the two machines want a faster link between
-  them, or to be one host. Compressing the pictures would give the daemon's
-  processor back part of what the agent took off it.
+  them, or to be one host, or the pictures packed.
+- **Packed, where the daemon is told to** (`compress` in its `[enc_agent]`
+  table; `agent/pack.rs`). The link a virtual machine has to its host
+  carries a whole picture in a millisecond, and anything done to the
+  picture first costs more than sending it; a LAN is the other way about,
+  the link is what a frame waits on, and there the daemon packs each
+  rectangle's rows before they go. A compressor is the wrong tool for the
+  pictures that need it: LZ4 and zstd find what repeats, which is a
+  desktop, and a desktop's frames are the small ones; a video's samples do
+  not repeat, they are near their neighbours, and LZ4 leaves two fifths of
+  them at three times the cost. So each sample is predicted from the ones
+  to its left, above and above-left, and the differences are written a
+  block of 16 at a time at the one width the block's largest needs, 0 to 8
+  bits: no table and no code a symbol, which is where an entropy coder's
+  processor goes, four times this for the same bytes. A video is a quarter
+  of what it was and a desktop a tenth to a quarter, exactly, for a
+  millisecond and a half of the daemon's processor a 1920×1080 picture and
+  two of the agent's
+  ([measured](video-performance.md#the-encoding-agents-link)). A frame says
+  whether its rows are packed, and the agent reads either, so nothing is
+  agreed and nothing set at the agent; a picture in shared memory is never
+  packed, not being sent. The coder is one source for every processor,
+  compiled a second time for AVX2 and BMI2 on x86-64 and chosen at run
+  time, which a test holds to the baseline's bytes, and a reader written
+  from the format's words alone holds the packer to them.
 - **The link's bytes** are `wlshare-core`'s (`agent/link.rs`), both ends
   built and parsed there, big-endian, and laid out in that module: each end's
   hello (`WLEA`, the link's version, the random), the agent's proof, the
@@ -793,9 +817,10 @@ quantizer each was asked at.
   the places the daemon's streams hold there and where in it the agent put
   the stream's picture, if anywhere, and then the daemon's mark there and
   the agent's word on it; then for each frame the daemon's flags (a
-  keyframe, a refinement), quantizer and rectangles, each with its luma and
-  chroma rows where the picture is not in shared memory, and the agent's
-  access unit. The version is the link's own, not the protocol version: both ends
+  keyframe, a refinement, rows that are packed), quantizer and rectangles,
+  each with its luma and chroma rows where the picture is not in shared
+  memory, as they are or packed (`agent/pack.rs`, which lays those bytes
+  out), and the agent's access unit. The version is the link's own, not the protocol version: both ends
   are wlshare, built from one release, and an end of another version is
   refused in the hello.
 - **No fallback.** A daemon set to an agent has no other H.264 encoder and

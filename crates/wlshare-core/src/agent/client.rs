@@ -8,7 +8,9 @@
 //! encoder. Where the daemon shares memory with the agent
 //! ([`crate::agent::shared`]), the agent places each stream's picture in it
 //! as it opens the stream, the stream's planes are that picture, and what
-//! changed is converted there and not sent.
+//! changed is converted there and not sent. Where the daemon is set to pack
+//! its pictures ([`crate::agent::pack`]), what changed is sent packed, from
+//! a buffer of the stream's own.
 //!
 //! A session waits on its stream, so every wait here has an end: a
 //! connection is made within three seconds an address, a handshake done within
@@ -31,6 +33,7 @@ use crate::agent::link::{
     Span, Timed, hello, keepalive, nonce, open_request, places, proof, read_coded, read_hello,
     read_opened, read_placed, read_proof, read_seen,
 };
+use crate::agent::pack::Packed;
 use crate::agent::shared::{Picture, Region};
 use crate::agent::zerocopy::ZeroCopy;
 use crate::h264::{Backend, Planes, most_coded};
@@ -85,12 +88,14 @@ fn changed(planes: &Planes) -> Vec<Span> {
 }
 
 /// An encoding agent as the daemon is configured with it: where it listens,
-/// the key it shares, and the memory it shares, if it does.
+/// the key it shares, the memory it shares, if it does, and whether its
+/// pictures are sent it packed.
 #[derive(Clone)]
 pub struct Agent {
     address: String,
     key: Arc<[u8]>,
     shared: Option<Arc<Region>>,
+    packs: bool,
     /// The address the name was last found at, every clone's: none until a
     /// stream looks, and none again once a stream could not be opened there.
     found: Arc<Mutex<Option<SocketAddr>>>,
@@ -112,8 +117,16 @@ impl Agent {
             address,
             key: key.into(),
             shared: None,
+            packs: false,
             found: Arc::default(),
         }
+    }
+
+    /// The agent, sent its pictures packed ([`crate::agent::pack`]): every
+    /// stream's whose picture is not in memory the two share.
+    pub fn packing(mut self) -> Self {
+        self.packs = true;
+        self
     }
 
     /// The agent, sharing `region` with this daemon: its streams' pictures
@@ -150,6 +163,11 @@ impl Agent {
     /// Where the agent listens, as configured.
     pub fn address(&self) -> &str {
         &self.address
+    }
+
+    /// Whether the agent is sent its pictures packed.
+    pub fn packs(&self) -> bool {
+        self.packs
     }
 
     /// The agent at `address`, its name last found at `found`, as an
@@ -211,6 +229,9 @@ pub struct Stream {
     /// A frame's request less its rows, which are sent from the planes: the
     /// frame's header and each rectangle's, kept for the next one's bytes.
     head: Vec<u8>,
+    /// A frame's rows packed, where the daemon packs them and they cross
+    /// the connection: sent from here and not from the planes.
+    packed: Option<Packed>,
     /// The most bytes an access unit of this picture is taken to be.
     most: usize,
     /// The pictures' pages handed to the kernel to send.
@@ -303,6 +324,7 @@ impl Stream {
         let sends = ZeroCopy::new(&link).context("sending zero-copy")?;
         Ok(Self {
             link,
+            packed: (agent.packs && picture.is_none()).then(Packed::default),
             picture,
             head: Vec::new(),
             // The agent's own buffer for one.
@@ -318,6 +340,11 @@ impl Stream {
     /// Whether the stream's picture is in shared memory.
     pub fn shares(&self) -> bool {
         self.picture.is_some()
+    }
+
+    /// Whether the stream's pictures cross the connection packed.
+    pub fn packs(&self) -> bool {
+        self.packed.is_some()
     }
 
     /// Whether the stream still sends its pictures zero-copy: not once the
@@ -369,6 +396,7 @@ impl Backend for Stream {
         let frame = Frame {
             keyframe,
             refine: planes.refine,
+            packed: self.packed.is_some(),
             qp,
             spans: spans.len() as u32,
         };
@@ -382,7 +410,14 @@ impl Backend for Stream {
         // it is large, into the kernel's ([`crate::agent::zerocopy`]). In
         // shared memory, the rows already there, converted into the planes
         // that are its picture, and the headers alone sent, the agent being
-        // done with the picture since its last answer.
+        // done with the picture since its last answer. Packed, the rows are
+        // sent from the stream's buffer of them, which the kernel may hold
+        // pages of as it may of the planes'.
+        let packed = self.packed.as_mut().map(|packed| {
+            packed.clear();
+            let rows: Vec<_> = spans.iter().map(|span| packed.rows(span, planes)).collect();
+            (&*packed, rows)
+        });
         let mut request = vec![IoSlice::new(&head[..FRAME_HEAD])];
         match &self.picture {
             Some(picture) => {
@@ -394,9 +429,18 @@ impl Backend for Stream {
                 request.push(IoSlice::new(&head[FRAME_HEAD..]));
             }
             None => {
-                for (span, header) in spans.iter().zip(head[FRAME_HEAD..].chunks(SPAN_HEAD)) {
+                for (n, (span, header)) in spans
+                    .iter()
+                    .zip(head[FRAME_HEAD..].chunks(SPAN_HEAD))
+                    .enumerate()
+                {
                     request.push(IoSlice::new(header));
-                    span.rows(planes, &mut request);
+                    match &packed {
+                        Some((packed, rows)) => {
+                            request.push(IoSlice::new(&packed.bytes()[rows[n].clone()]));
+                        }
+                        None => span.rows(planes, &mut request),
+                    }
                 }
             }
         }
@@ -433,10 +477,12 @@ impl Backend for Stream {
             // planes, and of the headers, sent zero-copy and not settled,
             // which the caller is free to write again or let go once this
             // returns: those buffers are kept until the kernel is done with
-            // them, and the planes are given copies of them. Planes that are
-            // the picture in shared memory, which the agent may be reading
-            // still, are the daemon's own from now on, and none of the
-            // region's, which the agent is free to give another stream once
+            // them, and the planes are given copies of them; where the rows
+            // were sent packed, it is the buffer of those that is kept, and
+            // the planes, which the kernel was never given, stay. Planes
+            // that are the picture in shared memory, which the agent may be
+            // reading still, are the daemon's own from now on, and none of
+            // the region's, which the agent is free to give another stream once
             // it is done.
             self.failed = true;
             let pending = self.sends.pending();
@@ -445,6 +491,8 @@ impl Backend for Stream {
                 let (_, y, uv) = Planes::layout(planes.coded.0 as u16, planes.coded.1 as u16);
                 planes.y = vec![16; y].into();
                 planes.uv = vec![128; uv].into();
+            } else if let (true, Some(packed)) = (pending, &mut self.packed) {
+                buffers.push(packed.take());
             } else if pending {
                 for plane in [&mut planes.y, &mut planes.uv] {
                     let copy = plane.clone();
