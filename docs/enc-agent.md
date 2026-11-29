@@ -154,8 +154,8 @@ address = "192.168.1.20:5990"
 ```
 
 `hardware_h264` has to be on, which it is by default: with it off the table
-is not used. On a LAN, `compress = true` in the table sends the pictures in
-a quarter of the bytes:
+is not used. On a LAN, `compress = true` in the table sends the pictures
+packed, the video measured in a quarter of the bytes:
 [Compressing the pictures on a LAN](#compressing-the-pictures-on-a-lan).
 
 `address` is the agent's own address and the port it listens on, what its
@@ -193,11 +193,15 @@ tenth to a quarter of what it sent, which was less to begin with:
 How far a picture packs is the picture's. Each sample is predicted from its
 neighbours and what that misses is what is sent, so noise, a camera's grain
 or a fine pattern, a checkerboard a pixel wide, packs to little less than it
-was, and at its worst to about 3% more. A gigabit LAN therefore carries any
-video at 1920×1080 and 30 frames a second, which is under 800 Mbit/s
-whatever it shows, and at 3840×2160 one that packs as the measured one did:
-one that packs to a third of its bytes or more is past the link, and its
-frame rate falls as it would with nothing compressed.
+was: a whole picture of it to about 3% more at its worst, and a narrow
+rectangle to more in proportion, 6% where it is 16 samples wide and several
+times its few bytes where it is a picture's edge narrower than that, each
+row carrying its blocks' widths and a last block of 16 written whole. A
+gigabit LAN therefore carries any video filling a 1920×1080 screen at 30
+frames a second, which is under 800 Mbit/s whatever it shows, and at
+3840×2160 one that packs as the measured one did: one that packs to a third
+of its bytes or more is past the link, and its frame rate falls as it would
+with nothing compressed.
 
 It costs wlshare's machine about a millisecond and a half of its processor
 for a whole 1920×1080 picture, and the agent's about two to unpack it; four
