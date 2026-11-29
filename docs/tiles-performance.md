@@ -1,7 +1,7 @@
 # Tiles performance
 
 What the tiles encoding ([The tiles encoding](architecture.md#the-tiles-encoding))
-costs the processor and the link, held and walked, against the `WLSV` stream,
+costs the processor and the link, held and walked,
 and what its rules were chosen by. `examples/motion-bench.rs` in the daemon's
 crate measured it, over the kept captures (`frame-samples/`; see [Capturing
 what the encoder is handed](architecture.md#capturing-what-the-encoder-is-handed)),
@@ -24,32 +24,29 @@ eased settle](#webp-stills-and-the-eased-settle) are the fast PNG they were
 until 2026-11-11, and its settle the one that went at the pace from its
 first tick; their figures stay as what they were measured at.
 
-`WLSV` in every figure here is the VP9 stream it was until 2026-10-29,
-4:4:4 or 4:2:0, its dial walked on the link, which H.264 replaced, its
-dial walked on the link as VP9's was ([The video encoding](architecture.md#the-video-encoding)); its
-figures stay as what the tiles were measured against, and the dials and
-`--quality` the runs name are the options the lists then had.
+The dials and `--quality` the runs name are the options the lists then had.
+The tiles beside the video of the whole desktop are measured as both are
+now, the progressive tiles and VP9 at 4:4:4, the stream that keeps text's
+colour as they do, over the samples and over the whole window and mixed
+sessions on links of 5 Mbit/s and up
+([VP9 at 4:4:4 in software](video-performance.md#vp9-at-444-in-software)).
 
-## The three pictures
+## Held and walked
 
 Measured 2026-10-26 on an eight-core AMD EPYC (Milan) VM, idle and with no
-swap, the regions by libx264 and `WLSV` on four threads, over the samples from
+swap, the regions by libx264 on four threads, over the samples from
 1280×800 to 4K at a ceiling of 90, summed over the scenarios, flood left out:
 
-- **Held**, every still a PNG: 22% of `WLSV` 4:4:4's CPU for 3.2 times its
-  bytes, from 1.9 times on a terminal to 21 on a drag, every capture ending
-  lossless where `WLSV` ends at 42–50 dB.
+- **Held**, every still a PNG: every capture ends lossless.
 - **Walked, standing at the ceiling**: 1.4 times held's CPU — 1.2 to 1.3 times
   where most of the desktop moves (video, a scroll, the mixed session), 2.4 to
   4.5 where most of it is stills, since a whole still costs a WebP about four
   times the fast PNG (99 ms against 23 at 1080p) — for 69% of held's bytes:
   the stills 256 MB of WebP where held sends 1,047 of PNG, the regions the
   same. It ends at 43–49 dB, text included.
-- **Walked to 50 and to 20**: 1.2 and 1.1 times held's CPU, a quarter of
-  `WLSV`'s, for 1.1 and 0.7 times `WLSV`'s bytes: under it on video (63 and
-  30 MB against 117) and the mixed session, and still 3 to 11 times it on a
-  scroll and a drag, where the stills are most of what is sent, before a
-  scroll was a copy ([below](#copies)). The picture
+- **Walked to 50 and to 20**: 1.2 and 1.1 times held's CPU, the video 63
+  and 30 MB; on a scroll and a drag the stills are most of what is sent,
+  before a scroll was a copy ([below](#copies)). The picture
   while it walks is, at 1080p, 38–42 dB at 50 and 34–37 at 20, and it settles
   at the ceiling's.
 
@@ -57,16 +54,14 @@ Over the mixed session at 1920×1080, 3,515 frames:
 
 | Picture | CPU | Bytes | Ends at |
 |---|---:|---:|---|
-| `WLSV`, 4:4:4 | 99.0 s | 114 MB | 49 dB |
-| `WLSV`, 4:2:0 | 78.4 s | 98 MB | 43 dB |
 | Tiles, held | 21.7 s | 262 MB | lossless |
 | Tiles, walked, at the ceiling | 26.2 s | 217 MB | 44 dB |
 | Tiles, walked to 50 | 22.4 s | 93 MB | 44 dB |
 | Tiles, walked to 20 | 20.9 s | 51 MB | 44 dB |
 
-A lower ceiling takes most off `WLSV`: over both mixed sessions its bytes are
-356 MB at 90, 93 at 50 and 31 at 20, where the held tiles' are 794, 431 and
-313, their stills lossless whatever the dial, and the walked tiles' at the
+A lower ceiling takes less off the held tiles than off the walked: over both
+mixed sessions the held tiles' bytes are 794 MB at 90, 431 at 50 and 313 at
+20, their stills lossless whatever the dial, and the walked tiles' at the
 ceiling 654, 279 and 151. Every capture settles within 13 s of its last frame,
 and `check` passes on all 92.
 
@@ -90,10 +85,8 @@ walked to 20, for 41% less CPU held, where its regions no longer stream; a
 dragged window 23–26% fewer, an uncovered one 12–15%, and the mixed session
 10%, 18% and 34%. Video, a video in a window and the walk find no copy and
 send the same, their CPU within the 4% two runs of the same build differ by
-on this VM. Walked to 20, a scroll is 0.6–1.3 times `WLSV`'s bytes, where it
-was 2.1–4.3, and a drag 0.4–10.7 times, where it was 4.0–12.7: from
-2048×1536 up, few of a drag's frames are found as copies, and it still
-streams. While a capture runs the held picture is 49.2 dB where it was 45.9,
+on this VM. From 2048×1536 up, few of a drag's frames are found as copies,
+and it still streams. While a capture runs the held picture is 49.2 dB where it was 45.9,
 a scrolled page's 76 dB. Every capture settles within 13 s of its last frame,
 and `check` passes on all 82.
 
@@ -283,62 +276,56 @@ body taking its share of the budget. Measured 2026-10-27 on the eight-core
 AMD EPYC (Milan) VM, idle and with no swap, with this machine's encode
 times, on the whole window and mixed captures at 1920×1080, 2880×1800@2 and
 3840×2160@2, the dial's ceiling 90, over links of 5, 10, 25 and 50 Mbit/s
-and one that falls from 50 to 5 for 8 s, each walked and held, against
-`WLSV` on the same links.
+and one that falls from 50 to 5 for 8 s, each walked and held.
 
 Two of the session's rules kept the walk from judging the tiles as it judges
-`WLSV`'s frames:
+the video's frames:
 
 - **A stream's START was a keyframe.** An update that started a region's
   stream, or restarted it at a moved dial, held the walk's verdicts for 2 s.
   A window's video starts a stream about every half second, so over the
   window capture the walk never left the ceiling: at 4K over 10 Mbit/s, 23
-  keyframes and no move, 95% of changes shown within 719 ms where `WLSV`
-  took 211. A START is now an ordinary verdict, and only the stills of a
+  keyframes and no move, 95% of changes shown within 719 ms. A START is now an ordinary verdict, and only the stills of a
   picture the client holds nothing of are a keyframe: 2 or 3 a run, where
   there were 15 to 78.
 - **A tick was a verdict.** In a pause, each update of the settle's tiles
   alone arrived on time, so the walk climbed through it (30, 33, 39, 51 over
   one pause of the mixed session) and the next burst walked it back down. Such
   an update is now no verdict, and the first of a pause starts the walk's run
-  of clear updates again, as `WLSV`'s settle does.
+  of clear updates again, as the video's settle does.
 
-The walked tiles, before and after, and `WLSV` walked on the same link:
+The walked tiles, before and after:
 
-| Capture | Link Mbit/s | Frames/s | Mean dial | Shown p95 ms | Moves | `WLSV`: frames/s · dial · p95 |
-|---|---|---:|---:|---:|---:|---:|
-| Window, 1920×1080 | 5 | 11.1 → 20.9 | 87 → 55 | 503 → 237 | 2 → 9 | 23.9 · 82 · 126 |
-| Window, 2880×1800@2 | 5 | 10.8 → 18.9 | 65 → 47 | 842 → 323 | 5 → 4 | 19.7 · 71 · 174 |
-| Window, 3840×2160@2 | 5 | 4.1 → 17.5 | 77 → 26 | 1,374 → 378 | 4, as before | 16.9 · 65 · 225 |
-| Mixed, 1920×1080 | 5 | 13.0 → 14.4 | 64 → 54 | 517 → 305 | 60 → 49 | 14.3 · 75 · 158 |
-| Mixed, 2880×1800@2 | 5 | 6.9 → 13.0 | 58 → 28 | 1,315 → 501 | 47 → 31 | 12.7 · 55 · 225 |
-| Window, 1920×1080 | 10 | 21.6 → 23.4 | 90 → 83 | 178 → 146 | 0 → 4 | 25.6 · 90 · 62 |
-| Window, 2880×1800@2 | 10 | 14.5 → 21.3 | 90 → 66 | 280 → 170 | 0 → 4 | 22.5 · 89 · 127 |
-| Window, 3840×2160@2 | 10 | 8.2 → 18.4 | 90 → 55 | 719 → 235 | 0 → 3 | 18.5 · 82 · 190 |
-| Mixed, 1920×1080 | 10 | 14.2 → 15.1 | 81 → 71 | 300 → 180 | 30 → 46 | 15.2 · 84 · 122 |
-| Mixed, 2880×1800@2 | 10 | 10.2 → 13.9 | 67 → 46 | 623 → 291 | 31 → 49 | 12.9 · 70 · 187 |
-| Window, 1920×1080 | 50 → 5 → 50 | 18.2 → 22.5 | 90 → 72 | 337 → 281 | 0 → 5 | 23.9 · 88 · 128 |
-| Window, 2880×1800@2 | 50 → 5 → 50 | 15.7 → 21.4 | 73 → 60 | 497 → 387 | 5 → 3 | 21.9 · 80 · 201 |
-| Window, 3840×2160@2 | 50 → 5 → 50 | 12.4 → 14.5 | 75 → 56 | 1,074 → 833 | 5 → 4 | 20.9 · 70 · 270 |
-| Mixed, 1920×1080 | 50 → 5 → 50 | 15.8, as before | 90, as before | 54, as before | 0 → 4 | 15.6 · 90 · 53 |
-| Mixed, 2880×1800@2 | 50 → 5 → 50 | 14.9, as before | 90, as before | 110 → 108 | 0, as before | 14.8 · 90 · 80 |
+| Capture | Link Mbit/s | Frames/s | Mean dial | Shown p95 ms | Moves |
+|---|---|---:|---:|---:|---:|
+| Window, 1920×1080 | 5 | 11.1 → 20.9 | 87 → 55 | 503 → 237 | 2 → 9 |
+| Window, 2880×1800@2 | 5 | 10.8 → 18.9 | 65 → 47 | 842 → 323 | 5 → 4 |
+| Window, 3840×2160@2 | 5 | 4.1 → 17.5 | 77 → 26 | 1,374 → 378 | 4, as before |
+| Mixed, 1920×1080 | 5 | 13.0 → 14.4 | 64 → 54 | 517 → 305 | 60 → 49 |
+| Mixed, 2880×1800@2 | 5 | 6.9 → 13.0 | 58 → 28 | 1,315 → 501 | 47 → 31 |
+| Window, 1920×1080 | 10 | 21.6 → 23.4 | 90 → 83 | 178 → 146 | 0 → 4 |
+| Window, 2880×1800@2 | 10 | 14.5 → 21.3 | 90 → 66 | 280 → 170 | 0 → 4 |
+| Window, 3840×2160@2 | 10 | 8.2 → 18.4 | 90 → 55 | 719 → 235 | 0 → 3 |
+| Mixed, 1920×1080 | 10 | 14.2 → 15.1 | 81 → 71 | 300 → 180 | 30 → 46 |
+| Mixed, 2880×1800@2 | 10 | 10.2 → 13.9 | 67 → 46 | 623 → 291 | 31 → 49 |
+| Window, 1920×1080 | 50 → 5 → 50 | 18.2 → 22.5 | 90 → 72 | 337 → 281 | 0 → 5 |
+| Window, 2880×1800@2 | 50 → 5 → 50 | 15.7 → 21.4 | 73 → 60 | 497 → 387 | 5 → 3 |
+| Window, 3840×2160@2 | 50 → 5 → 50 | 12.4 → 14.5 | 75 → 56 | 1,074 → 833 | 5 → 4 |
+| Mixed, 1920×1080 | 50 → 5 → 50 | 15.8, as before | 90, as before | 54, as before | 0 → 4 |
+| Mixed, 2880×1800@2 | 50 → 5 → 50 | 14.9, as before | 90, as before | 110 → 108 | 0, as before |
 
 At 25 Mbit/s and over the walk moves the dial now and then, 0 to 54 times a
 run where it moved 0 to 20, and every p95 is within a few milliseconds of
 what it was or better, the most the window at 4K over 25, 155 ms to 115.
 Held, the tiles are as they were, within what two runs of measured encode
-times differ by: `WLSV`, the same code in both, moved up to 15% at p95
-walked and 11% held, and the held tiles up to a fifth on a link they fill.
+times differ by, up to a fifth at p95 on a link they fill.
 The longest wait of a run moves as much between two such runs as between
 the rules: over the mixed session at 2880×1800@2 over 50 Mbit/s, where the
 dial moved in neither, it was 721 ms before and 1.1 s after.
 
-The tiles now paint about as many frames a second as `WLSV` over 5 and
-10 Mbit/s, within three, at a lower dial, and over a steady 5 or 10 they
-send under three fifths of the link (1.90 Mbit/s of 5 over the mixed session
-at 2880×1800@2). But 95% of their changes take 1.2 to 3.1 times as long to be
-shown as `WLSV`'s, the most on the falling link. Over the mixed session at
-5 and 10 Mbit/s, 1.5 to 2.2 times, the waits are the bursts of stills that
+Over a steady 5 or 10 Mbit/s the tiles now send under three fifths of the
+link (1.90 Mbit/s of 5 over the mixed session at 2880×1800@2). Over the
+mixed session at 5 and 10 Mbit/s the waits are the bursts of stills that
 change the picture outside the video, which the dial does not make smaller,
 so the walk walks the regions down for a delay they did not cause.
 
@@ -375,18 +362,17 @@ it that did not change again.
 
 Measured 2026-10-21 on an Intel UHD 630's low-power encoder, in a container
 with two cores and a flooded 1280×800 terminal, 20 s at quality 90: the H.264
-regions sent 598 frames for 6 s of the daemon's CPU where VP9 sent 176 for
-17 s, both read back whole by FFmpeg's own decoders (`examples/tiles-sink.rs`
+regions sent 598 frames for 6 s of the daemon's CPU, read back whole by
+FFmpeg's own decoder (`examples/tiles-sink.rs`
 in the daemon's crate is the client that was run, and keeps each stream for
 that).
 
 Measured 2026-10-22 on a six-core machine with no GPU, under headless labwc,
-the same flooded terminal at 1280×800 and quality 90, 20 s, every encoder on
+the same flooded terminal at 1280×800 and quality 90, 20 s, the encoder on
 four threads: libx264 `ultrafast` sent 590 frames for 15–17 s of the daemon's
-CPU where VP9 sent 395 for 33 s, about 27 ms of the processor a frame against
-83, at about 1.8 times VP9's bytes a frame, 100–135 Mbit/s against 37;
+CPU, about 27 ms of the processor a frame, at 100–135 Mbit/s;
 libx264's `superfast` and `veryfast`, with CABAC and more search, cost 42 s
-for about 535 frames, no less than VP9. That kept the preset at `ultrafast`
+for about 535 frames. That kept the preset at `ultrafast`
 until 2026-11-03, on a flood, which is a reference and not what a preset is
 chosen by; on the scenarios it is chosen by, `superfast` with its motion
 searched over 128 pixels sends about two fifths of `ultrafast`'s bytes for
@@ -398,15 +384,6 @@ picture's processor time over the samples to 0.92 of what it was, a video's
 to 0.85, for 1.04 times its bytes, and over the longer captures to 0.87
 for 1.12 times
 ([The processor ahead of the bytes](video-performance.md#the-processor-ahead-of-the-bytes)).
-
-## What the rules were chosen by
-
-The rules beyond zDesk's Motion were chosen when the regions were VP9 by
-libvpx at speed 9: told its damage rather than coded whole, a stream's encoder
-costs what moves; a first picture as PNG rather than a stream took 1–15% off
-the CPU over a capture, and nine tenths off a terminal's; a band no stream
-touches sent as its changed tiles rather than whole sent 3–15% fewer bytes
-where the damage is loose.
 
 ## The cache
 
