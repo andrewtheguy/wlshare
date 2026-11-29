@@ -804,16 +804,20 @@ quantizer each was asked at.
   two of the agent's
   ([measured](video-performance.md#the-encoding-agents-link)). What a
   picture packs to is its own, by how far its samples are from what their
-  neighbours predict: 2 bits of a sample's 8 where every one in a block is
-  within a level, 4 where they are within 7, and all 8 where one is more
-  than 64 out, as noise over the whole range has. A row of those is more than it was, by its widths, half a byte a
-  block rounded up to a whole byte, and by what fills its last block out:
-  3% more where the row is a multiple of 32 samples wide, 128 as 1920 or
-  3840, and more where its blocks are an odd number or its last is not
-  full, 4% at 48 samples, 6% at 16 and 15% at 130. At 3840×2160 and 30
-  frames a second a gigabit link carries a video that packs to under a
-  third of its bytes, which one whose samples are commonly more than a
-  level or two from their prediction does not. A frame says
+  neighbours predict, the differences wrapping within 8 bits: no bits where
+  a block's are all zero, 2 of a sample's 8 where they are from −2 to 1, 4
+  where they are from −8 to 7, and all 8 where one is 64 or more or under
+  −64, as noise over the whole range has. A rectangle's first sample has
+  nothing to predict it and is written as it is, so a flat one still has a
+  block at up to 8 bits in each plane. A row at 8 bits is more than it was,
+  by its widths, half a byte a block rounded up to a whole byte, and by
+  what fills its last block out: 3% more where the row is a multiple of 32
+  samples wide, 128 as 1920 or 3840, and more where its blocks are an odd
+  number or its last is not full, 4% at 48 samples, 6% at 16 and 15% at
+  130. A gigabit link carries about 940 Mbit/s of pictures under
+  Ethernet's, IP's and TCP's own bytes, which at 30 frames a second is
+  every 1920×1080 video, 770 Mbit/s at its worst, and a 3840×2160 one that
+  packs to 30% of its bytes or less. A frame says
   whether its rows are packed, and the agent reads either, so nothing is
   agreed and nothing set at the agent; a picture in shared memory is never
   packed, not being sent. The coder is one source for every processor,

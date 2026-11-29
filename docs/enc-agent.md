@@ -191,11 +191,14 @@ tenth to a quarter of what it sent, which was less to begin with:
 | 3840×2160 | 3 Gbit/s | about 590 |
 
 How far a picture packs is the picture's. Each sample is predicted from its
-neighbours, and each block of 16 is written at the bits its largest miss
-needs: none where the picture is flat, 2 of a sample's 8 where every one
-is within a level of its prediction, 4 where they are within 7 levels, and
-all 8 where one is more than 64 out, as in noise over the whole range. It
-is the size of the misses that counts, not whether the picture is noisy:
+neighbours, and what is written is its error, the sample less the
+prediction, wrapping within its 8 bits. A block of 16 is written at the
+bits its largest error needs: none where all 16 are zero, 2 of a sample's 8
+where they are from −2 to 1, 4 where they are from −8 to 7, and all 8 where
+one is 64 or more or under −64, as in noise over the whole range. A
+rectangle's first sample has nothing to predict it and is written as it
+is, so a flat rectangle still has one block at up to 8 bits in each plane.
+It is the size of the errors that counts, not whether the picture is noisy:
 faint noise still packs well.
 
 Beside its blocks each row carries half a byte for each of them, rounded up
@@ -205,12 +208,16 @@ samples wide, 128 the same as 1920 or 3840, and more where its blocks are
 an odd number or its last is not full, 4% at 48 samples, 6% at 16 and 15%
 at 130.
 
-A gigabit LAN therefore carries any video filling a 1920×1080 screen at 30
-frames a second, which is under 800 Mbit/s whatever it shows, and at
-3840×2160 one that packs as the measured one did. One that packs to a third
-of its bytes or more is past the link, as a 3840×2160 video is whose
-samples are commonly more than a level or two from their prediction, and
-its frame rate falls as it would with nothing compressed.
+Reckon a link by what the pictures pack to and how many there are a second.
+A gigabit link carries about 940 Mbit/s of pictures, the rest being
+Ethernet's, IP's and TCP's own bytes: at 30 frames a second, 3.9 MB a
+frame. Every 1920×1080 picture is under that, 3.2 MB packed at its worst,
+about 770 Mbit/s. A 3840×2160 picture is 12.4 MB, so a video of them is
+carried at 30 frames a second where it packs to 30% of its bytes or less,
+as the measured one does at 20%. One that packs to more, or to as much at
+more frames a second, is past the link, and its frame rate falls as it
+would with nothing compressed. The agent's log, below, says what a
+stream's pictures packed to.
 
 It costs wlshare's machine about a millisecond and a half of its processor
 for a whole 1920×1080 picture, and the agent's about two to unpack it; four
