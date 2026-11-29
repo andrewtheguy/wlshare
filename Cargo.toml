@@ -2,9 +2,10 @@
 # root; beside it the bytes of its private extensions, `wlshare-proto`, which
 # the zDesk gateway depends on too (see docs/architecture.md); what the daemon
 # shares with the encoding agent, `wlshare-core`, the hardware H.264 encoder
-# and the agent's link; and the agent, `wlshare-enc-agent`, experimental. The
-# FLAC coding is sound-flac and the Opus coding sound-opus, each its own
-# repository.
+# and the agent's link; the agent, `wlshare-enc-agent`, experimental; and
+# libvpx's bindings, `wlshare-vpx-sys`, for the daemon's VP9 encoder
+# (src/vp9.rs), which no session offers yet. The FLAC coding is sound-flac and
+# the Opus coding sound-opus, each its own repository.
 #
 # All are default members, so a plain `cargo test` and `cargo clippy` on the
 # Linux host the daemon builds on check the whole workspace, the Opus tests
@@ -12,8 +13,8 @@
 # libpam, libpipewire and libavcodec and only runs against a Wayland
 # compositor; elsewhere the protocol crate is tested with `-p wlshare-proto`.
 [workspace]
-members = ["crates/wlshare-proto", "crates/wlshare-core", "crates/wlshare-enc-agent"]
-default-members = [".", "crates/wlshare-proto", "crates/wlshare-core", "crates/wlshare-enc-agent"]
+members = ["crates/wlshare-proto", "crates/wlshare-core", "crates/wlshare-enc-agent", "crates/wlshare-vpx-sys"]
+default-members = [".", "crates/wlshare-proto", "crates/wlshare-core", "crates/wlshare-enc-agent", "crates/wlshare-vpx-sys"]
 resolver = "3"
 
 [workspace.package]

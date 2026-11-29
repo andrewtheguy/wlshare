@@ -35,6 +35,14 @@ wlroots compositor ── Wayland socket ──▶ compositor thread ──▶ F
   stopped by a dependency past the C library and libva, with a systemd unit
   that runs it as an account of its own; [`enc-agent.md`](enc-agent.md) is
   how it is set up.
+- `crates/wlshare-vpx-sys` is libvpx's encoder API, bound by bindgen as it
+  is built, from the headers of the libvpx installed, which it links: for
+  VP9 at 4:4:4 (`src/vp9.rs`), an encoder no session offers yet and nothing
+  on the wire names
+  ([measured](video-performance.md#vp9-at-444-in-software)). The daemon is
+  built with it, and only its tests and `walk-sim --vp9` call the encoder,
+  so the linker leaves libvpx out of the daemon's binary and no package
+  depends on it until a session does.
 - The package at the root, `wlshare`, is the daemon. `rfb/` decides every byte on the wire that
   is not a private extension's: handshake, message parsing and building,
   RSA-AES and its frames, the ZRLE encoder, the video encoder, the tiles

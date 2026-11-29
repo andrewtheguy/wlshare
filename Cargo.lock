@@ -1972,6 +1972,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wlshare-vpx-sys"
+version = "0.0.135"
+dependencies = [
+ "bindgen 0.73.2",
+ "pkg-config",
+]
+
+[[package]]
 name = "x264-sys"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
