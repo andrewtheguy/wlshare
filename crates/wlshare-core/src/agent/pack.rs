@@ -4,10 +4,12 @@
 //! tenth to a quarter where it is a desktop's, sample for sample as it was,
 //! for a millisecond and a half of the daemon's processor a 1920×1080
 //! picture and two of the agent's. Measured in `docs/video-performance.md`,
-//! *The encoding agent's link*. What it comes to is the picture's: noise, or
-//! a pattern a pixel wide, packs to no less than it was, a whole picture of
-//! it to 3% more for its blocks' widths, a rectangle 16 samples wide to 6%,
-//! and a picture's edge narrower than a block to a whole block a row.
+//! *The encoding agent's link*. What it comes to is the picture's: samples
+//! that do not follow from their neighbours, as noise does not, pack to no
+//! less than they were, and a row of them to more, by half a byte for each
+//! of its blocks and by what fills its last one out: 3% more where the row
+//! is a multiple of 32 samples wide, as a whole 1920 or 3840 wide picture's
+//! is, 6% where it is 16, 15% where it is 130, and 17 bytes where it is 2.
 //!
 //! It is for a link the bytes are short on, a LAN: the video measured,
 //! filling a 1920×1080 screen, is 750 Mbit/s as it is and about 190 packed,

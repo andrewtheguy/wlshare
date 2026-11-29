@@ -803,9 +803,12 @@ quantizer each was asked at.
   a millisecond and a half of the daemon's processor a 1920×1080 picture and
   two of the agent's
   ([measured](video-performance.md#the-encoding-agents-link)). What a
-  picture packs to is its own: noise, or a pattern a pixel wide, packs to no
-  less than it was, a whole picture of it to 3% more for its blocks' widths,
-  and a rectangle 16 samples wide to 6%. A frame says
+  picture packs to is its own: samples that do not follow from their
+  neighbours, as noise does not, pack to no less than they were, and a row
+  of them to more, by half a byte for each of its blocks and by what fills
+  its last one out: 3% more where the row is a multiple of 32 samples wide,
+  as a whole 1920 or 3840 wide picture's is, and more in proportion where
+  it is narrower or no multiple of 16. A frame says
   whether its rows are packed, and the agent reads either, so nothing is
   agreed and nothing set at the agent; a picture in shared memory is never
   packed, not being sent. The coder is one source for every processor,

@@ -213,13 +213,14 @@ name = "wlshare"
 # compress = true has wlshare pack the pictures before it sends them, exactly,
 # sample for sample. How far one packs is the picture's: the video measured
 # is then a quarter of the bytes, about 190 Mbit/s at 1920x1080 and 590 at
-# 3840x2160, which a gigabit LAN carries; noise, a camera's grain or a fine
-# pattern packs to little less than it was, and a 3840x2160 video of such is
-# more than a gigabit link carries, packed or not, its frame rate falling. It
-# costs this host about a millisecond and a half of its processor a 1920x1080
-# picture, and the agent's two. It is for a LAN. Leave it off between a
-# virtual machine and its host: a picture crosses that link sooner than it
-# packs. The agent takes either without being told.
+# 3840x2160, which a gigabit LAN carries; noise or a camera's grain, samples
+# that do not follow from their neighbours, packs to little less than it was,
+# and a 3840x2160 video of such is more than a gigabit link carries, packed
+# or not, its frame rate falling. It costs this host about a millisecond and
+# a half of its processor a 1920x1080 picture, and the agent's two. It is for
+# a LAN. Leave it off between a virtual machine and its host: a picture
+# crosses that link sooner than it packs. The agent takes either without
+# being told.
 #
 # The agent is then the only H.264 encoder: there is no fallback. wlshare
 # starts without it and says so, and a session that needs H.264 while the

@@ -191,12 +191,13 @@ tenth to a quarter of what it sent, which was less to begin with:
 | 3840×2160 | 3 Gbit/s | about 590 |
 
 How far a picture packs is the picture's. Each sample is predicted from its
-neighbours and what that misses is what is sent, so noise, a camera's grain
-or a fine pattern, a checkerboard a pixel wide, packs to little less than it
-was: a whole picture of it to about 3% more at its worst, and a narrow
-rectangle to more in proportion, 6% where it is 16 samples wide and several
-times its few bytes where it is a picture's edge narrower than that, each
-row carrying its blocks' widths and a last block of 16 written whole. A
+neighbours and what that misses is what is sent, so samples that do not
+follow from their neighbours, noise or a camera's grain, pack to little
+less than they were, and at their worst to more: each row carries half a
+byte for every 16 of its samples and is written out to a whole 16. That is
+about 3% more where a row is a multiple of 32 samples wide, as a whole
+1920×1080 or 3840×2160 picture's is, and more in proportion where it is
+narrower or no multiple of 16: 6% at 16 wide, 15% at 130. A
 gigabit LAN therefore carries any video filling a 1920×1080 screen at 30
 frames a second, which is under 800 Mbit/s whatever it shows, and at
 3840×2160 one that packs as the measured one did: one that packs to a third
