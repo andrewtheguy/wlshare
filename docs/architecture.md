@@ -805,10 +805,11 @@ quantizer each was asked at.
   ([measured](video-performance.md#the-encoding-agents-link)). What a
   picture packs to is its own, by how far its samples are from what their
   neighbours predict, the differences wrapping within 8 bits: no bits where
-  a block's are all zero, 2 of a sample's 8 where they are from −2 to 1, 4
-  where they are from −8 to 7, and all 8 where one is 64 or more or under
-  −64, as noise over the whole range has. A rectangle's first sample has
-  nothing to predict it and is written as it is, so a flat one still has a
+  a block's are all zero, no more than 2 of a sample's 8 where they are
+  from −2 to 1, no more than 4 where they are from −8 to 7, and all 8 where
+  one is 64 or more or under −64, as noise over the whole range has. A
+  rectangle's first sample has nothing to predict it and is its own
+  difference, written as any other is, so a flat one still has a
   block at up to 8 bits in each plane. A row at 8 bits is more than it was,
   by its widths, half a byte a block rounded up to a whole byte, and by
   what fills its last block out: 3% more where the row is a multiple of 32
@@ -816,8 +817,9 @@ quantizer each was asked at.
   number or its last is not full, 4% at 48 samples, 6% at 16 and 15% at
   130. A gigabit link carries about 940 Mbit/s of pictures under
   Ethernet's, IP's and TCP's own bytes, which at 30 frames a second is
-  every 1920×1080 video, 770 Mbit/s at its worst, and a 3840×2160 one that
-  packs to 30% of its bytes or less. A frame says
+  every 1920×1080 video, 770 Mbit/s at its worst, and a 3840×2160 one whose
+  pictures pack to under 3.9 MB each: 30% of their bytes, about 900 Mbit/s,
+  is the figure to plan by, a margin and not the edge. A frame says
   whether its rows are packed, and the agent reads either, so nothing is
   agreed and nothing set at the agent; a picture in shared memory is never
   packed, not being sent. The coder is one source for every processor,

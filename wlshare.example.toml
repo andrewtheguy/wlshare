@@ -216,8 +216,9 @@ name = "wlshare"
 # 3840x2160, which a gigabit LAN carries. The further a picture's samples
 # are from what their neighbours predict, the less it packs, down to nothing
 # saved. A gigabit link carries about 940 Mbit/s of pictures: at 30 frames a
-# second, any 1920x1080 video, and a 3840x2160 one that packs to 30% of its
-# bytes or less. One that packs to more has its frame rate fall; the agent's
+# second, any 1920x1080 video; for a 3840x2160 one, plan on its packing to
+# 30% of its bytes or less, about 900 Mbit/s. A video whose packed megabits a
+# second are over what the link carries has its frame rate fall; the agent's
 # log says what a stream's pictures packed to. It costs this host about a
 # millisecond and a half of its processor a 1920x1080 picture, and the
 # agent's two. It is for a LAN. Leave it off between a virtual machine and

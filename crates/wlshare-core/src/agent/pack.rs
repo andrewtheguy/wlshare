@@ -6,15 +6,16 @@
 //! picture and two of the agent's. Measured in `docs/video-performance.md`,
 //! *The encoding agent's link*. What it comes to is the picture's, by how
 //! far its samples are from what their neighbours predict, the differences
-//! below: no bits where a block's are all zero, 2 of a sample's 8 where
-//! they are from -2 to 1, 4 where they are from -8 to 7, and all 8 where
-//! one is 64 or more or under -64, as noise over the whole range has. A
-//! rectangle's first sample has nothing to predict it, so a flat one still
-//! has a block at up to 8 bits in each plane. A row at 8 bits is more than
-//! it was, by its widths, half a byte a block rounded up to a whole byte,
-//! and by what fills its last block out: 3% more where the row is a
-//! multiple of 32 samples wide, 128 as 1920 or 3840, 4% where it is 48, 6%
-//! where it is 16, 15% where it is 130, and 17 bytes where it is 2.
+//! below: no bits where a block's are all zero, no more than 2 of a
+//! sample's 8 where they are from -2 to 1, no more than 4 where they are
+//! from -8 to 7, and all 8 where one is 64 or more or under -64, as noise
+//! over the whole range has. A rectangle's first sample has nothing to
+//! predict it and is its own difference, folded as any other, so a flat
+//! one still has a block at up to 8 bits in each plane. A row at 8 bits is
+//! more than it was, by its widths, half a byte a block rounded up to a
+//! whole byte, and by what fills its last block out: 3% more where the row
+//! is a multiple of 32 samples wide, 128 as 1920 or 3840, 4% where it is
+//! 48, 6% where it is 16, 15% where it is 130, and 17 bytes where it is 2.
 //!
 //! It is for a link the bytes are short on, a LAN: the video measured,
 //! filling a 1920×1080 screen, is 750 Mbit/s as it is and about 190 packed,

@@ -193,11 +193,12 @@ tenth to a quarter of what it sent, which was less to begin with:
 How far a picture packs is the picture's. Each sample is predicted from its
 neighbours, and what is written is its error, the sample less the
 prediction, wrapping within its 8 bits. A block of 16 is written at the
-bits its largest error needs: none where all 16 are zero, 2 of a sample's 8
-where they are from −2 to 1, 4 where they are from −8 to 7, and all 8 where
-one is 64 or more or under −64, as in noise over the whole range. A
-rectangle's first sample has nothing to predict it and is written as it
-is, so a flat rectangle still has one block at up to 8 bits in each plane.
+bits its largest error needs: none where all 16 are zero, no more than 2 of
+a sample's 8 where they are from −2 to 1, no more than 4 where they are
+from −8 to 7, and all 8 where one is 64 or more or under −64, as in noise
+over the whole range. A rectangle's first sample has nothing to predict it,
+so it is its own error and written as any other is, 8 bits where it is 64
+or more: a flat rectangle still has one block at up to 8 bits in each plane.
 It is the size of the errors that counts, not whether the picture is noisy:
 faint noise still packs well.
 
@@ -212,12 +213,15 @@ Reckon a link by what the pictures pack to and how many there are a second.
 A gigabit link carries about 940 Mbit/s of pictures, the rest being
 Ethernet's, IP's and TCP's own bytes: at 30 frames a second, 3.9 MB a
 frame. Every 1920×1080 picture is under that, 3.2 MB packed at its worst,
-about 770 Mbit/s. A 3840×2160 picture is 12.4 MB, so a video of them is
-carried at 30 frames a second where it packs to 30% of its bytes or less,
-as the measured one does at 20%. One that packs to more, or to as much at
-more frames a second, is past the link, and its frame rate falls as it
-would with nothing compressed. The agent's log, below, says what a
-stream's pictures packed to.
+about 770 Mbit/s. A 3840×2160 picture is 12.4 MB, 3 Gbit/s of them at 30
+frames a second, so 30% of its bytes is the figure to plan by there, about
+900 Mbit/s, where the measured video is 20% and 590. It is a margin and
+not the edge: what is past the link is a video whose packed megabits a
+second are over the 940, whatever its share of its bytes and its frames a
+second, and that one's frame rate falls as it would with nothing
+compressed. The agent's log, below, says what a stream's pictures packed
+to and in how many frames: the megabytes a frame, times 8 and the frames a
+second, are its megabits.
 
 It costs wlshare's machine about a millisecond and a half of its processor
 for a whole 1920×1080 picture, and the agent's about two to unpack it; four
