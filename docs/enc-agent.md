@@ -197,8 +197,9 @@ bits its largest error needs: none where all 16 are zero, no more than 2 of
 a sample's 8 where they are from −2 to 1, no more than 4 where they are
 from −8 to 7, and all 8 where one is 64 or more or under −64, as in noise
 over the whole range. A rectangle's first sample has nothing to predict it,
-so it is its own error and written as any other is, 8 bits where it is 64
-or more: a flat rectangle still has one block at up to 8 bits in each plane.
+so it is its own error, wrapping as the rest do, a sample of 235 being −21,
+and written as any other is: a flat rectangle still has one block at up to
+8 bits in each plane.
 It is the size of the errors that counts, not whether the picture is noisy:
 faint noise still packs well.
 
@@ -221,7 +222,7 @@ second are over the 940, whatever its share of its bytes and its frames a
 second, and that one's frame rate falls as it would with nothing
 compressed. The agent's log, below, says what a stream's pictures packed
 to and in how many frames: the megabytes a frame, times 8 and the frames a
-second, are its megabits.
+second, are its megabits a second.
 
 It costs wlshare's machine about a millisecond and a half of its processor
 for a whole 1920×1080 picture, and the agent's about two to unpack it; four
