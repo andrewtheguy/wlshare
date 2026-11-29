@@ -7,10 +7,8 @@ wrapper, which fixes the quantizer when it opens. The question was what the
 switch costs the processor, at the same quantizer; the hardware's encoder is
 the GPU's, and its cost to the processor is the conversion and the copy onto
 its surface, which did not change. Its preset and motion search came later
-([The preset and the search](#the-preset-and-the-search)), and the
-retired VP9 was measured against it as a software encoder
-([Against the retired VP9](#against-the-retired-vp9)). Since 2026-11-12 it
-is set for the processor's time ahead of the bytes
+([The preset and the search](#the-preset-and-the-search)). Since 2026-11-12
+it is set for the processor's time ahead of the bytes
 ([The processor ahead of the bytes](#the-processor-ahead-of-the-bytes)),
 and the processor times measured before that day, libx264's on more than
 one thread, read low ([The clock](#the-clock)). What the hardware's encoder
@@ -18,7 +16,10 @@ sends beside it is [The hardware beside libx264](#the-hardware-beside-libx264),
 and what the encoding agent's link costs is
 [The encoding agent's link](#the-encoding-agents-link). HEVC at 4:4:4
 from libx265 was measured against the progressive tiles and not taken
-([HEVC at 4:4:4 in software](#hevc-at-444-in-software)).
+([HEVC at 4:4:4 in software](#hevc-at-444-in-software)), and VP9 at 4:4:4
+from libvpx against them too, its settings and its walk, which a client
+may ask the video as
+([VP9 at 4:4:4 in software](#vp9-at-444-in-software)).
 
 **How.** lab1 (8 vCPUs of an AMD EPYC Rome, 4 cores with 2 threads each,
 16 GB), idle and alone, swap off, libx264 by `--libx264`, so the encoder had
@@ -181,51 +182,6 @@ depend on the processor), gave what the command line did, within 6%: `WLSV`
 of the browser at 1080p 154.5 KB a frame before and 22.8 after, at
 2880x1800@2 306.1 and 66.5, the drag 3.1 and 1.4, the video 84.3 and 68.2,
 its mean squared error 2.86 and 2.39.
-
-## Against the retired VP9
-
-Measured on 2026-11-04 on lab2 (8 vCPUs of an AMD EPYC Rome, the instance
-rebuilt the night before), idle and alone, swap off. The question was
-whether VP9 4:2:0, coded as the daemon coded it before VP9 was retired
-(`70730c7`), would serve as the software encoder, H.264 kept for the
-hardware, on the hope that it costs no more of the processor for about the
-same bytes.
-
-**How.** Each encoder through its real code path in `motion-bench`, `WLSV`
-alone (the tiles not coded): this libx264 by `--libx264`, and the
-`wlshare-vp9` crate of `70730c7^` (libvpx 1.16, its AVX2 kernels chosen at
-run time) by `--threads 6 --wlsv-chroma 420`: screen tuning, an active map
-of the changed blocks, tile columns by width, 6 threads. Its loop filter,
-which the crate turned off from 2048 wide for the 4:4:4 stream's software
-decoder, was kept on at every width, and its speed, 7 or 9 by how much of
-the picture a frame changes, was fixed at each of 5 to 9 in turn. Every
-`frame-samples` scenario but still at 1920x1080, 2880x1800@2 and
-3840x2160@2 (120 frames, walk whole) and the mixed session at 1920x1080,
-held at dials 90, 75, 60, 42 and 20 (QP 18 to 35). Every frame decoded as
-the page would, PSNR over B, G and R against the capture; bytes at equal
-PSNR is the Bjøntegaard rate, CPU at the PSNR this libx264 reaches at dial
-60, its processor time a frame. Flood is not counted. H.264 is the lower of
-two passes; VP9's speeds one pass, which the result does not hang on. The
-runs, their scripts and the tables are the artifacts'
-`bench/h264-vp9-20261104/`.
-
-**What it showed.** Geometric means over 22 samples, against this libx264:
-
-| VP9 4:2:0 speed | Bytes at equal PSNR | screen (12) | video (3) | CPU |
-|---:|---:|---:|---:|---:|
-| 5 | 0.86 | 0.94 | 0.72 | 2.94 |
-| 6 | 1.06 | 1.33 | 0.76 | 2.45 |
-| 7 | 1.12 | 1.46 | 0.76 | 2.49 |
-| 8 | 1.27 | 1.67 | 0.80 | 1.97 |
-| 9 | 1.38 | 1.93 | 0.80 | 1.71 |
-
-VP9 sends fewer bytes on video and a scroll at every speed (video 0.72–0.80,
-the browser at speed 5 0.40–0.48), and more on a window dragged over a
-still desktop at every speed (2–10 times at speeds 6 to 9, 1.3–2.9 at 5)
-and on one uncovered at 2× scale (1.5–3.6 at speeds 6 to 9, 1.0–1.2 at 5). Its processor time is more at every speed on
-every sample but the terminal: at speed 9, the cheapest, 1.5–2.1 times on
-video and walk, at speed 5, the only one that saves bytes overall, 4–6
-times on video (4K, 240 ms a frame against 56). Software stays libx264.
 
 ## The stream at 4:4:4
 
@@ -553,7 +509,161 @@ libaom 3.12's AV1 at 4:4:4, realtime with their screen tuning, two threads,
 a quantizer of 16 of 63, took 44.2 and 57.8 s, 3.7 and 4.9 times the tiles'
 processor, for 47.5 and 40.2 MB, 28 and 39% fewer bytes, at 42 to 52 dB.
 Chrome decodes both itself, on macOS and on Windows, Firefox the VP9 alone
-and Safari neither.
+and Safari neither. The VP9 was taken further
+([VP9 at 4:4:4 in software](#vp9-at-444-in-software)).
+
+## VP9 at 4:4:4 in software
+
+Measured on 2026-11-28, after libx265 was not taken
+([HEVC at 4:4:4 in software](#hevc-at-444-in-software)): the same question
+of libvpx's VP9 at 4:4:4 (profile 1, 8 bits), which Chrome's and Firefox's
+own decoders take and Safari's does not. It is measured against the
+progressive tiles
+([Progressive tiles](tiles-performance.md#progressive-tiles)), the picture
+that keeps text's colour as it does, and not against the H.264 video, whose
+4:2:0 is another picture. Which settings it is best coded with, what it
+then costs and sends beside the tiles, and whether it follows the walk.
+Over the twelve samples it takes 3.1 times the tiles' processor for 28%
+fewer bytes, and shows a desktop that moves 3 to 13 dB finer. The encoder
+is `src/vp9.rs`, the video of a client that lists `WLS9` beside the video
+encoding ([As VP9 at 4:4:4](architecture.md#as-vp9-at-444)), and
+`walk-sim --vp9` is what plays it here.
+
+**How.** lab1 (the instance of 2026-11-28: four vCPUs of an AMD EPYC 9845,
+Zen 5, four cores of one thread, 8 GB), rebooted for the run, idle and
+alone, swap off, Debian trixie's libvpx 1.15.0. For the settings, a bench
+of libvpx's API as a daemon would drive it (`vp9bench.c`): one frame in and
+one out at the realtime deadline, a quantizer of 16 of 63 on every frame,
+the processor time of the whole process and the wall time of each encode,
+over the six scenarios at 1920x1080 (120 frames, each captured frame once),
+the lower processor time of two passes, FFmpeg decoding each stream for the
+PSNR over R, G and B. For the walk, a `walk-sim` with libvpx behind it,
+which `walk-sim --vp9` has since replaced with the same bytes, beside
+`tiles-walk-sim --libx264` on the same modelled links. The runs, their
+scripts and the tables are the artifacts' `bench/vp9-444-20261128/`.
+
+**The settings.** The base is speed 9, two threads with row
+multithreading, one tile column, screen content tuning and the loop filter
+on. Each setting's processor time and bytes over the six samples against
+it, and the PSNR of the sample it costs most:
+
+| Setting | Processor | Bytes | PSNR |
+|---|---:|---:|---:|
+| speed 8 | +19% | +2% | −0.03 dB |
+| speed 7 | +61% | −8% | −0.26 dB |
+| speed 5 | +114% | −17% | −0.55 dB |
+| one thread | −3% | 0% | −0.01 dB |
+| four threads | +29% | 0% | 0 |
+| two tile columns | +2% | +5% | −0.20 dB |
+| no screen tuning | 0% | +119% | −3.27 dB |
+| no loop filter | −9% | +4% | −1.16 dB |
+| the last frame the only reference | −4% | +7% | −0.41 dB |
+| constant bitrate, the quantizer held | −11% | +5% | −0.42 dB |
+| quantizer 8 | +7% | +67% | +4.4 dB over all six |
+| quantizer 32 | −11% | −52% | −7.3 dB over all six |
+
+Nothing but the base is left standing. One thread takes half again as long
+a frame for the 3%, four take a sixth off a frame's time for the 29%, and
+two tile columns an eighth off it for a third more bytes of a scroll (the
+browser, 12.9 KB a frame to 16.9). The two threads are of those libx264
+would get, the machine's less two: on a machine of three processors or
+fewer the encoder takes one thread, the frame half again as long, and the
+desktop it shares keeps its two. Without screen tuning the browser is
+125.5 KB a frame. The constant bitrate's saving is a scroll's bytes, 58%
+more. Adaptive quantization, the static threshold, the golden frame's
+interval, a chroma quantizer offset and frame-parallel decoding move
+nothing; error resilience (18% more bytes), noise sensitivity (12% more of
+the processor, 3 dB off the video) and the loop filter's sharpness (16
+to 23% more bytes for about a decibel) are worse. The quantizer moves the
+bytes and hardly the processor, as it did for libx265.
+
+**What did not change.** libvpx takes a map of the 16x16 blocks worth its
+look and copies the rest from the frame before
+(`VP8E_SET_ACTIVEMAP`). Handed the blocks whose pixels changed, it takes a
+quarter off the processor (the terminal 5.9 ms a frame to 2.7, the window
+18.2 to 12.2) and sends two thirds more bytes of a drag, 6.2 KB a frame to
+10.4, 0.9 dB coarser. A map of every block codes the base's bytes to the
+byte, so the map costs nothing itself: what costs is the unchanged blocks
+inside a window that moves, forced to copies that break up its motion.
+Widened in each row of 64x64 blocks to everything from the first changed
+block to the last, the map keeps a fifth off the processor for 2% more
+bytes and 0.4 dB at worst, the drag at 8.2 KB. Coding each change in two
+frames, as libx264's macroblocks are before they are flagged
+([What did not change](#what-did-not-change)), gains nothing here.
+
+**Against the progressive tiles**, the twelve samples, the tiles walked on
+a link of 100 Mbit/s on the same boot:
+
+| | Processor | Bytes |
+|---|---:|---:|
+| Progressive tiles | 11.9 s | 65.9 MB |
+| VP9, every block looked at | 44.8 s, 3.8× | 47.1 MB, −28% |
+| VP9, the map by rows | 36.8 s, 3.1× | 47.2 MB, −28% |
+| the same with two tile columns | 36.6 s, 3.1× | 50.1 MB, −24% |
+
+By sample the processor is 2.2 times the tiles' (the window at 1920x1080)
+to 9.8 (the uncover at 2880x1800@2), the video 2.3 and 2.4. VP9 codes
+every one of the 120 frames at 43 to 52 dB, where the tiles send 66 to 147
+updates at 36 to 42 while the desktop moves (47 on the terminal) and 42 to
+48 at rest. It sends more of a drag (3.5 times at 1920x1080, under a
+megabyte either way) and of the uncover at 2880x1800@2 (1.7 times). A
+frame of the video at 2880x1800@2 takes 52 ms at the median, 44 with two
+tile columns.
+
+**The walk.** Each frame is coded at the quantizer its dial asks: 16 at
+wlshare's dial, and at every other dial the one whose step is to 16's as
+H.264's is to QP 18's, 12 at the dial's fine end and 47 at the walk's
+floor, set between frames with no keyframe. The map is the blocks the
+damage touches and those last coded coarser than the frame asks, by rows,
+and a settle frame is the whole picture at the fine end, two of them. Each
+beside the tiles walked on the same link: frames or updates a second,
+Mbit/s, the mean PSNR of what the page showed, and the encoder's share of
+one core. At 1920x1080 but for the last two rows:
+
+| Sample, link | Progressive tiles | VP9 4:4:4 |
+|---|---|---|
+| terminal, 100 Mbit/s | 14.9, 0.59, 47.0 dB, 1.0% | 14.2, 0.49, 50.1 dB, 5.9% |
+| uncover, 100 | 8.4, 1.01, 37.4 dB, 2.0% | 6.7, 0.45, 47.0 dB, 8.3% |
+| browser, 100 | 16.0, 3.35, 36.3 dB, 9.9% | 16.5, 1.84, 49.7 dB, 43.7% |
+| browser, 2 | 5.2, 1.38, 30.2 dB, 4.3% | 11.1, 1.29, 46.4 dB, 30.7% |
+| window, 100 | 26.7, 7.19, 39.3 dB, 14.1% | 25.1, 5.50, 44.3 dB, 38.7% |
+| window, 5 | 15.8, 3.86, 37.7 dB, 8.9% | 17.4, 3.67, 43.5 dB, 29.1% |
+| video, 100 | 18.8, 14.10, 38.4 dB, 25.0% | 19.1, 10.28, 43.0 dB, 70.8% |
+| video, 10 | 11.3, 7.18, 36.6 dB, 15.2% | 12.6, 6.75, 41.9 dB, 47.3% |
+| video, 5 | 5.6, 3.12, 34.9 dB, 8.5% | 9.3, 3.41, 38.5 dB, 32.8% |
+| drag, 100 | 23.3, 0.37, 38.1 dB, 2.9% | 20.7, 1.63, 49.7 dB, 22.8% |
+| drag, 2 | 20.4, 0.38, 38.0 dB, 2.7% | 9.6, 1.42, 44.1 dB, 13.8% |
+| browser at 2880x1800@2, 100 | 16.9, 6.56, 37.7 dB, 23.7% | 16.6, 4.01, 50.1 dB, 99.4% |
+| video at 2880x1800@2, 100 | 20.7, 36.36, 39.7 dB, 70.9% | 12.6, 18.12, 43.7 dB, 141.5% |
+
+- The walk holds: the quantizer steps on a running stream, every frame
+  decodes, and the picture settles.
+- What moves is finer in every sample, by 3 dB on the terminal and 5 to 13
+  on the rest, the tiles sending a tile coarse first and VP9 every frame at
+  its quantizer. At rest it is finer too, by 0.8 dB (the window) to 4.3
+  (the browser, 51.3 dB against 47.1), but for the video, where the tiles
+  end 0.5 dB over it.
+- It sends fewer bytes of everything but the drag, a sixth fewer of the
+  terminal and about half of a scroll and the uncover, so on a link that
+  falls behind it keeps more of the desktop: the browser at 2 Mbit/s 11.1
+  frames a second where the tiles have 5.2 updates, the video at 5 Mbit/s
+  9.3 where they have 5.6.
+- It costs the processor 2.7 times the tiles' (the window) to 7.9 (the
+  drag) at 1920x1080, and a frame is shown later for it, the
+  browser's at 44 ms at the median where the tiles' update is at 32, the
+  video's at 54 where theirs is at 37. At 2880x1800@2 the video outruns it:
+  141% of a core for 12.6 frames a second, where the tiles make 20.7 on
+  71%.
+- A window dragged is where it loses: 4.4 times the tiles' bytes, 3 to 20
+  KB a frame, its realtime search not following the window, and at 2 Mbit/s
+  the walk takes it to dial 63 and 9.6 frames a second where the tiles hold
+  20.4.
+- Its keyframe is coarser than the frames after it, 47.8 dB, and those
+  spend 30 to 48 KB each on what it left.
+- An encode takes about a quarter more of the processor in the walk than
+  in the bench (the browser 24.5 ms a frame against 19.0), the page's
+  decode run between frames; the conversion to 4:4:4 is 0.7 ms a whole
+  frame at 1920x1080.
 
 ## The processor ahead of the bytes
 

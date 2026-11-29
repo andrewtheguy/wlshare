@@ -13,7 +13,7 @@ A VNC server for wlroots-based Wayland compositors, built for the
 [zDesk](https://github.com/andrewtheguy/zdesk) gateway. It captures one
 output through wlr-screencopy, serves it over RFB 3.8 with Raw or ZRLE — or, to
 a client that asks, as zDesk does for its browsers, as one H.264 stream whose
-quality and frame rate follow the link, or for a link with room to spare as lossless WebP
+quality and frame rate follow the link, or that stream as VP9 at 4:4:4, which keeps the colour of text and is coded by libvpx on the processor (alpha), or for a link with room to spare as lossless WebP
 tiles with a video stream for each region that moves, each H.264 by the host's hardware or libx264,
 or, following the link, as RemoteFX Progressive tiles, still or moving (alpha),
 or for a LAN as lossless tiles, still or moving, planar where the desktop is still and by a median predictor where it moves, with no H.264 stream as a Windows host draws under its Lossless policy (experimental) — injects input through the virtual keyboard and pointer protocols,
@@ -57,7 +57,8 @@ tiles. A configured
 login additionally requires RSA-AES. Cursor support is required because wlshare
 never puts the pointer in framebuffer pixels. The density and outputs extensions
 are asked for by the client and stay silent otherwise; zDesk asks for both,
-and for the video stream, or with the picker's *Tiles (alpha)*, *Settles to
+and for the video stream, as VP9 with the picker's *VP9 4:4:4 (alpha)*, or
+with its *Tiles (alpha)*, *Settles to
 lossless* or *Fully lossless (experimental)* the tiles, on a
 `vnc` target with `subtype = "wlshare"`, and reads
 wlshare as any VNC server on a target without it. Audio is a private extension
@@ -233,17 +234,18 @@ to set the two up, with a virtual machine and its host from start to finish.
 
 ## Building
 
-The workspace has four crates: `wlshare`, the daemon, with the RFB protocol
+The workspace has five crates: `wlshare`, the daemon, with the RFB protocol
 it speaks inside it; `wlshare-proto`, the bytes of wlshare's private
 extensions, which the zDesk gateway depends on too, pinned by its
 `proto-v<N>` tag, the protocol version the release that brought it tagged;
 `wlshare-core`, the hardware H.264 encoder through libva, which the daemon
-shares with the last; and `wlshare-enc-agent`, the experimental encoding
+shares with the next; `wlshare-enc-agent`, the experimental encoding
 agent, a binary of its own that lends its machine's hardware encoder to a
 daemon on a machine with no GPU ([`docs/enc-agent.md`](docs/enc-agent.md))
-and needs libva alone.
+and needs libva alone; and `wlshare-vpx-sys`, libvpx's bindings for the
+daemon's VP9 encoder.
 The second has no OS APIs and builds and tests anywhere. The daemon needs libxkbcommon, libpam, libpipewire,
-libavcodec, libx264 and libva — the Wayland protocol is spoken in Rust, with
+libavcodec, libx264, libvpx and libva — the Wayland protocol is spoken in Rust, with
 no libwayland — and
 only runs under a wlroots-based Wayland compositor; its audio tests
 additionally need `ffmpeg`, the independent decoder that reads the Opus
@@ -255,13 +257,14 @@ processor more than its target's baseline. The daemon is the package at
 the repository's root, the others under `crates/`. A bare `cargo
 test` covers them all; elsewhere `cargo test -p wlshare-proto` covers the
 second. Its H.264 tests decode with libavcodec, libx264's frames on every
-machine and the hardware's where there is a VA-API encoder. Build the daemon with `cargo build --release` on a
-Linux host with
+machine and the hardware's where there is a VA-API encoder. Build the
+daemon with `cargo build --release` on a Linux host with
 `libxkbcommon-dev`, `libpam0g-dev`, `libpipewire-0.3-dev`, `libspa-0.2-dev`,
-`libavcodec-dev`, `libx264-dev`, `libva-dev`, `libclang-dev` and
-`pkg-config`. libclang links nothing: PipeWire's, FFmpeg's and x264's `-sys`
-crates generate their bindings with bindgen, which loads it at build time;
-libva's are `wlshare-core`'s own, written out by hand.
+`libavcodec-dev`, `libx264-dev`, `libva-dev`, `libvpx-dev`, `libclang-dev`
+and `pkg-config`. libclang links nothing: PipeWire's, FFmpeg's and x264's
+`-sys` crates and `wlshare-vpx-sys` generate their bindings with bindgen,
+which loads it at build time; libva's are `wlshare-core`'s own, written out
+by hand.
 
 `scripts/capture-frames.sh` builds and runs the capture container
 (`docker/capture/`), with docker or with podman: a headless sway and the daemon started with

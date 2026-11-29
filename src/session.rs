@@ -38,11 +38,13 @@
 //! in the framebuffer meanwhile. Without Fence, TCP's own backpressure paces it.
 //!
 //! A client that lists the video encoding gets every pixel update as one
-//! rectangle over the whole framebuffer, the next frame of one H.264 stream
-//! ([`crate::rfb::video`]), by the encoder the daemon found at startup
-//! ([`crate::h264`]), the host's hardware or libx264. The encoder is made again
-//! at every new size, its first frame an IDR; a non-incremental request or the
-//! encoding's being listed anew also asks for one. A frame between them is handed the damage since the client's last
+//! rectangle over the whole framebuffer, the next frame of one stream
+//! ([`crate::rfb::video`]): H.264 by the encoder the daemon found at startup
+//! ([`crate::h264`]), the host's hardware or libx264, or, for a client that
+//! lists `WLS9` beside it, VP9 at 4:4:4 by libvpx ([`crate::vp9`]). The
+//! encoder is made again at every new size, its first frame a keyframe; a
+//! non-incremental request or the encoding's being listed anew, or in the
+//! other codec, also asks for one. A frame between them is handed the damage since the client's last
 //! one, and the encoder converts that alone: a small change costs a small
 //! conversion. The encode runs on this task's worker, told it is blocking,
 //! and the fence keeps it to one frame in flight as it does a standard pixel
@@ -190,12 +192,13 @@ use crate::rfb::zrle::{ZrleEncoder, encode_raw_rect};
 use crate::rfb::{
     ENCODING_CONTINUOUS_UPDATES, ENCODING_CURSOR, ENCODING_CURSOR_WITH_ALPHA,
     ENCODING_DESKTOP_SIZE, ENCODING_EXTENDED_DESKTOP_SIZE, ENCODING_FENCE, ENCODING_RAW,
-    ENCODING_ZRLE,
+    ENCODING_ZRLE, VideoCoder,
 };
 use crate::shared::{BESIDE, ClientId, Command, Event, FIRST, Seats, Shared};
 use crate::walk::{Pace, QualityWalk};
 use crate::wlcap;
 use wlshare_proto::tiles::TilesPicture;
+use wlshare_proto::video::Codec as VideoCodec;
 
 /// What the server offers at the security step, and what it checks the client
 /// against: RSA-AES with a login, or nothing at all, in which case anyone who
@@ -595,6 +598,9 @@ struct Session {
     /// The client listed the video encoding, which it gets instead of Raw or
     /// ZRLE.
     use_video: bool,
+    /// What the video stream is coded as, as the client's list asks: H.264, or
+    /// VP9 at 4:4:4.
+    video_codec: VideoCodec,
     /// The tiles picture's encoder, at the framebuffer's size once an update
     /// has been sent in it.
     tiles: Option<TilesEncoder>,
@@ -611,7 +617,7 @@ struct Session {
     /// The last video frame was a settle frame: the desktop is quiet, and
     /// the walk was told so at the first.
     video_quiet: bool,
-    /// The next video frame must be an IDR.
+    /// The next video frame must be a keyframe.
     keyframe_owed: bool,
     /// The frame rate this client's link will bear, and for the tiles
     /// picture the quality, of the video stream or the tiles picture,
@@ -722,6 +728,7 @@ impl Session {
             video: None,
             capture: None,
             use_video: false,
+            video_codec: VideoCodec::H264,
             tiles: None,
             use_tiles: false,
             tiles_picture: TilesPicture::Progressive,
@@ -1014,21 +1021,38 @@ impl Session {
                 if self.use_zrle && self.zrle.is_none() {
                     self.zrle = Some(ZrleEncoder::default());
                 }
-                let video = has(ENCODING_VIDEO);
-                if video && !self.use_video {
-                    info!(
-                        "client {}: asked for video, H.264 by {} up to quality {}, walked by its lag",
-                        self.id.0,
-                        self.config.h264.name(),
-                        crate::rfb::QUALITY
-                    );
+                let codec = VideoCodec::listed(&encodings);
+                let video = codec.is_some();
+                // The same encoding in another codec is another stream.
+                let recoded =
+                    self.use_video && codec.is_some_and(|codec| codec != self.video_codec);
+                if let Some(codec) = codec.filter(|_| !self.use_video || recoded) {
+                    match codec {
+                        VideoCodec::H264 => info!(
+                            "client {}: asked for video, H.264 by {} up to quality {}, walked by its lag",
+                            self.id.0,
+                            self.config.h264.name(),
+                            crate::rfb::QUALITY
+                        ),
+                        VideoCodec::Vp9 => info!(
+                            "client {}: asked for video, VP9 at 4:4:4 by libvpx up to quality {}, walked by its lag",
+                            self.id.0,
+                            crate::rfb::QUALITY
+                        ),
+                    }
+                    self.video_codec = codec;
                 }
-                if video && (!self.use_video || self.use_tiles) {
-                    // The walk was the tiles picture's, where that was listed.
+                if video && (!self.use_video || self.use_tiles || recoded) {
+                    // The walk was the tiles picture's, where that was listed,
+                    // or the other codec's stream's.
                     self.walk = QualityWalk::new(crate::rfb::QUALITY, self.config.capture, true);
                 }
-                if video && !self.use_video {
-                    // A decoder that has seen nothing of this stream starts at an IDR.
+                if recoded {
+                    // The encoder is made again at the next frame, whose
+                    // stream starts at a keyframe.
+                    self.video = None;
+                } else if video && !self.use_video {
+                    // A decoder that has seen nothing of this stream starts at a keyframe.
                     self.keyframe_owed = true;
                 } else if !video && self.use_video {
                     // What the client holds is the stream's lossy picture, and
@@ -1847,15 +1871,19 @@ impl Session {
                 }
                 drop(fb);
                 // Opening a VA-API device and an encoder on it blocks, as coding does.
-                let h264 = &self.config.h264;
+                let (h264, codec) = (&self.config.h264, self.video_codec);
                 let encoder = tokio::task::block_in_place(|| {
-                    let mut coder = h264.coder().with_context(|| {
-                        format!(
-                            "opening the H.264 encoder ({}) for the video stream",
-                            h264.name()
-                        )
-                    })?;
-                    VideoEncoder::new(&mut coder, width, height).with_context(|| {
+                    let mut coder: Box<dyn VideoCoder> = match codec {
+                        VideoCodec::H264 => Box::new(h264.coder().with_context(|| {
+                            format!(
+                                "opening the H.264 encoder ({}) for the video stream",
+                                h264.name()
+                            )
+                        })?),
+                        // libvpx's, on any machine: nothing to open but the stream.
+                        VideoCodec::Vp9 => Box::new(crate::vp9::Coder),
+                    };
+                    VideoEncoder::new(&mut *coder, width, height).with_context(|| {
                         format!("starting the video stream of a {width}x{height} desktop")
                     })
                 })?;
@@ -2042,7 +2070,7 @@ impl Session {
                 // unseen, the request pending and the IDR owed, for the frame
                 // the next change brings.
                 warn!(
-                    "client {}: the H.264 encoder made no frame of the desktop; waiting for the next change",
+                    "client {}: the video's encoder made no frame of the desktop; waiting for the next change",
                     self.id.0
                 );
                 return Ok(());

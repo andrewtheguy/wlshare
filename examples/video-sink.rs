@@ -8,7 +8,7 @@
 //! video-sink ADDR --size WxH [--seconds N]
 //!            [--frames N] [--resize SECS:WxH] [--slow SECS:SECS:MILLIS]
 //!            [--keyframe SECS] [--keys] [--h264 FILE] [--beside]
-//!            [--login USER --fingerprint FINGERPRINT]
+//!            [--vp9 [--ivf FILE]] [--login USER --fingerprint FINGERPRINT]
 //! ```
 //!
 //! The handshake is RFB 3.8 with security None, so the daemon is one started
@@ -29,7 +29,7 @@
 //! fence then comes back late and the frames are slowed; the fences
 //! answered promptly after it bring them back.
 //! `--keyframe` asks for the whole framebuffer, non-incrementally, at that
-//! second, which the daemon answers with an IDR. `--frames` keeps the
+//! second, which the daemon answers with a keyframe. `--frames` keeps the
 //! session past `--seconds` until that many frames have come, for content
 //! the encoder takes long over, and for ten times `--seconds` at most: a
 //! desktop that has gone still never sends them. With `--keys` the sink types:
@@ -46,8 +46,11 @@
 //! is not this repository's to be run on what a session was sent. A stream is
 //! of one size, so the file is begun at the first frame, and a frame of
 //! another size, which a resize brings, begins another: `FILE.2`, `FILE.3`
-//! and so on. Every second a line says how many frames and bytes came, and
-//! how many were IDRs.
+//! and so on. With `--vp9` the list names `WLS9` beside the video, so the
+//! stream is VP9 at 4:4:4, and `--ivf` writes its frames as an IVF file where
+//! `--h264` would write H.264's, begun again at a new size as that is. Every
+//! second a line says how many frames and bytes came, and how many were
+//! keyframes.
 
 use std::io::Write as _;
 use std::time::{Duration, Instant};
@@ -84,6 +87,8 @@ struct Args {
     keys: bool,
     beside: bool,
     h264: Option<String>,
+    vp9: bool,
+    ivf: Option<String>,
     login: Option<String>,
     fingerprint: Option<String>,
 }
@@ -121,17 +126,27 @@ fn idr(unit: &[u8]) -> bool {
         .any(|w| w[..3] == [0, 0, 1] && w[3] & 0x1f == 5)
 }
 
-/// The `--h264` file being written and the size of its frames.
+/// Whether a VP9 frame of profile 1 is a keyframe: after its marker and its
+/// profile, it shows no frame it holds already and its type is the key's.
+fn vp9_keyframe(frame: &[u8]) -> bool {
+    frame.first().is_some_and(|first| first & 0b0000_1100 == 0)
+}
+
+/// The `--h264` or `--ivf` file being written, the size of its frames and how
+/// many it holds.
 struct Recording {
     file: std::io::BufWriter<std::fs::File>,
     size: (u16, u16),
+    frames: u64,
 }
 
-/// Write a frame of this size to the `--h264` file: the one being written if
-/// that is its size, and otherwise one begun for it, the first at the path and
-/// each after it at the path with its number.
+/// Write a frame of this size to the `--h264` or `--ivf` file: the one being
+/// written if that is its size, and otherwise one begun for it, the first at
+/// the path and each after it at the path with its number. An IVF file begins
+/// with its header and has each frame behind its length and its number.
 fn record(
     path: &str,
+    ivf: bool,
     recording: &mut Option<Recording>,
     streams: &mut u32,
     size: (u16, u16),
@@ -148,16 +163,31 @@ fn record(
             format!("{path}.{streams}")
         };
         eprintln!("video-sink: {path} is the frames at {}x{}", size.0, size.1);
+        let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
+        if ivf {
+            // The count of frames is left at none: a reader goes by the file's end.
+            file.write_all(b"DKIF\0\0\x20\0VP90")?;
+            file.write_all(&size.0.to_le_bytes())?;
+            file.write_all(&size.1.to_le_bytes())?;
+            file.write_all(&30u32.to_le_bytes())?;
+            file.write_all(&1u32.to_le_bytes())?;
+            file.write_all(&[0; 8])?;
+        }
         *recording = Some(Recording {
-            file: std::io::BufWriter::new(std::fs::File::create(path)?),
+            file,
             size,
+            frames: 0,
         });
     }
-    recording
-        .as_mut()
-        .expect("begun above")
-        .file
-        .write_all(frame)
+    let recording = recording.as_mut().expect("begun above");
+    if ivf {
+        recording
+            .file
+            .write_all(&(frame.len() as u32).to_le_bytes())?;
+        recording.file.write_all(&recording.frames.to_le_bytes())?;
+    }
+    recording.frames += 1;
+    recording.file.write_all(frame)
 }
 
 fn size(s: &str) -> Result<(u16, u16), String> {
@@ -192,6 +222,8 @@ fn parse_args() -> Result<Args, String> {
         keys: false,
         beside: false,
         h264: None,
+        vp9: false,
+        ivf: None,
         login: None,
         fingerprint: None,
     };
@@ -212,6 +244,8 @@ fn parse_args() -> Result<Args, String> {
             "--keys" => parsed.keys = true,
             "--beside" => parsed.beside = true,
             "--h264" => parsed.h264 = Some(value()?),
+            "--vp9" => parsed.vp9 = true,
+            "--ivf" => parsed.ivf = Some(value()?),
             "--login" => parsed.login = Some(value()?),
             "--fingerprint" => parsed.fingerprint = Some(value()?),
             "--keyframe" => parsed.keyframe = Some(value()?.parse().map_err(|_| "seconds")?),
@@ -220,6 +254,12 @@ fn parse_args() -> Result<Args, String> {
     }
     if parsed.size == (0, 0) {
         return Err("--size WxH is needed".into());
+    }
+    if parsed.vp9 && parsed.h264.is_some() {
+        return Err("--h264 writes H.264, which --vp9 asks for none of: --ivf writes VP9".into());
+    }
+    if !parsed.vp9 && parsed.ivf.is_some() {
+        return Err("--ivf writes VP9, which --vp9 asks for".into());
     }
     if parsed.login.is_some() != parsed.fingerprint.is_some() {
         return Err("--login and --fingerprint are given together: the credentials go only to the server whose key has that fingerprint".into());
@@ -325,7 +365,12 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
 
     // Cursor because the daemon requires it of every client; its rectangles
     // are parsed and dropped like everything but the frames.
-    let mut encodings = vec![wlshare_proto::ENCODING_VIDEO];
+    let codec = if args.vp9 {
+        wlshare_proto::video::Codec::Vp9
+    } else {
+        wlshare_proto::video::Codec::H264
+    };
+    let mut encodings = codec.encodings();
     encodings.extend([
         ENCODING_FENCE,
         ENCODING_CONTINUOUS_UPDATES,
@@ -431,12 +476,17 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                             RectBody::Video(frame) => {
                                 frames += 1;
                                 bytes += frame.len() as u64;
-                                if idr(&frame) {
+                                if if args.vp9 {
+                                    vp9_keyframe(&frame)
+                                } else {
+                                    idr(&frame)
+                                } {
                                     keyframes += 1;
                                 }
-                                if let Some(path) = &args.h264 {
+                                if let Some(path) = args.h264.as_ref().or(args.ivf.as_ref()) {
                                     record(
                                         path,
+                                        args.vp9,
                                         &mut recording,
                                         &mut streams,
                                         (rect.width, rect.height),
