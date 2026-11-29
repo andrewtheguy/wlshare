@@ -6,13 +6,15 @@
 //!
 //! ```text
 //! walk-sim CAPTURE [CAPTURE...] [--link MBPS[,MBPS@SECS...]] [--rtt MS]
-//!          [--hop MS] [--paint MS] [--jitter MS] [--libx264]
+//!          [--hop MS] [--paint MS] [--jitter MS] [--libx264 | --vp9]
 //!          [--encode MS] [--timeline FILE] [--stream FILE]
 //!          [--shot MS:FILE | end:FILE]...
 //! ```
 //!
 //! The stream is the daemon's H.264 ([`h264`]): the hardware's where the
-//! machine has a VA-API encoder, unless `--libx264` takes libx264. `--link`
+//! machine has a VA-API encoder, unless `--libx264` takes libx264; or, with
+//! `--vp9`, VP9 at 4:4:4 by libvpx ([`vp9`]), which no session offers and
+//! which is framed here as the H.264 is. `--link`
 //! is the browser's link in Mbit/s, 10 by default, and the rate it changes to
 //! from each `@` second on; `--rtt` its round trip, 40 ms; `--hop` the round
 //! trip between the session and the gateway, 1 ms; `--paint` how long the
@@ -52,8 +54,8 @@
 //! `picture` (`video`), `encoder`, `link` (each rate in Mbit/s and the second
 //! it starts at), `rtt_ms` and `ceiling`.
 //! Every frame is decoded as a page decodes it, by libavcodec's software
-//! decoder ([`decode`]), its picture turned back from BT.601 at studio swing
-//! by `yuv`, outside the time counted: `psnr_mean_db` and `psnr_p10_db` are
+//! decoder ([`decode`]), H.264's or VP9's, its picture turned back from
+//! BT.601 at studio swing by `yuv`, outside the time counted: `psnr_mean_db` and `psnr_p10_db` are
 //! how close each frame left the page to the desktop it was coded from, over
 //! B, G and R, as `tiles-walk-sim`'s are, and `psnr_end_db` the page as the
 //! last frame left it, its settle frames among them.
@@ -88,6 +90,9 @@ mod h264;
 mod rfb;
 mod sim;
 #[allow(dead_code)]
+#[path = "../src/vp9.rs"]
+mod vp9;
+#[allow(dead_code)]
 #[path = "../src/walk.rs"]
 mod walk;
 #[allow(dead_code)]
@@ -98,7 +103,8 @@ mod wlcap;
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 /// What a page holds of the stream: each frame decoded by libavcodec's
-/// software decoder and turned back to `B, G, R, X`, cut to the desktop.
+/// software decoder, H.264's or VP9's, and turned back to `B, G, R, X`, cut
+/// to the desktop.
 struct Page {
     decoder: decode::Decoder,
     planes: Vec<u8>,
@@ -108,9 +114,13 @@ struct Page {
 }
 
 impl Page {
-    fn new() -> Result<Self, Error> {
+    fn new(vp9: bool) -> Result<Self, Error> {
         Ok(Self {
-            decoder: decode::Decoder::new()?,
+            decoder: if vp9 {
+                decode::Decoder::vp9()?
+            } else {
+                decode::Decoder::new()?
+            },
             planes: Vec::new(),
             scratch: Vec::new(),
             size: (0, 0),
@@ -125,7 +135,13 @@ impl Page {
             .decode(unit, &mut self.planes)?
             .ok_or("a frame decoded to no picture")?;
         let (pw, ph) = (picture.width, picture.height);
-        if (pw, ph) != (w.next_multiple_of(2), h.next_multiple_of(2)) {
+        // A picture at 4:2:0 is coded with even sides, one at 4:4:4 as it is.
+        let coded = if picture.full_chroma {
+            (w, h)
+        } else {
+            (w.next_multiple_of(2), h.next_multiple_of(2))
+        };
+        if (pw, ph) != coded {
             return Err(format!("a {w}x{h} desktop decoded as {pw}x{ph}").into());
         }
         let (cw, ch) = picture.chroma();
@@ -142,7 +158,12 @@ impl Page {
             height: ph as u32,
         };
         self.scratch.resize(pw * ph * 4, 0);
-        yuv::yuv420_to_bgra(
+        let to_bgra = if picture.full_chroma {
+            yuv::yuv444_to_bgra
+        } else {
+            yuv::yuv420_to_bgra
+        };
+        to_bgra(
             &planar,
             &mut self.scratch,
             (pw * 4) as u32,
@@ -188,6 +209,7 @@ fn main() -> Result<(), Error> {
     let mut paths = Vec::new();
     let mut rates = vec![(Duration::ZERO, 10e6 / 8.0)];
     let (mut hop, mut libx264, mut encode_ms) = (1.0, false, None::<f64>);
+    let mut vp9 = false;
     let (mut rtt, mut paint, mut jitter) = (40.0, 5.0, 0.0);
     let mut timeline = None;
     let mut shots = Shots::default();
@@ -200,6 +222,7 @@ fn main() -> Result<(), Error> {
             "--rtt" => rtt = millis(&arg, value()?)?,
             "--hop" => hop = millis(&arg, value()?)?,
             "--libx264" => libx264 = true,
+            "--vp9" => vp9 = true,
             "--encode" => encode_ms = Some(millis(&arg, value()?)?),
             "--paint" => paint = millis(&arg, value()?)?,
             "--jitter" => jitter = millis(&arg, value()?)?,
@@ -215,7 +238,15 @@ fn main() -> Result<(), Error> {
     }
     let name = sim::run_name(&paths);
     let link_json = sim::rates_json(&rates);
-    let h264 = h264::Encoder::find(!libx264, None).map_err(|e| format!("{e:#}"))?;
+    if vp9 && libx264 {
+        return Err("--vp9 and --libx264 name two encoders".into());
+    }
+    // VP9 is libvpx's on any machine, with nothing to look for.
+    let h264 = if vp9 {
+        None
+    } else {
+        Some(h264::Encoder::find(!libx264, None).map_err(|e| format!("{e:#}"))?)
+    };
     let mut source = Source::new(paths);
     let mut gateway = Gateway::new(
         rates,
@@ -250,7 +281,7 @@ fn main() -> Result<(), Error> {
     let mut quiet = false;
     let (mut settles, mut settle_bytes) = (0u32, 0usize);
     let mut cpu = Duration::ZERO;
-    let mut page = Page::new()?;
+    let mut page = Page::new(vp9)?;
     let mut psnrs = Vec::new();
     let mut end = 0.0;
 
@@ -311,8 +342,11 @@ fn main() -> Result<(), Error> {
         let d = desk.as_ref().unwrap();
         let (w, h) = d.size;
         if encoder.as_ref().is_none_or(|e| e.size() != d.size) {
-            let mut coder = h264.coder().map_err(|e| format!("{e:#}"))?;
-            encoder = Some(VideoEncoder::new(&mut coder, w, h)?);
+            let mut coder: Box<dyn rfb::VideoCoder> = match &h264 {
+                Some(h264) => Box::new(h264.coder().map_err(|e| format!("{e:#}"))?),
+                None => Box::new(vp9::Coder),
+            };
+            encoder = Some(VideoEncoder::new(&mut *coder, w, h)?);
             asked_key = true;
             damage = None;
         }
@@ -428,7 +462,10 @@ fn main() -> Result<(), Error> {
     println!(
         "{{\"capture\":{},\"picture\":\"video\",\"encoder\":{},\"link\":{link_json},\"rtt_ms\":{rtt},\"ceiling\":{},\"frames\":{frames},\"motion_frames\":{motion_frames},\"keyframes\":{keyframes},\"settles\":{settles},\"settle_bytes\":{settle_bytes},\"fps\":{},\"motion_q_mean\":{},\"motion_q_p10\":{},\"shown_mean_ms\":{},\"shown_p50_ms\":{},\"shown_p95_ms\":{},\"shown_max_ms\":{},\"delivery_p50_ms\":{},\"delivery_p95_ms\":{},\"mbps\":{},\"moves\":{moves},\"downs\":{downs},\"psnr_mean_db\":{:.2},\"psnr_p10_db\":{:.2},\"psnr_end_db\":{end:.2},\"encoder_cpu_pct\":{:.1}}}",
         json(&name),
-        json(h264.name()),
+        json(
+            h264.as_ref()
+                .map_or("libvpx VP9 4:4:4", h264::Encoder::name)
+        ),
         rfb::QUALITY,
         f64::from(frames) / span,
         qualities.iter().sum::<f64>() / qualities.len().max(1) as f64,

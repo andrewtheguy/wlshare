@@ -1932,6 +1932,7 @@ dependencies = [
  "wayland-protocols-wlr",
  "wlshare-core",
  "wlshare-proto",
+ "wlshare-vpx-sys",
  "x264-sys",
  "xkbcommon",
  "xxhash-rust",

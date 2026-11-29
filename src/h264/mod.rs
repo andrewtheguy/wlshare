@@ -335,7 +335,7 @@ impl VideoStream for Stream {
 
 /// The QP a dial asks for: 40 at 1, 16 at 100, finer as the dial rises;
 /// H.264's step doubles every six.
-fn qp(quality: u8) -> u8 {
+pub(crate) fn qp(quality: u8) -> u8 {
     let quality = i32::from(quality.clamp(1, 100));
     (40 - ((quality - 1) * 24 + 49) / 99) as u8
 }

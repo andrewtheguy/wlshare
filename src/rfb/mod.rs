@@ -124,7 +124,8 @@ pub type CoderError = Box<dyn std::error::Error + Send + Sync>;
 /// encoder, the hardware's where the host has one and libx264 otherwise, each
 /// frame one Annex B access unit, the parameter sets ahead of each keyframe's
 /// slices, 8-bit 4:2:0 BT.601 at studio swing, the picture the stream's size
-/// rounded up to even sides.
+/// rounded up to even sides. VP9's at 4:4:4 (`src/vp9.rs`) is one no session
+/// is handed yet.
 /// The video encoding opens a stream of its coder over the whole desktop, the
 /// tiles one for each region that moves, and a failure to open or to code is
 /// its encode's.
@@ -140,8 +141,8 @@ pub trait VideoStream: Send {
     /// apart — as the picture the next frame carries, where `changed` says
     /// it differs from the read before, or anywhere for `None`; the first
     /// read is the whole picture whatever `changed` says. Only the rectangles
-    /// are read, widened to the 2×2 blocks they touch, so the rest of
-    /// `pixels` need not be the picture.
+    /// are read, widened to the 2×2 blocks they touch where the coder's
+    /// picture is 4:2:0, so the rest of `pixels` need not be the picture.
     fn read_bgrx(
         &mut self,
         pixels: &[u8],

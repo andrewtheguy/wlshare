@@ -35,6 +35,10 @@ mod session;
 mod shared;
 mod state;
 mod sway;
+// VP9 at 4:4:4 is an encoder no session offers yet: its tests call it, and
+// `walk-sim`, and nothing of the daemon's until one does.
+#[cfg_attr(not(test), allow(dead_code))]
+mod vp9;
 mod walk;
 mod watch;
 // The capture file, which the daemon writes and the tools in `examples/` read

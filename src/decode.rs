@@ -1,6 +1,8 @@
 //! H.264 into pictures, for the client's camera, and into the quantizers it
 //! was coded at, for the H.264 encoder's trial frames: the system's
-//! libavcodec, linked dynamically, and nothing else of FFmpeg's.
+//! libavcodec, linked dynamically, and nothing else of FFmpeg's. VP9 at 4:4:4
+//! too ([`Decoder::vp9`]), for the tests of the VP9 encoder (`src/vp9.rs`)
+//! and the page `walk-sim` draws, which no session decodes.
 //!
 //! The client encoded the stream — a browser's `VideoEncoder`, Constrained
 //! Baseline — so what arrives is one Annex B access unit at a time, parameter
@@ -17,17 +19,40 @@ use std::ptr;
 
 use ffmpeg_sys_next as ff;
 
-/// One H.264 decoder: a libavcodec context, and the packet and frame it
-/// reuses for every unit.
+/// One decoder, H.264's unless made for VP9: a libavcodec context, and the
+/// packet and frame it reuses for every unit.
 pub struct Decoder {
     context: *mut ff::AVCodecContext,
     packet: *mut ff::AVPacket,
     frame: *mut ff::AVFrame,
+    /// Whether its pictures are 4:4:4, which VP9's are and no other's.
+    full_chroma: bool,
 }
 
 // SAFETY: the pointers are owned by this value alone and libavcodec keeps no
 // thread affinity on a context; it is only ever used from one thread at a time.
 unsafe impl Send for Decoder {}
+
+/// libavutil's `AVVideoEncParams` and `AVVideoBlockParams`, which its
+/// bindings leave out.
+#[repr(C)]
+struct Params {
+    nb_blocks: u32,
+    blocks_offset: usize,
+    block_size: usize,
+    kind: i32,
+    qp: i32,
+    delta_qp: [[i32; 2]; 4],
+}
+
+#[repr(C)]
+struct Block {
+    src_x: i32,
+    src_y: i32,
+    w: i32,
+    h: i32,
+    delta_qp: i32,
+}
 
 /// A decoded picture's geometry. The planes are in the buffer handed to
 /// [`Decoder::decode`], one after another, luma first.
@@ -35,12 +60,20 @@ unsafe impl Send for Decoder {}
 pub struct Picture {
     pub width: usize,
     pub height: usize,
+    /// Whether each chroma plane is the luma's size, 4:4:4, where it is
+    /// otherwise 4:2:0.
+    pub full_chroma: bool,
 }
 
 impl Picture {
-    /// The size of a chroma plane: half of each dimension, rounded up.
+    /// The size of a chroma plane: half of each dimension, rounded up, or
+    /// the luma's at 4:4:4.
     pub fn chroma(self) -> (usize, usize) {
-        (self.width.div_ceil(2), self.height.div_ceil(2))
+        if self.full_chroma {
+            (self.width, self.height)
+        } else {
+            (self.width.div_ceil(2), self.height.div_ceil(2))
+        }
     }
 
     /// Bytes of the whole picture, planes back to back.
@@ -52,30 +85,41 @@ impl Picture {
 
 impl Decoder {
     pub fn new() -> anyhow::Result<Self> {
-        Self::open(false)
+        Self::open(ff::AVCodecID::AV_CODEC_ID_H264, false)
+    }
+
+    /// A decoder of VP9 at 4:4:4, eight bits, one frame a unit: what the VP9
+    /// encoder's tests and `walk-sim`'s page read its stream back with. It
+    /// says each frame's quantizer too ([`Self::quantizer`]).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn vp9() -> anyhow::Result<Self> {
+        Self::open(ff::AVCodecID::AV_CODEC_ID_VP9, true)
     }
 
     /// A decoder that also says the quantizer of every macroblock it decodes
     /// ([`Self::qps`]): the word, for the H.264 encoder's trial frames and its
     /// tests, on what an encoder coded a frame at.
     pub fn with_qps() -> anyhow::Result<Self> {
-        Self::open(true)
+        Self::open(ff::AVCodecID::AV_CODEC_ID_H264, true)
     }
 
-    fn open(qps: bool) -> anyhow::Result<Self> {
+    fn open(id: ff::AVCodecID, qps: bool) -> anyhow::Result<Self> {
+        let full_chroma = id == ff::AVCodecID::AV_CODEC_ID_VP9;
+        let name = if full_chroma { "VP9" } else { "H.264" };
         // SAFETY: each allocation is checked before use, and a failure part way
         // through frees what came before it through `Drop`.
         unsafe {
-            let codec = ff::avcodec_find_decoder(ff::AVCodecID::AV_CODEC_ID_H264);
-            anyhow::ensure!(!codec.is_null(), "this libavcodec has no H.264 decoder");
+            let codec = ff::avcodec_find_decoder(id);
+            anyhow::ensure!(!codec.is_null(), "this libavcodec has no {name} decoder");
             let decoder = Self {
                 context: ff::avcodec_alloc_context3(codec),
                 packet: ff::av_packet_alloc(),
                 frame: ff::av_frame_alloc(),
+                full_chroma,
             };
             anyhow::ensure!(
                 !decoder.context.is_null() && !decoder.packet.is_null() && !decoder.frame.is_null(),
-                "libavcodec could not allocate an H.264 decoder"
+                "libavcodec could not allocate a decoder of {name}"
             );
             (*decoder.context).thread_count = 1;
             (*decoder.context).flags |= ff::AV_CODEC_FLAG_LOW_DELAY as i32;
@@ -84,7 +128,7 @@ impl Decoder {
             }
             check(
                 ff::avcodec_open2(decoder.context, codec, ptr::null_mut()),
-                "opening the H.264 decoder",
+                "opening the decoder",
             )?;
             Ok(decoder)
         }
@@ -128,28 +172,38 @@ impl Decoder {
     /// picture's and each block's delta from it. For a decoder made
     /// [`Self::with_qps`].
     pub fn qps(&mut self, unit: &[u8]) -> anyhow::Result<Vec<i32>> {
-        /// libavutil's `AVVideoEncParams` and `AVVideoBlockParams`, which its
-        /// bindings leave out.
-        #[repr(C)]
-        struct Params {
-            nb_blocks: u32,
-            blocks_offset: usize,
-            block_size: usize,
-            kind: i32,
-            qp: i32,
-            delta_qp: [[i32; 2]; 4],
-        }
-        #[repr(C)]
-        struct Block {
-            src_x: i32,
-            src_y: i32,
-            w: i32,
-            h: i32,
-            delta_qp: i32,
-        }
+        // SAFETY: the side data is read within the block count and offsets
+        // libavutil laid it out with.
+        self.params(unit, |params, data| unsafe {
+            (0..params.nb_blocks as usize)
+                .map(|block| {
+                    let at =
+                        data.add(params.blocks_offset + block * params.block_size) as *const Block;
+                    params.qp + (*at).delta_qp
+                })
+                .collect()
+        })
+    }
+
+    /// Decode one unit, as [`Self::decode`] does, and return the quantizer
+    /// its frame's header names: for VP9 the frame's base index, 0 to 255,
+    /// which every block is coded at where none moves its own.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn quantizer(&mut self, unit: &[u8]) -> anyhow::Result<i32> {
+        self.params(unit, |params, _| params.qp)
+    }
+
+    /// Decode one unit and hand `read` what the decoder says its picture was
+    /// coded at: libavutil's parameters, and where they lie, the blocks'
+    /// after them.
+    fn params<T>(
+        &mut self,
+        unit: &[u8],
+        read: impl FnOnce(&Params, *const u8) -> T,
+    ) -> anyhow::Result<T> {
         let len = i32::try_from(unit.len())?;
-        // SAFETY: as `decode`'s; the side data is read within the block count
-        // and offsets libavutil laid it out with.
+        // SAFETY: as `decode`'s; the side data is libavutil's own, read as
+        // the structure it lays out.
         unsafe {
             check(ff::av_new_packet(self.packet, len), "allocating a packet")?;
             ptr::copy_nonoverlapping(unit.as_ptr(), (*self.packet).data, unit.len());
@@ -168,38 +222,41 @@ impl Decoder {
                 !side.is_null(),
                 "the decoder said no quantizer of the picture"
             );
-            let mut qps = Vec::new();
-            {
-                let params = &*((*side).data as *const Params);
-                for block in 0..params.nb_blocks as usize {
-                    let at = (*side)
-                        .data
-                        .add(params.blocks_offset + block * params.block_size)
-                        as *const Block;
-                    qps.push(params.qp + (*at).delta_qp);
-                }
-            }
+            let read = read(&*((*side).data as *const Params), (*side).data);
             ff::av_frame_unref(self.frame);
-            Ok(qps)
+            Ok(read)
         }
     }
 
     /// Copy the current frame's three planes into `out`, dropping each line's
-    /// padding. Only 4:2:0 at eight bits is taken, which is every stream a
-    /// Constrained Baseline encoder can produce.
+    /// padding. Of H.264 only 4:2:0 at eight bits is taken, which is every
+    /// stream a Constrained Baseline encoder can produce, and of VP9 only
+    /// 4:4:4 at eight, which is what its encoder here makes.
     unsafe fn copy_frame(&self, out: &mut Vec<u8>) -> anyhow::Result<Picture> {
         // SAFETY: the caller has a frame the decoder just filled.
         unsafe {
             let frame = &*self.frame;
             let format = frame.format;
+            let taken = if self.full_chroma {
+                [
+                    ff::AVPixelFormat::AV_PIX_FMT_YUV444P,
+                    ff::AVPixelFormat::AV_PIX_FMT_YUVJ444P,
+                ]
+            } else {
+                [
+                    ff::AVPixelFormat::AV_PIX_FMT_YUV420P,
+                    ff::AVPixelFormat::AV_PIX_FMT_YUVJ420P,
+                ]
+            };
             anyhow::ensure!(
-                format == ff::AVPixelFormat::AV_PIX_FMT_YUV420P as i32
-                    || format == ff::AVPixelFormat::AV_PIX_FMT_YUVJ420P as i32,
-                "the decoder produced pixel format {format}, not 4:2:0"
+                taken.iter().any(|taken| format == *taken as i32),
+                "the decoder produced pixel format {format}, not {}",
+                if self.full_chroma { "4:4:4" } else { "4:2:0" }
             );
             let picture = Picture {
                 width: usize::try_from(frame.width)?,
                 height: usize::try_from(frame.height)?,
+                full_chroma: self.full_chroma,
             };
             let (cw, ch) = picture.chroma();
             out.clear();
@@ -367,7 +424,8 @@ mod tests {
                 picture,
                 Picture {
                     width: WIDTH,
-                    height: HEIGHT
+                    height: HEIGHT,
+                    full_chroma: false,
                 }
             );
             assert_eq!(out.len(), picture.bytes());
@@ -404,7 +462,8 @@ mod tests {
             picture,
             Some(Picture {
                 width: WIDTH,
-                height: HEIGHT
+                height: HEIGHT,
+                full_chroma: false,
             })
         );
     }
@@ -414,6 +473,7 @@ mod tests {
         let picture = Picture {
             width: 5,
             height: 3,
+            full_chroma: false,
         };
         assert_eq!(picture.chroma(), (3, 2));
         assert_eq!(picture.bytes(), 15 + 2 * 6);
