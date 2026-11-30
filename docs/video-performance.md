@@ -1096,57 +1096,65 @@ memory's in its `results/shared-memory-20261117/`, converted straight into
 it in `results/shared-memory-direct-20261117/`.
 
 **Packed, for a LAN.** Measured on 2026-11-29. Between two machines on a
-LAN the link is what a frame waits on, a whole 1920×1080 picture taking
-12 ms there and back at 2 Gbit/s, and a daemon set to (`compress` in its
+LAN the link is what a frame waits on, a whole 1920×1080 picture being
+25 ms of a gigabit link, and a daemon set to (`compress` in its
 `[enc_agent]` table) packs each picture's rows before they go
 ([Packed, where the daemon is told to](architecture.md#the-encoding-agent)).
 What each sample's frames are as the link carries them, what they pack to,
 and what the daemon's packer and the agent's reader take over them as
 built, on one thread: on testdesktop, the same guest, in an hour clear of
 the host's scheduled jobs and with its Kubernetes guests shut down (the
-host 97% idle), each run four times:
+host 94–98% idle), each run four times:
 
 | sample | a frame, MB | packed, of that | pack, ms a frame | unpack, ms a frame |
 |---|---|---|---|---|
-| video, 1920×1080 | 3.11 | 25.4% | 1.55–1.58 | 2.14–2.17 |
-| video, 3840×2160 | 12.44 | 19.6% | 6.4 | 8.4–8.5 |
-| window, the video in one | 0.98 | 32.5% | 0.52 | 0.70–0.71 |
-| browser, a scroll | 3.11 | 11.1% | 1.05–1.06 | 1.42–1.44 |
-| drag | 0.79 | 23.2% | 0.30–0.32 | 0.41–0.44 |
+| video, 1920×1080 | 3.11 | 25.4% | 1.56–1.62 | 2.15–2.25 |
+| video, 3840×2160 | 12.44 | 19.6% | 6.4–6.5 | 8.4–8.5 |
+| window, the video in one | 0.98 | 32.5% | 0.52–0.53 | 0.71–0.73 |
+| browser, a scroll | 3.11 | 11.1% | 1.05–1.10 | 1.43–1.49 |
+| drag | 0.79 | 23.2% | 0.31–0.32 | 0.42–0.44 |
 | small, a desk's small movements | 0.21 | 15.0% | 0.08 | 0.11 |
-| terminal | 0.06 | 14.3% | 0.02–0.03 | 0.03 |
+| terminal | 0.06 | 14.3% | 0.03 | 0.03 |
 
 At 30 frames a second the video is then about 190 Mbit/s at 1920×1080,
 where it is 750 as it is, and about 590 at 3840×2160, where it is 3000:
 inside a gigabit link. On the same guest and hour LZ4 at its closest left
 41.1% of the 1920×1080 video for 4.4–4.5 ms a frame and 32.8% of the
-3840×2160 one for 19.0, and of the scroll 3.9% for 1.2–1.3 ms, zstd 1.5%
-for 1.3–1.4: a match
-finder is the better coder of a desktop and the worse of a video, and it is
-the video the link is short of. Behind the same predictor, an order-0
-Huffman coder left 26.4% of the video for 6.0 ms and zstd 21.5% for 7.0; the
-fixed widths, in a stand-in that used BMI2's `pext`, 25.4% for 1.15, which
-the portable source as built gives for 1.56. On arm64 (an Apple processor's
-virtual machine, 8 cores) the same source packs the 1920×1080 video in
-0.72–0.73 ms a frame and unpacks it in 1.5, and the 3840×2160 one in 2.9
-and 5.9–6.0, to the same bytes.
+3840×2160 one for 19.2, and of the scroll 3.9% for 1.3 ms, zstd 1.5% for
+1.3: a match finder is the better coder of a desktop and the worse of a
+video, and it is the video the link is short of. Behind the same predictor,
+an order-0 Huffman coder left 26.4% of the video for 6.0 ms and zstd 21.5%
+for 7.1; the fixed widths, in a stand-in that used BMI2's `pext`, 25.4% for
+1.19, which the portable source as built gives for 1.56–1.62. Of the other
+predictors behind the fixed widths, the same sample of the picture before
+left 24.9% for 1.32 ms and unpacks in 0.84, at the cost of the daemon and
+the agent each keeping that picture; the better of the two for every 16
+rows 23.9% for 2.23; and the median of the three neighbours 24.6% for 1.26,
+unpacking in 8.2. On arm64 (an Apple processor's virtual machine, 8 cores)
+the same source packs the 1920×1080 video in 0.72–0.73 ms a frame and
+unpacks it in 1.5, and the 3840×2160 one in 2.9 and 5.9–6.0, to the same
+bytes.
 
-A real stream to a real agent, over a LAN: a daemon on an i5-8500T under a
-headless sway, the 1920×1080 video sample played full screen and looped,
-its agent on testdesktop2 (the UHD 630, the shader encoder) about 2 Gbit/s
-and 2 ms away, 20 s each way, twice, the agent's host as quiet as above.
-Each run was the same 496–498 frames, the encoder's own time 5.8–5.9 ms a
-frame either way, and every stream decoded whole:
+A real stream to a real agent, each the 0.0.137 package's binary, in the
+same hour with the Kubernetes guests down: the daemon on testdesktop under a
+headless sway of its own, the 1920×1080 video sample played full screen and
+looped, its agent on testdesktop2 (the UHD 630, the shader encoder), 20 s
+each way, twice. The link between them is the guest's to its host's
+container, not a LAN: what the session shows is what crosses and what
+packing costs each side's processor, not what a link gains by it. Each run
+was 508–510 frames, the encoder's own time 6.0 ms a frame either way, and
+every stream decoded whole:
 
 | | pictures sent, MB | crossed as, MB | daemon's process, s | agent's process, s |
 |---|---|---|---|---|
-| as they are | 1546–1549 | 1546–1549 | 1.77–1.86 | 1.83–1.84 |
-| packed | 1546–1549 | 404–408 | 2.52 | 2.24–2.26 |
+| as they are | 1583–1589 | 1583–1589 | 1.36–1.38 | 1.40 |
+| packed | 1586–1589 | 411–419 | 2.11 | 2.23–2.24 |
 
-So a quarter of the bytes, 620 Mbit/s down to about 160 at the video's own
-25 frames a second, for about 1.4 ms more of the daemon's processor a frame
-and 0.8 ms of the agent's, which reads a quarter of what it read. Not
-measured: how much sooner a frame is back, a camera's video, whose noise no
-predictor takes out, and a link of one gigabit.
+So a quarter of the bytes, 630 Mbit/s down to about 165 at the 25 frames a
+second the session ran at, for about 1.5 ms more of the daemon's processor
+a frame and 1.6 ms of the agent's: two of unpacking, less a third of a
+millisecond of the system's time reading a quarter of the bytes. Not
+measured: a LAN itself, and so how much sooner a frame is back over one; a
+camera's video, whose noise no predictor takes out.
 
 The tools and logs are the artifacts' `bench/agent-link-20261129/`.

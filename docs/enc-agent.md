@@ -241,7 +241,7 @@ The agent needs nothing set: it reads each picture as it was sent. Its log
 says what a stream came to once it ends:
 
 ```
-its stream ended after 497 frames: 1545.9 MB of pictures in, 1545.9 MB of them packed into 409.2 MB, and 31.9 MB of stream out, 6.0 ms a frame in the encoder
+its stream ended after 510 frames: 1586.3 MB of pictures in, 1586.3 MB of them packed into 419.0 MB, and 32.5 MB of stream out, 6.0 ms a frame in the encoder
 ```
 
 Leave it off where the agent is on the host of wlshare's virtual machine,
