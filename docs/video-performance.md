@@ -1130,10 +1130,11 @@ predictors behind the fixed widths, the same sample of the picture before
 left 24.9% for 1.32 ms and unpacks in 0.84, at the cost of the daemon and
 the agent each keeping that picture; the better of the two for every 16
 rows 23.9% for 2.23; and the median of the three neighbours 24.6% for 1.26,
-unpacking in 8.2. On arm64 (an Apple processor's virtual machine, 8 cores)
-the same source packs the 1920×1080 video in 0.72–0.73 ms a frame and
-unpacks it in 1.5, and the 3840×2160 one in 2.9 and 5.9–6.0, to the same
-bytes.
+unpacking in 8.2. On arm64 the same source packs to the same bytes. Its
+timing there is for reference alone, there being no quiet arm64 machine to
+take it on: on an Apple processor's virtual machine of 8 cores, not held
+idle, the 1920×1080 video packed in 0.72–0.73 ms a frame and unpacked in
+1.5, and the 3840×2160 one in 2.9 and 5.9–6.0.
 
 A real stream to a real agent, each the 0.0.137 package's binary, in the
 same hour with the Kubernetes guests down: the daemon on testdesktop under a
