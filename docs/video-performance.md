@@ -1165,8 +1165,12 @@ to three fifths of the processor they did, and the window, a video's
 rows, as the video does. At 30 frames a second the video is then about 360 Mbit/s at
 1920×1080, where it is 750 as it is, and about 1120 at 3840×2160, where it
 is 3000: well inside a gigabit link at 1920×1080, and at 3840×2160 over
-the 940 Mbit/s such a link has for pictures, 25 of the 30 crossing. Under
-0.0.137's format it was 330 and 1070, 26 of the 30.
+the 940 Mbit/s such a link has for pictures. The wire alone has time for 25
+of the 30 there, 40 ms a frame, and a frame is packed before it is sent and
+coded after it is read, one after another, so a session over such a link
+makes fewer than that: how many is not measured, there being no LAN here.
+Under 0.0.137's format it was 330 and 1070, two milliseconds less of the
+wire a 3840×2160 frame and over two more of packing it.
 
 **Why this coder.** Measured on lab1 the same day and on the same samples,
 each coder three times (`linkbench pred`, whose fixed widths are a stand-in

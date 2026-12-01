@@ -823,8 +823,9 @@ quantizer each was asked at.
   and TCP's own bytes, which at 30 frames a second is every 1920×1080
   video, 760 Mbit/s at its worst, and a 3840×2160 one whose pictures pack
   to under 3.9 MB each, 31% of their bytes: the video measured is 38% and
-  1120 Mbit/s, so 25 of its 30 frames a second cross, and a 3840×2160 screen
-  a video fills wants a faster link. A frame says
+  1120 Mbit/s, where the wire alone has time for 25 of its 30 frames a
+  second and each is packed and coded in the same time, so fewer are made,
+  and a 3840×2160 screen a video fills wants a faster link. A frame says
   whether its rows are packed, and the agent reads either, so nothing is
   agreed and nothing set at the agent; a picture in shared memory is never
   packed, not being sent. The coder is one source for every processor,

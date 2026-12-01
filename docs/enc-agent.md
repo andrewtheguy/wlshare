@@ -219,10 +219,12 @@ Ethernet's, IP's and TCP's own bytes: at 30 frames a second, 3.9 MB a
 frame. Every 1920×1080 picture is under that, 3.2 MB packed at its worst,
 about 760 Mbit/s. A 3840×2160 picture is 12.4 MB, 3 Gbit/s of them at 30
 frames a second, and 31% of its bytes is what the link carries: the
-measured video is 38% and 1120 Mbit/s, so 25 of its 30 frames a second
-cross, and a video with more in it fewer. So a gigabit
-link is enough for any video at 1920×1080 and not for one that fills a
-3840×2160 screen at 30 frames a second, which wants a faster link. What is past a link is a video whose packed megabits a second are
+measured video is 38% and 1120 Mbit/s, more than the link carries. The
+wire alone has time for 25 of its 30 frames a second, and each frame is
+packed before it is sent and coded after it is read, in the same time, so
+fewer than that are made, and fewer still of a video with more in it. So
+a gigabit link has room for any video at 1920×1080 and not for one that
+fills a 3840×2160 screen at 30 frames a second, which wants a faster link. What is past a link is a video whose packed megabits a second are
 over what it carries, whatever its share of its bytes and its frames a
 second, and that one's frame rate falls as it would with nothing
 compressed. The agent's log, below, says what a stream's pictures packed
