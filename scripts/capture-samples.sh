@@ -21,12 +21,13 @@
 # would be the earliest, the car still pulling away). The
 # cut's first frame is a whole picture with a keyframe asked, the picture as
 # it stood, and the rest are as the session handed them to its encoder. A
-# capture whose longest run is N frames or fewer is copied whole, and so are
+# capture whose longest run, from where it moves, is N frames or fewer is
+# copied whole, and so are
 # walk, whose frames slow and come back over all of it, a cut keeping only
 # the slowing, mixed, minutes at the desk of which a cut
 # would keep only the busiest, the video full screen, and small and many,
 # whose parts are found by their seconds. A README.md says what
-# this run put there. Nothing in `--out` is removed unless `--clean` is given,
+# this run put there, and of each sample how it was cut. Nothing in `--out` is removed unless `--clean` is given,
 # which first empties it of captures. Needs cargo and zstd on the path.
 set -euo pipefail
 
@@ -110,10 +111,8 @@ for capture in "${all[@]}"; do
 	# The longest run, the earliest of the longest: its frames, and its
 	# first and last.
 	read -r longest first last < <(sed -n 's/.*: frames \([0-9]*\)\.\.\([0-9]*\),.*/\1 \2/p' <<<"$info" | awk '{ n = $2 - $1 + 1; if (n > most) { most = n; a = $1; b = $2 } } END { print most, a, b }')
-	if [[ "$longest" -le "$frames" || "$whole" == *" $scenario "* ]]; then
-		cp "$capture" "$out/$name.part" && mv "$out/$name.part" "$out/$name"
-		window="all $total"
-	else
+	cut=whole
+	if [[ "$longest" -gt "$frames" && "$whole" != *" $scenario "* ]]; then
 		from="$(awk -v name="${name%.wlcap.zst}" '$1 == name { print $2 }' <<<"$chosen")"
 		# A cut is chosen for the capture it was chosen in: a capture of
 		# that name with another clip or another length may not have those
@@ -123,30 +122,46 @@ for capture in "${all[@]}"; do
 			from=""
 		fi
 		if [[ -n "$from" ]]; then
-			how=(--from "$from")
+			cut=chosen how=(--from "$from")
 		elif [[ "$quiet" == *" $scenario "* ]]; then
-			how=()
+			cut=first how=()
 		else
-			how=(--busiest)
+			cut=busiest how=(--busiest)
 		fi
 		said="$(mktemp)"
-		"$wlcap" trim "$capture" --out "$out/$name" --frames "$frames" "${how[@]}" >/dev/null 2>"$said" || { cat "$said" >&2; rm -f "$said"; exit 1; }
-		# `wlcap: trim: frames A..B`
-		window="$(sed -n 's/.*: frames \([0-9]*\)\.\.\([0-9]*\)$/\1–\2/p' "$said") of $total"
+		if "$wlcap" trim "$capture" --out "$out/$name" --frames "$frames" "${how[@]}" >/dev/null 2>"$said"; then
+			# `wlcap: trim: frames A..B`
+			window="$(sed -n 's/.*: frames \([0-9]*\)\.\.\([0-9]*\)$/\1–\2/p' "$said") of $total"
+		elif grep -q "from where it moves, is [0-9]* frames .* short of the $frames asked" "$said"; then
+			# Its run is over N frames and what moves of it is not: wlcap
+			# counts a run past the whole pictures that open it where
+			# nothing follows them for over a second. It is here whole, as
+			# a run of N or fewer is.
+			log "$name: $(sed 's/^wlcap: [^:]*: //' "$said"), so it is copied whole"
+			cut=whole
+		else
+			cat "$said" >&2
+			rm -f "$said"
+			exit 1
+		fi
 		rm -f "$said"
 	fi
-	rows+="| \`$name\` | $window | $(du -h "$out/$name" | cut -f1) |"$'\n'
-	log "$name: $window"
+	if [[ "$cut" == whole ]]; then
+		cp "$capture" "$out/$name.part" && mv "$out/$name.part" "$out/$name"
+		window="all $total"
+	fi
+	rows+="| \`$name\` | $window | $cut | $(du -h "$out/$name" | cut -f1) |"$'\n'
+	log "$name: $window, $cut"
 done
 {
 	echo "# Capture samples"
 	echo
 	echo "The captures of what a wlshare session handed its video encoder, cut to $frames frames each by \`scripts/capture-samples.sh\` in the wlshare repository on $(date -u +%Y-%m-%d), under the names of the captures they are cut from, for an encoder measured on a part of each. What the scenarios are is in the README.md beside the captures."
 	echo
-	echo "Each is cut from the capture's longest run of a size, past the whole pictures that open it where nothing follows them for over a second: a quiet scenario's (still, uncover) first $frames frames, a busy one's the $frames in a row whose frames said the most pixels changed, a whole picture counting as none, the earliest where several tie, the terminal's where they were chosen by eye, from just before the for loop's 40 lines of output to a second and a half after the page printed across the screen, and the video's and the window's the $frames that end before the keyframe asked at 10 s, the clip four seconds into its drive and most of the picture moving (every frame of a video says the same of the picture changed, the whole of it full screen or the window's, so the busiest would be the earliest, the car still pulling away). Its first frame is a whole picture with a keyframe asked, the picture as it stood, its times are counted from it, and every frame after is as captured. A capture whose longest run is $frames frames or fewer is here whole, and so are walk, whose frames slow and come back over all of it, mixed, minutes at the desk, and small and many, the small movements of a desk one kind at a time and several at once, their parts found by their seconds."
+	echo "Each is cut from the capture's longest run of a size, past the whole pictures that open it where nothing follows them for over a second, and its row says how. \`first\`: its first $frames frames, a quiet scenario's (still, uncover). \`busiest\`: the $frames in a row whose frames said the most pixels changed, a whole picture counting as none, the earliest where several tie, a busy scenario's. \`chosen\`: the $frames from a frame chosen in that capture (\`chosen\` in the script): the terminal's by eye, from just before the for loop's 40 lines of output to a second and a half after the page printed across the screen, and the video's and the window's the $frames that end before the keyframe asked at 10 s, the clip four seconds into its drive and most of the picture moving, since every frame of a video says the same of the picture changed, the whole of it full screen or the window's, and the busiest would be the earliest, the car still pulling away. A capture of one of those names that does not hold its chosen frames, made with another clip or shorter, is cut as its scenario's others are, and its row says that. \`whole\`: the capture as it is, where its run from where it moves is $frames frames or fewer, and walk, whose frames slow and come back over all of it, mixed, minutes at the desk, and small and many, the small movements of a desk one kind at a time and several at once, their parts found by their seconds. A cut's first frame is a whole picture with a keyframe asked, the picture as it stood, its times are counted from it, and every frame after is as captured."
 	echo
-	echo "| Capture | Frames | Size |"
-	echo "|---|---|---|"
+	echo "| Capture | Frames | Cut | Size |"
+	echo "|---|---|---|---|"
 	printf '%s' "$rows"
 } >"$out/README.md"
 log "== $out"
