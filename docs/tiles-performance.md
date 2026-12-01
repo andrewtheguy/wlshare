@@ -24,6 +24,13 @@ eased settle](#webp-stills-and-the-eased-settle) are the fast PNG they were
 until 2026-11-11, and its settle the one that went at the pace from its
 first tick; their figures stay as what they were measured at.
 
+The video, the window and the walk of every section are of the clip the
+samples had until 2026-12-01, explosions on black and about 60% black
+itself, the artifacts' `frame-captures/explosions/` and
+`frame-samples/explosions/`: the three were captured again that day from a
+street driven down in daylight, with nothing black in it, and nothing here
+has been measured on those yet.
+
 The dials and `--quality` the runs name are the options the lists then had.
 The tiles beside the video of the whole desktop are measured as both are
 now, the progressive tiles and VP9 at 4:4:4, the stream that keeps text's

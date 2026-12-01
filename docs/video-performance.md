@@ -21,6 +21,15 @@ from libvpx against them too, its settings and its walk, which a client
 may ask the video as
 ([VP9 at 4:4:4 in software](#vp9-at-444-in-software)).
 
+The video, the window and the walk of every section here are of the clip
+the samples had until 2026-12-01, explosions on black and about 60% black
+itself, the artifacts' `frame-captures/explosions/` and
+`frame-samples/explosions/`: its figures stay as what they were measured
+on. The three were captured again that day from a street driven down in
+daylight, with nothing black in it, and the one table measured on those so
+far is the packing's, in
+[The encoding agent's link](#the-encoding-agents-link).
+
 **How.** lab1 (8 vCPUs of an AMD EPYC Rome, 4 cores with 2 threads each,
 16 GB), idle and alone, swap off, libx264 by `--libx264`, so the encoder had
 6 threads. Each sample is 120 frames of `frame-samples` (the 2026-10-29
