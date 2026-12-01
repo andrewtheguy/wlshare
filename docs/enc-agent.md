@@ -32,8 +32,8 @@ How fast depends on what moves. Only what changed of a picture is sent, so a
 still desktop sends nothing and a typed letter a few kilobytes; a video
 filling the screen is the whole picture every frame. At 1920×1080 that is
 3 MB a frame, about 750 Mbit/s at 30 frames a second, and at 3840×2160 four
-times that, 3 Gbit/s; compressed, about half of it at 1920×1080 and a
-third at 3840×2160 where it packs as the video measured did. A link that cannot
+times that, 3 Gbit/s; compressed, about half of it at 1920×1080 and under
+two fifths at 3840×2160 where it packs as the video measured did. A link that cannot
 carry it has the frame rate fall, and a frame that takes five seconds ends
 the session.
 
@@ -183,14 +183,14 @@ Between two machines on a LAN, the link is what a picture waits on, and
 wlshare can pack each one before it is sent. It is exact: the agent's
 encoder is handed the same picture, sample for sample, and codes the same
 stream. The video measured, a street driven down in daylight, is then
-about half of the bytes at 1920×1080 and a third at 3840×2160, and a
+about half of the bytes at 1920×1080 and under two fifths at 3840×2160, and a
 desktop a tenth to three tenths of what it sent, which was less to begin
 with:
 
 | The video measured, filling the screen, 30 frames a second | as it is | compressed |
 | --- | --- | --- |
 | 1920×1080 | 750 Mbit/s | about 360 |
-| 3840×2160 | 3 Gbit/s | about 990 |
+| 3840×2160 | 3 Gbit/s | about 1120 |
 
 How far a picture packs is the picture's. Each sample is predicted from its
 neighbours, and what is written is its error, the sample less the
@@ -219,11 +219,10 @@ Ethernet's, IP's and TCP's own bytes: at 30 frames a second, 3.9 MB a
 frame. Every 1920×1080 picture is under that, 3.2 MB packed at its worst,
 about 760 Mbit/s. A 3840×2160 picture is 12.4 MB, 3 Gbit/s of them at 30
 frames a second, and 31% of its bytes is what the link carries: the
-measured video is 33% and 990 Mbit/s, a little over, so 28 of its 30
-frames a second cross, and a video with more in it fewer. So a gigabit
-link is enough for any video at 1920×1080 and not quite for one that
-fills a 3840×2160 screen at 30 frames a second, which wants a faster
-link. What is past a link is a video whose packed megabits a second are
+measured video is 38% and 1120 Mbit/s, so 25 of its 30 frames a second
+cross, and a video with more in it fewer. So a gigabit
+link is enough for any video at 1920×1080 and not for one that fills a
+3840×2160 screen at 30 frames a second, which wants a faster link. What is past a link is a video whose packed megabits a second are
 over what it carries, whatever its share of its bytes and its frames a
 second, and that one's frame rate falls as it would with nothing
 compressed. The agent's log, below, says what a stream's pictures packed

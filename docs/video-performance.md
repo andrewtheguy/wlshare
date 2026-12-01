@@ -1115,7 +1115,9 @@ thread: 0.0.137's, which wrote 16 differences at a width, and 0.0.138's,
 which writes 32 and one byte for a row that is the one above. Measured on
 2026-12-01 on testdesktop, the guest of the sections before, 4 vCPUs of an
 i5-8400T, in the five minutes its host's Kubernetes guests were shut down
-(19:17–19:22 UTC, the host 98–99% idle): the packer and the reader alone,
+(19:17–19:22 UTC, the host 98–99% idle; the 3840×2160 video in two minutes
+more, 21:11–21:13, its sample captured after the first): the packer and
+the reader alone,
 in memory, held to one vCPU, each figure the median of four rounds, which
 were within 4% of each other but for the window's under 0.0.137, 9%, and
 every picture read back and held to its source byte for byte. The video
@@ -1126,7 +1128,7 @@ black or nearly (under 24, black being 16):
 | sample | a frame, MB | packed, of that: 0.0.137 | 0.0.138 | pack, ms a frame: 0.0.137 | 0.0.138 | unpack, ms a frame: 0.0.137 | 0.0.138 |
 |---|---|---|---|---|---|---|---|
 | video, 1920×1080 | 3.11 | 44.5% | 47.8% | 2.25 | 1.71 | 3.22 | 2.23 |
-| video, 3840×2160 | 12.44 | 30.7% | 33.1% | 8.58 | 6.49 | 11.83 | 8.14 |
+| video, 3840×2160 | 12.44 | 35.8% | 37.6% | 8.92 | 6.69 | 12.71 | 8.86 |
 | window, the video in one | 0.98 | 51.2% | 55.1% | 0.70 | 0.52 | 0.99 | 0.67 |
 | browser, a scroll | 3.11 | 11.1% | 9.9% | 1.13 | 0.47 | 1.57 | 0.56 |
 | drag | 0.79 | 23.2% | 29.5% | 0.32 | 0.19 | 0.45 | 0.26 |
@@ -1141,7 +1143,7 @@ more, where the packers this one was chosen from were measured:
 | sample | pack, ms a frame: 0.0.137 | 0.0.138 | unpack, ms a frame: 0.0.137 | 0.0.138 |
 |---|---|---|---|---|
 | video, 1920×1080 | 1.80 | 1.08 | 1.89 | 1.29 |
-| video, 3840×2160 | 6.55 | 4.11 | 7.15 | 4.91 |
+| video, 3840×2160 | 7.12 | 4.39 | 7.52 | 5.19 |
 | window, the video in one | 0.57 | 0.35 | 0.59 | 0.41 |
 | browser, a scroll | 0.52 | 0.21 | 0.95 | 0.27 |
 | drag | 0.19 | 0.11 | 0.28 | 0.15 |
@@ -1150,23 +1152,23 @@ more, where the packers this one was chosen from were measured:
 
 So 0.0.138 packs a video in a quarter less of the daemon's processor on
 the older machine and two fifths less on the newer, and unpacks it in
-three tenths less of the agent's on both, for 7–8% more bytes; and a
+three tenths less of the agent's on both, for 5–7% more bytes; and a
 scroll, whose rows are the ones above, in two fifths of what packing it
 took and about a third of what unpacking it did, for fewer bytes. What
 the other desktops pack to went either way, a drag and the window more
 and the small movements and the terminal fewer; the desk's own take half
 to three fifths of the processor they did, and the window, a video's
 rows, as the video does. At 30 frames a second the video is then about 360 Mbit/s at
-1920×1080, where it is 750 as it is, and about 990 at 3840×2160, where it
-is 3000: well inside a gigabit link at 1920×1080, and at 3840×2160 a
-little over the 940 Mbit/s such a link has for pictures, 28 of the 30
-crossing. Under 0.0.137's format it was 330 and 920.
+1920×1080, where it is 750 as it is, and about 1120 at 3840×2160, where it
+is 3000: well inside a gigabit link at 1920×1080, and at 3840×2160 over
+the 940 Mbit/s such a link has for pictures, 25 of the 30 crossing. Under
+0.0.137's format it was 330 and 1070, 26 of the 30.
 
 **Why this coder.** Measured on lab1 the same day and on the same samples,
 each coder three times (`linkbench pred`, whose fixed widths are a stand-in
 that packs with BMI2's `pext`). LZ4 at its closest, over the samples as
-they are, left 73.1% of the 1920×1080 video for 6.5 ms a frame and 58.4% of
-the 3840×2160 one for 23.3, and zstd 59.2% and 48.2% for 9.2 and 31.7; of
+they are, left 73.1% of the 1920×1080 video for 6.5 ms a frame and 66.9% of
+the 3840×2160 one for 26.5, and zstd 59.2% and 55.1% for 9.2 and 36.4; of
 the scroll LZ4 left 3.9% for 0.74 ms and zstd 1.5% for 1.02: a match finder
 is the better coder of a desktop and the worse of a video, and it is the
 video the link is short of. Behind the same predictor, an order-0 Huffman

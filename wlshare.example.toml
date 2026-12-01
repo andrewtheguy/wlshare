@@ -212,14 +212,14 @@ name = "wlshare"
 #
 # compress = true has wlshare pack the pictures before it sends them, exactly,
 # sample for sample. How far one packs is the picture's: the video measured
-# is then half of the bytes at 1920x1080, about 360 Mbit/s, and a third at
-# 3840x2160, about 990. The further a picture's samples are from what their
-# neighbours predict, the less it packs, down to nothing saved. A gigabit
-# link carries about 940 Mbit/s of pictures: at 30 frames a second, any
-# 1920x1080 video, and a 3840x2160 one that packs to 31% of its bytes or
-# less, which the video measured is a little over, 28 of its 30 frames a
-# second crossing. A video whose packed megabits a second are over what the
-# link carries has its frame rate fall; the agent's log says what a stream's
+# is then half of the bytes at 1920x1080, about 360 Mbit/s, and under two
+# fifths at 3840x2160, about 1120. The further a picture's samples are from
+# what their neighbours predict, the less it packs, down to nothing saved. A
+# gigabit link carries about 940 Mbit/s of pictures: at 30 frames a second,
+# any 1920x1080 video, and a 3840x2160 one that packs to 31% of its bytes or
+# less, which the video measured is over, 25 of its 30 frames a second
+# crossing. A video whose packed megabits a second are over what the link
+# carries has its frame rate fall; the agent's log says what a stream's
 # pictures packed to. It costs this host one to two milliseconds of its
 # processor a 1920x1080 picture of a video, by the processor, and the agent
 # a little more. It is for a LAN. Leave it off between a virtual machine and

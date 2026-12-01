@@ -802,8 +802,8 @@ quantizer each was asked at.
   where they are not text. 32 and not 16, which 0.0.137 wrote: a third
   less of the two ends' processor for 4–8% more of a video's bytes, where
   a gigabit link has room at 1920×1080. The video measured, a street
-  driven down in daylight, is half of what it was at 1920×1080 and a third
-  at 3840×2160, and a desktop a tenth to three tenths, exactly, for one to
+  driven down in daylight, is half of what it was at 1920×1080 and under
+  two fifths at 3840×2160, and a desktop a tenth to three tenths, exactly, for one to
   two milliseconds of the daemon's processor a 1920×1080 picture, by the
   processor, and a little more of the agent's
   ([measured](video-performance.md#the-encoding-agents-link)). What a
@@ -822,8 +822,8 @@ quantizer each was asked at.
   gigabit link carries about 940 Mbit/s of pictures under Ethernet's, IP's
   and TCP's own bytes, which at 30 frames a second is every 1920×1080
   video, 760 Mbit/s at its worst, and a 3840×2160 one whose pictures pack
-  to under 3.9 MB each, 31% of their bytes: the video measured is 33% and
-  990 Mbit/s, so 28 of its 30 frames a second cross, and a 3840×2160 screen
+  to under 3.9 MB each, 31% of their bytes: the video measured is 38% and
+  1120 Mbit/s, so 25 of its 30 frames a second cross, and a 3840×2160 screen
   a video fills wants a faster link. A frame says
   whether its rows are packed, and the agent reads either, so nothing is
   agreed and nothing set at the agent; a picture in shared memory is never
