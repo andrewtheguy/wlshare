@@ -6,9 +6,10 @@
 #
 # For every capture in `--captures` (dist/captures), `--out`
 # (dist/capture-samples) gets `--frames` (120) frames of it under its name,
-# cut by `wlcap trim --frames` from the capture's longest run of a size,
-# past the whole pictures that open it where nothing follows them for over a
-# second: a quiet scenario's (still, uncover) first N, and a busy one's the N
+# cut by `wlcap trim --frames` from the capture's longest run of a size.
+# Where `wlcap` places the cut it is past the whole pictures that open the
+# run where nothing follows them for over a second: a quiet scenario's
+# (still, uncover) first N, and a busy one's the N
 # in a row whose frames said the most pixels changed, a whole picture
 # counting as none, the earliest where
 # several tie. The terminal's, the video's and the window's N start at a
@@ -22,13 +23,16 @@
 # (every frame of a video says the same of the picture changed, the whole
 # of it full screen or the window's, so the busiest would be the earliest,
 # the car still pulling away). In another capture of the name, or at
-# another N, the cut starts at the same frame and is of what is there. The
+# another N, the cut starts at the same frame and is of what is there, the
+# run's opening pictures with it where it starts among them. The
 # cut's first frame is a whole picture with a keyframe asked, the picture as
 # it stood, and the rest are as the session handed them to its encoder. A
 # capture whose longest run is N frames or fewer is copied whole, and so is
-# one with fewer than N from where it moves (with N exactly, those are its
-# cut); and so are walk, whose frames slow and come back over all of it, a
-# cut keeping only the slowing, mixed, minutes at the desk of which a cut
+# one `wlcap` places the cut of that has fewer than N from where it moves
+# (with N exactly, those are its cut; a cut from a set frame is taken where
+# the run has N from that frame, whatever of them moves); and so are walk,
+# whose frames slow and come back over all of it, a cut keeping only the
+# slowing, mixed, minutes at the desk of which a cut
 # would keep only the busiest, the video full screen, and small and many,
 # whose parts are found by their seconds. A README.md says what this run put
 # there, and of each sample how it was cut. Nothing in `--out` is removed
@@ -164,7 +168,7 @@ done
 	echo
 	echo "The captures of what a wlshare session handed its video encoder, cut to $frames frames each by \`scripts/capture-samples.sh\` in the wlshare repository on $(date -u +%Y-%m-%d), under the names of the captures they are cut from, for an encoder measured on a part of each. What the scenarios are is in the README.md beside the captures."
 	echo
-	echo "Each is cut from the capture's longest run of a size, past the whole pictures that open it where nothing follows them for over a second, and its row says how. \`first\`: its first $frames frames, a quiet scenario's (still, uncover). \`busiest\`: the $frames in a row whose frames said the most pixels changed, a whole picture counting as none, the earliest where several tie, a busy scenario's. \`chosen\`: the $frames from the frame the script has for a capture of that name (\`chosen\` in it), which is all the word says: the frame was picked in the capture the artifacts keep under that name, for 120 frames, where the terminal's run from just before the for loop's 40 lines of output to a second and a half after the page printed across the screen, and the video's and the window's end before the keyframe asked at 10 s, the clip four seconds into its drive and most of the picture moving, since every frame of a video says the same of the picture changed and the busiest would be the earliest, the car still pulling away. In another capture of the name, or at another count than 120, the cut starts at that frame and is of what is there; one that does not have $frames frames from it is cut as its scenario's others are, and its row says that. \`whole\`: the capture as it is, where its longest run is $frames frames or fewer, or fewer than $frames of it are from where it moves, and walk, whose frames slow and come back over all of it, mixed, minutes at the desk, and small and many, the small movements of a desk one kind at a time and several at once, their parts found by their seconds. A cut's first frame is a whole picture with a keyframe asked, the picture as it stood, its times are counted from it, and every frame after is as captured."
+	echo "Each is cut from the capture's longest run of a size, and its row says how. \`first\` and \`busiest\` are placed by \`wlcap\`, past the whole pictures that open the run where nothing follows them for over a second: \`first\`, the first $frames frames from there, a quiet scenario's (still, uncover); \`busiest\`, the $frames in a row from there whose frames said the most pixels changed, a whole picture counting as none, the earliest where several tie, a busy scenario's. \`chosen\`: the $frames from the frame the script has for a capture of that name (\`chosen\` in it), which is all the word says: the frame was picked in the capture the artifacts keep under that name, for 120 frames, where the terminal's run from just before the for loop's 40 lines of output to a second and a half after the page printed across the screen, and the video's and the window's end before the keyframe asked at 10 s, the clip four seconds into its drive and most of the picture moving, since every frame of a video says the same of the picture changed and the busiest would be the earliest, the car still pulling away. In another capture of the name, or at another count than 120, the cut starts at that frame and is of what is there, the run's opening pictures with it where it starts among them; one whose run does not have $frames frames from it is cut as its scenario's others are, and its row says that. \`whole\`: the capture as it is, where its longest run is $frames frames or fewer, or it was \`wlcap\`'s to place the cut of and fewer than $frames of the run are from where it moves, and walk, whose frames slow and come back over all of it, mixed, minutes at the desk, and small and many, the small movements of a desk one kind at a time and several at once, their parts found by their seconds. A cut's first frame is a whole picture with a keyframe asked, the picture as it stood, its times are counted from it, and every frame after is as captured."
 	echo
 	echo "| Capture | Frames | Cut | Size |"
 	echo "|---|---|---|---|"
