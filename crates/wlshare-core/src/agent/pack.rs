@@ -395,13 +395,22 @@ fn unpack_short(widths: &[u8], from: &[u8], groups: usize, differences: &mut [u8
     let mut at = 0;
     for (n, block) in whole.iter_mut().enumerate() {
         let bits = width(widths, n);
+        if bits == 0 {
+            block.fill(0);
+            continue;
+        }
         for group in block.as_chunks_mut::<GROUP>().0 {
             at = read(group, bits, from, at);
         }
     }
     if let Some(block) = last.first_mut() {
         let bits = width(widths, whole.len());
-        for group in &mut block.as_chunks_mut::<GROUP>().0[..groups % (BLOCK / GROUP)] {
+        let short = groups % (BLOCK / GROUP);
+        if bits == 0 {
+            block[..short * GROUP].fill(0);
+            return;
+        }
+        for group in &mut block.as_chunks_mut::<GROUP>().0[..short] {
             at = read(group, bits, from, at);
         }
     }

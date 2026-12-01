@@ -1138,17 +1138,21 @@ black or nearly (under 24, black being 16):
 The same samples and the same two packers on lab1 that day, a Linode KVM
 guest of 4 vCPUs of an AMD EPYC 9845, idle and with no swap, four rounds
 within 1% of each other wherever a frame takes a tenth of a millisecond or
-more, where the packers this one was chosen from were measured:
+more, where the packers this one was chosen from were measured. Its
+0.0.138 is the packer as it is; testdesktop's above was a build before a
+flat block of a row that is not whole blocks came to be zeroed without
+being read, which on lab1 took the drag's unpacking from 0.15 ms to 0.14
+and moved nothing else by more than 2%:
 
 | sample | pack, ms a frame: 0.0.137 | 0.0.138 | unpack, ms a frame: 0.0.137 | 0.0.138 |
 |---|---|---|---|---|
-| video, 1920×1080 | 1.80 | 1.08 | 1.89 | 1.29 |
-| video, 3840×2160 | 7.12 | 4.39 | 7.52 | 5.19 |
-| window, the video in one | 0.57 | 0.35 | 0.59 | 0.41 |
-| browser, a scroll | 0.52 | 0.21 | 0.95 | 0.27 |
-| drag | 0.19 | 0.11 | 0.28 | 0.15 |
-| small, a desk's small movements | 0.043 | 0.022 | 0.071 | 0.031 |
-| terminal | 0.011 | 0.005 | 0.018 | 0.007 |
+| video, 1920×1080 | 1.80 | 1.08 | 1.88 | 1.32 |
+| video, 3840×2160 | 7.09 | 4.31 | 7.51 | 5.29 |
+| window, the video in one | 0.57 | 0.35 | 0.59 | 0.42 |
+| browser, a scroll | 0.52 | 0.21 | 0.95 | 0.26 |
+| drag | 0.19 | 0.11 | 0.28 | 0.14 |
+| small, a desk's small movements | 0.043 | 0.022 | 0.071 | 0.030 |
+| terminal | 0.011 | 0.005 | 0.018 | 0.006 |
 
 So 0.0.138 packs a video in a quarter less of the daemon's processor on
 the older machine and two fifths less on the newer, and unpacks it in
