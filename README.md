@@ -20,7 +20,9 @@ or for a LAN as lossless tiles, still or moving, planar where the desktop is sti
 shares the clipboard through wlr-data-control, carries the desktop's sound from
 PipeWire over the connection itself — and tells the client what pixel density the
 framebuffer is drawn at, which standard RFB cannot, so a `scale 2` output is
-shown sharp at 2x and a client's own density becomes the output's. A desktop with
+shown sharp at 2x, and a headless output takes a client's own density as its
+scale where the compositor offers wlr-output-management; a monitor keeps the
+scale it is set to. A desktop with
 more than one monitor sends the client the list, so the one being shared is the
 client's to choose, and a second connection from that client is shown another
 output beside it, so two are seen at once. The compositor pointer is excluded from captured frames, so
