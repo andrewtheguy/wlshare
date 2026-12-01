@@ -32,8 +32,8 @@ How fast depends on what moves. Only what changed of a picture is sent, so a
 still desktop sends nothing and a typed letter a few kilobytes; a video
 filling the screen is the whole picture every frame. At 1920×1080 that is
 3 MB a frame, about 750 Mbit/s at 30 frames a second, and at 3840×2160 four
-times that, 3 Gbit/s; compressed, about a quarter of it where it packs as
-the video measured did. A link that cannot
+times that, 3 Gbit/s; compressed, about half of it at 1920×1080 and a
+third at 3840×2160 where it packs as the video measured did. A link that cannot
 carry it has the frame rate fall, and a frame that takes five seconds ends
 the session.
 
@@ -155,7 +155,7 @@ address = "192.168.1.20:5990"
 
 `hardware_h264` has to be on, which it is by default: with it off the table
 is not used. On a LAN, `compress = true` in the table sends the pictures
-packed, the video measured in a quarter of the bytes:
+packed, the video measured in half of the bytes or under:
 [Compressing the pictures on a LAN](#compressing-the-pictures-on-a-lan).
 
 `address` is the agent's own address and the port it listens on, what its
@@ -182,18 +182,20 @@ needing H.264 fail until it does. The daemon starts either way.
 Between two machines on a LAN, the link is what a picture waits on, and
 wlshare can pack each one before it is sent. It is exact: the agent's
 encoder is handed the same picture, sample for sample, and codes the same
-stream. The video measured is then about a quarter of the bytes, a desktop a
-tenth to a quarter of what it sent, which was less to begin with:
+stream. The video measured, a street driven down in daylight, is then
+about half of the bytes at 1920×1080 and a third at 3840×2160, and a
+desktop a tenth to three tenths of what it sent, which was less to begin
+with:
 
 | The video measured, filling the screen, 30 frames a second | as it is | compressed |
 | --- | --- | --- |
-| 1920×1080 | 750 Mbit/s | about 190 |
-| 3840×2160 | 3 Gbit/s | about 590 |
+| 1920×1080 | 750 Mbit/s | about 360 |
+| 3840×2160 | 3 Gbit/s | about 990 |
 
 How far a picture packs is the picture's. Each sample is predicted from its
 neighbours, and what is written is its error, the sample less the
-prediction, wrapping within its 8 bits. A block of 16 is written at the
-bits its largest error needs: none where all 16 are zero, no more than 2 of
+prediction, wrapping within its 8 bits. A block of 32 is written at the
+bits its largest error needs: none where all 32 are zero, no more than 2 of
 a sample's 8 where they are from −2 to 1, no more than 4 where they are
 from −8 to 7, and all 8 where one is 64 or more or under −64, as in noise
 over the whole range. A rectangle's first sample has nothing to predict it,
@@ -201,32 +203,38 @@ so it is its own error, wrapping as the rest do, a sample of 235 being −21,
 and written as any other is: a flat rectangle still has one block at up to
 8 bits in each plane.
 It is the size of the errors that counts, not whether the picture is noisy:
-faint noise still packs well.
+faint noise still packs well. A row that is the row above it again, sample
+for sample, is one byte, which is most of a page's margins and of a
+window's flat ground.
 
-Beside its blocks each row carries half a byte for each of them, rounded up
-to a whole byte, and its last block is written whole. So a row that needs
-all 8 bits is more than it was: 3% more where it is a multiple of 32
-samples wide, 128 the same as 1920 or 3840, and more where its blocks are
-an odd number or its last is not full, 4% at 48 samples, 6% at 16 and 15%
-at 130.
+Before its blocks each row carries that one byte and half a byte for each
+block, rounded up to a whole byte, and its last eight samples are written
+whole. So a row that needs all 8 bits is more than it was: 2% more where
+it is 1920 or 3840 samples wide, and more where it is narrow or its last
+eight are not full, 4% at 48 samples, 8% at 130 and 13% at 16.
 
 Reckon a link by what the pictures pack to and how many there are a second.
 A gigabit link carries about 940 Mbit/s of pictures, the rest being
 Ethernet's, IP's and TCP's own bytes: at 30 frames a second, 3.9 MB a
 frame. Every 1920×1080 picture is under that, 3.2 MB packed at its worst,
-about 770 Mbit/s. A 3840×2160 picture is 12.4 MB, 3 Gbit/s of them at 30
-frames a second, so 30% of its bytes is the figure to plan by there, about
-900 Mbit/s, where the measured video is 20% and 590. It is a margin and
-not the edge: what is past the link is a video whose packed megabits a
-second are over the 940, whatever its share of its bytes and its frames a
+about 760 Mbit/s. A 3840×2160 picture is 12.4 MB, 3 Gbit/s of them at 30
+frames a second, and 31% of its bytes is what the link carries: the
+measured video is 33% and 990 Mbit/s, a little over, so 28 of its 30
+frames a second cross, and a video with more in it fewer. So a gigabit
+link is enough for any video at 1920×1080 and not quite for one that
+fills a 3840×2160 screen at 30 frames a second, which wants a faster
+link. What is past a link is a video whose packed megabits a second are
+over what it carries, whatever its share of its bytes and its frames a
 second, and that one's frame rate falls as it would with nothing
 compressed. The agent's log, below, says what a stream's pictures packed
 to and in how many frames: the megabytes a frame, times 8 and the frames a
 second, are its megabits a second.
 
-It costs wlshare's machine about a millisecond and a half of its processor
-for a whole 1920×1080 picture, and the agent's about two to unpack it; four
-times that at 3840×2160
+It costs wlshare's machine about a millisecond of its processor for a whole
+1920×1080 picture of that video, and the agent's about a millisecond and a
+third to unpack it; four times that at 3840×2160, and a fifth of it for a
+scrolled page. Those are one core of an AMD EPYC 9845's, and an older
+processor's are more
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
 
 Turn it on in the daemon's `[enc_agent]` table, and restart the daemon:

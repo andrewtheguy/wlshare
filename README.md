@@ -230,7 +230,8 @@ borrow the hardware encoder of another machine over a wired link that is very
 fast: above all a virtual machine borrowing its host's, the pictures crossing
 a bridge inside the one machine, or else a wired machine on a LAN: one faster
 than gigabit, or a gigabit one with wlshare compressing the pictures
-(`compress`, lossless, the video measured in about a quarter of the bytes).
+(`compress`, lossless, the video measured in about half of the bytes at
+1920×1080 and a third at 3840×2160).
 That machine runs the encoding agent, `wlshare-enc-agent`, a package of its
 own. It is not for Wi-Fi or a link between sites: the pictures cross
 unencrypted, and uncompressed unless it is set otherwise, megabytes each.

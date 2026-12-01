@@ -1104,34 +1104,67 @@ zero-copy runs in its `results/zerocopy-built-20261117/`, and the shared
 memory's in its `results/shared-memory-20261117/`, converted straight into
 it in `results/shared-memory-direct-20261117/`.
 
-**Packed, for a LAN.** Measured on 2026-11-29. Between two machines on a
-LAN the link is what a frame waits on, a whole 1920×1080 picture being
-25 ms of a gigabit link, and a daemon set to (`compress` in its
-`[enc_agent]` table) packs each picture's rows before they go
+**Packed, for a LAN.** Between two machines on a LAN the link is what a
+frame waits on, a whole 1920×1080 picture being 25 ms of a gigabit link,
+and a daemon set to (`compress` in its `[enc_agent]` table) packs each
+picture's rows before they go
 ([Packed, where the daemon is told to](architecture.md#the-encoding-agent)).
 What each sample's frames are as the link carries them, what they pack to,
-and what the daemon's packer and the agent's reader take over them as
-built, on one thread: on testdesktop, the same guest, in an hour clear of
-the host's scheduled jobs and with its Kubernetes guests shut down (the
-host 94–98% idle), each run four times:
+and what the daemon's packer and the agent's reader take over them, on one
+thread: 0.0.137's, which wrote 16 differences at a width, and 0.0.138's,
+which writes 32 and one byte for a row that is the one above. Measured on
+2026-12-01 on lab1, a Linode KVM guest of 4 vCPUs of an AMD EPYC 9845, idle
+and with no swap: the packer and the reader alone, in memory, held to one
+vCPU, each figure the median of four rounds, which were within 1% of each
+other wherever a frame takes a tenth of a millisecond or more, and every
+picture read back and held to its source byte for byte. The video and the
+window are of the clip the samples have had since that day, *DrivingPOV*,
+a street driven down in daylight, under 1% of whose luma is black or
+nearly (under 24, black being 16):
 
-| sample | a frame, MB | packed, of that | pack, ms a frame | unpack, ms a frame |
-|---|---|---|---|---|
-| video, 1920×1080 | 3.11 | 25.4% | 1.56–1.62 | 2.15–2.25 |
-| video, 3840×2160 | 12.44 | 19.6% | 6.4–6.5 | 8.4–8.5 |
-| window, the video in one | 0.98 | 32.5% | 0.52–0.53 | 0.71–0.73 |
-| browser, a scroll | 3.11 | 11.1% | 1.05–1.10 | 1.43–1.49 |
-| drag | 0.79 | 23.2% | 0.31–0.32 | 0.42–0.44 |
-| small, a desk's small movements | 0.21 | 15.0% | 0.08 | 0.11 |
-| terminal | 0.06 | 14.3% | 0.03 | 0.03 |
+| sample | a frame, MB | packed, of that: 0.0.137 | 0.0.138 | pack, ms a frame: 0.0.137 | 0.0.138 | unpack, ms a frame: 0.0.137 | 0.0.138 |
+|---|---|---|---|---|---|---|---|
+| video, 1920×1080 | 3.11 | 44.5% | 47.8% | 1.80 | 1.08 | 1.89 | 1.29 |
+| video, 3840×2160 | 12.44 | 30.7% | 33.1% | 6.55 | 4.11 | 7.15 | 4.91 |
+| window, the video in one | 0.98 | 51.2% | 55.1% | 0.57 | 0.35 | 0.59 | 0.41 |
+| browser, a scroll | 3.11 | 11.1% | 9.9% | 0.52 | 0.21 | 0.95 | 0.27 |
+| drag | 0.79 | 23.2% | 29.5% | 0.19 | 0.11 | 0.28 | 0.15 |
+| small, a desk's small movements | 0.21 | 15.0% | 14.6% | 0.043 | 0.022 | 0.071 | 0.031 |
+| terminal | 0.06 | 14.3% | 13.2% | 0.011 | 0.005 | 0.018 | 0.007 |
 
-At 30 frames a second the video is then about 190 Mbit/s at 1920×1080,
-where it is 750 as it is, and about 590 at 3840×2160, where it is 3000:
-inside a gigabit link. On the same guest and hour LZ4 at its closest left
-41.1% of the 1920×1080 video for 4.4–4.5 ms a frame and 32.8% of the
-3840×2160 one for 19.2, and of the scroll 3.9% for 1.3 ms, zstd 1.5% for
-1.3: a match finder is the better coder of a desktop and the worse of a
-video, and it is the video the link is short of. Behind the same predictor,
+So 0.0.138 packs a video in two fifths less of the daemon's processor and
+unpacks it in three tenths less of the agent's, a little over a third less
+between them, for 7–8% more bytes; and a scroll, whose rows are the ones
+above, in two fifths of what packing it took and under three tenths of
+what unpacking it did, for fewer bytes. What the other desktops pack to
+went either way, a drag and the window more and the small movements and
+the terminal fewer, and each takes about half the processor. At 30 frames
+a second the video is then about 360 Mbit/s at 1920×1080, where it is 750
+as it is, and about 990 at 3840×2160, where it is 3000: well inside a
+gigabit link at 1920×1080, and at 3840×2160 a little over the 940 Mbit/s
+such a link has for pictures, 28 of the 30 crossing. Under 0.0.137's
+format it was 330 and 920.
+
+The video sample before that day was of another clip, explosions on
+black, and half black itself, 52% of its luma so counted; a black block
+packs to nothing, and it flattered every figure taken on it. It is 25.4%
+of its bytes at 1920×1080 and 19.6% at 3840×2160 under 0.0.137 and 27.4%
+and 20.9% under 0.0.138, and on lab1 packs in 1.15 ms and 4.53 and unpacks
+in 1.42 and 5.64 under the one, 0.71 and 2.94 and 0.92 and 3.65 under the
+other. Its samples are the artifacts' `frame-samples/explosions/`, and
+every figure of a video's packing below is of it.
+
+**Why this coder.** Measured on 2026-11-29 on testdesktop, the guest of
+the sections before, in an hour clear of the host's scheduled jobs and
+with its Kubernetes guests shut down (the host 94–98% idle), each run four
+times, on the explosions sample and with 16 differences at a width, which
+packed the 1920×1080 video in 1.56–1.62 ms a frame there and unpacked it
+in 2.15–2.25, and the 3840×2160 one in 6.4–6.5 and 8.4–8.5. On the same
+guest and hour LZ4 at its closest left 41.1% of the 1920×1080 video for
+4.4–4.5 ms a frame and 32.8% of the 3840×2160 one for 19.2, and of the
+scroll 3.9% for 1.3 ms, zstd 1.5% for 1.3: a match finder is the better
+coder of a desktop and the worse of a video, and it is the video the link
+is short of. Behind the same predictor,
 an order-0 Huffman coder left 26.4% of the video for 6.0 ms and zstd 21.5%
 for 7.1; the fixed widths, in a stand-in that used BMI2's `pext`, 25.4% for
 1.19, which the portable source as built gives for 1.56–1.62. Of the other
@@ -1139,16 +1172,44 @@ predictors behind the fixed widths, the same sample of the picture before
 left 24.9% for 1.32 ms and unpacks in 0.84, at the cost of the daemon and
 the agent each keeping that picture; the better of the two for every 16
 rows 23.9% for 2.23; and the median of the three neighbours 24.6% for 1.26,
-unpacking in 8.2. On arm64 the same source packs to the same bytes. Its
-timing there is for reference alone, there being no quiet arm64 machine to
-take it on: on an Apple processor's virtual machine of 8 cores, not held
-idle, the 1920×1080 video packed in 0.72–0.73 ms a frame and unpacked in
-1.5, and the 3840×2160 one in 2.9 and 5.9–6.0.
+unpacking in 8.2. On arm64 the same source packs to the same bytes, in
+0.0.138 as in 0.0.137. Its timing there is for reference alone, there
+being no quiet arm64 machine to take it on, and is 0.0.137's: on an Apple
+processor's virtual machine of 8 cores, not held idle, the 1920×1080 video
+packed in 0.72–0.73 ms a frame and unpacked in 1.5, and the 3840×2160 one
+in 2.9 and 5.9–6.0.
+
+**Why 32 at a width.** Measured on 2026-12-01 on lab1, as the table above,
+on six clips with nothing black in them, 120 frames of each at 1920×1080
+and 3840×2160: SVT MultiFormat's *Crowd Run*, *Park Joy*, *Ducks Take
+Off*, *In to Tree* and *Old Town Cross* and Netflix's *DrivingPOV*, from
+[Xiph's collection](https://media.xiph.org/video/derf/), each through
+H.264 at 8 Mbit/s at 1920×1080 and 35 at 3840×2160 and back, as a desktop
+playing it has it. Under 16 at a width they were 41–48% of their bytes at
+1920×1080 and 36–41% at 3840×2160, for 1.8 ms to pack and 1.9 to unpack a
+1920×1080 picture and 7.2 and 7.6 a 3840×2160 one; and the five of SVT's as
+the camera gave them, their grain with them, which no desktop shows and
+which bounds it, 66–71% and 63–74%. Two cheaper packers were held to that
+one. 32 at a width with the row's byte was 4–8% more bytes over the six,
+and 7% over the captured sample above, for a third less of the two ends'
+processor: a block's width is its largest difference's, so a larger block
+writes more of them wider than they need and has half the widths to work
+out and to read. A sample predicted from the one above it alone, 32 at a
+width, which the reader undoes in one addition, was over two fifths less
+processor for 10–34% more bytes, the most where the picture is water,
+*Ducks Take Off* going from 45.2% of its bytes to 60.3%: what it costs is
+the picture's to say, and it was left. The row's byte is nothing to a
+video, 32 at a width without it being within a tenth of a point of it, and
+is what a desktop's rows cost where they repeat; LZ4 behind the packed
+rows gave a video a third of a point of its bytes either way for a tenth
+to two fifths more packing, and a scroll 3.8% of its bytes where this
+leaves 9.9%. The tools, the inputs' hashes and every round are the
+artifacts' `bench/agent-pack-20261201/`.
 
 A real stream to a real agent, each the 0.0.137 package's binary, in the
 same hour with the Kubernetes guests down: the daemon on testdesktop under a
-headless sway of its own, the 1920×1080 video sample played full screen and
-looped, its agent on testdesktop2 (the UHD 630, the shader encoder), 20 s
+headless sway of its own, the explosions sample at 1920×1080 played full screen
+and looped, its agent on testdesktop2 (the UHD 630, the shader encoder), 20 s
 each way, twice. The link between them is the guest's to its host's
 container, not a LAN: what the session shows is what crosses and what
 packing costs each side's processor, not what a link gains by it. Each run
@@ -1160,11 +1221,13 @@ every stream decoded whole:
 | as they are | 1583–1589 | 1583–1589 | 1.36–1.38 | 1.40 |
 | packed | 1586–1589 | 411–419 | 2.11 | 2.23–2.24 |
 
-So a quarter of the bytes, 630 Mbit/s down to about 165 at the 25 frames a
-second the session ran at, for about 1.5 ms more of the daemon's processor
-a frame and 1.6 ms of the agent's: two of unpacking, less a third of a
-millisecond of the system's time reading a quarter of the bytes. Not
-measured: a LAN itself, and so how much sooner a frame is back over one; a
-camera's video, whose noise no predictor takes out.
+So a quarter of the bytes of the explosions sample, 630 Mbit/s down to
+about 165 at the 25 frames a second the session ran at, for about 1.5 ms
+more of the daemon's processor a frame and 1.6 ms of the agent's: two of
+unpacking, less a third of a millisecond of the system's time reading a
+quarter of the bytes. Not measured: a LAN itself, and so how much sooner a
+frame is back over one; and a session of 0.0.138's, or of the clip the
+samples have now, of which the table above is the packer's and the
+reader's share.
 
 The tools and logs are the artifacts' `bench/agent-link-20261129/`.
