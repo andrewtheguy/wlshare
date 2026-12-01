@@ -21,11 +21,11 @@ from libvpx against them too, its settings and its walk, which a client
 may ask the video as
 ([VP9 at 4:4:4 in software](#vp9-at-444-in-software)).
 
-The video, the window and the walk of every section here are of the clip
-the samples had until 2026-12-01, explosions on black and about 60% black
+The video, the window, the walk and the mixed of every section here are of
+the clip the samples had until 2026-12-01, explosions on black and about 60% black
 itself, the artifacts' `frame-captures/explosions/` and
 `frame-samples/explosions/`: its figures stay as what they were measured
-on. The three were captured again that day from a street driven down in
+on. They were captured again that day from a street driven down in
 daylight, with nothing black in it, and the one table measured on those so
 far is the packing's, in
 [The encoding agent's link](#the-encoding-agents-link).

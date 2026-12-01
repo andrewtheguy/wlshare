@@ -24,10 +24,10 @@ eased settle](#webp-stills-and-the-eased-settle) are the fast PNG they were
 until 2026-11-11, and its settle the one that went at the pace from its
 first tick; their figures stay as what they were measured at.
 
-The video, the window and the walk of every section are of the clip the
-samples had until 2026-12-01, explosions on black and about 60% black
+The video, the window, the walk and the mixed of every section are of the
+clip the samples had until 2026-12-01, explosions on black and about 60% black
 itself, the artifacts' `frame-captures/explosions/` and
-`frame-samples/explosions/`: the three were captured again that day from a
+`frame-samples/explosions/`: they were captured again that day from a
 street driven down in daylight, with nothing black in it, and nothing here
 has been measured on those yet.
 
