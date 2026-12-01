@@ -230,11 +230,11 @@ compressed. The agent's log, below, says what a stream's pictures packed
 to and in how many frames: the megabytes a frame, times 8 and the frames a
 second, are its megabits a second.
 
-It costs wlshare's machine about a millisecond of its processor for a whole
-1920×1080 picture of that video, and the agent's about a millisecond and a
-third to unpack it; four times that at 3840×2160, and a fifth of it for a
-scrolled page. Those are one core of an AMD EPYC 9845's, and an older
-processor's are more
+It costs wlshare's machine one to two milliseconds of its processor for a
+whole 1920×1080 picture of that video, and the agent's a little more to
+unpack it, by the processor: 1.7 ms and 2.2 on an Intel i5-8400T, 1.1 and
+1.3 on an AMD EPYC 9845. It is four times that at 3840×2160, and a quarter
+of it for a scrolled page
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
 
 Turn it on in the daemon's `[enc_agent]` table, and restart the daemon:

@@ -1113,37 +1113,54 @@ What each sample's frames are as the link carries them, what they pack to,
 and what the daemon's packer and the agent's reader take over them, on one
 thread: 0.0.137's, which wrote 16 differences at a width, and 0.0.138's,
 which writes 32 and one byte for a row that is the one above. Measured on
-2026-12-01 on lab1, a Linode KVM guest of 4 vCPUs of an AMD EPYC 9845, idle
-and with no swap: the packer and the reader alone, in memory, held to one
-vCPU, each figure the median of four rounds, which were within 1% of each
-other wherever a frame takes a tenth of a millisecond or more, and every
-picture read back and held to its source byte for byte. The video and the
-window are of the clip the samples have had since that day, *DrivingPOV*,
-a street driven down in daylight, under 1% of whose luma is black or
-nearly (under 24, black being 16):
+2026-12-01 on testdesktop, the guest of the sections before, 4 vCPUs of an
+i5-8400T, in the five minutes its host's Kubernetes guests were shut down
+(19:17–19:22 UTC, the host 98–99% idle): the packer and the reader alone,
+in memory, held to one vCPU, each figure the median of four rounds, which
+were within 4% of each other but for the window's under 0.0.137, 9%, and
+every picture read back and held to its source byte for byte. The video
+and the window are of the clip the samples have had since that day,
+*DrivingPOV*, a street driven down in daylight, under 1% of whose luma is
+black or nearly (under 24, black being 16):
 
 | sample | a frame, MB | packed, of that: 0.0.137 | 0.0.138 | pack, ms a frame: 0.0.137 | 0.0.138 | unpack, ms a frame: 0.0.137 | 0.0.138 |
 |---|---|---|---|---|---|---|---|
-| video, 1920×1080 | 3.11 | 44.5% | 47.8% | 1.80 | 1.08 | 1.89 | 1.29 |
-| video, 3840×2160 | 12.44 | 30.7% | 33.1% | 6.55 | 4.11 | 7.15 | 4.91 |
-| window, the video in one | 0.98 | 51.2% | 55.1% | 0.57 | 0.35 | 0.59 | 0.41 |
-| browser, a scroll | 3.11 | 11.1% | 9.9% | 0.52 | 0.21 | 0.95 | 0.27 |
-| drag | 0.79 | 23.2% | 29.5% | 0.19 | 0.11 | 0.28 | 0.15 |
-| small, a desk's small movements | 0.21 | 15.0% | 14.6% | 0.043 | 0.022 | 0.071 | 0.031 |
-| terminal | 0.06 | 14.3% | 13.2% | 0.011 | 0.005 | 0.018 | 0.007 |
+| video, 1920×1080 | 3.11 | 44.5% | 47.8% | 2.25 | 1.71 | 3.22 | 2.23 |
+| video, 3840×2160 | 12.44 | 30.7% | 33.1% | 8.58 | 6.49 | 11.83 | 8.14 |
+| window, the video in one | 0.98 | 51.2% | 55.1% | 0.70 | 0.52 | 0.99 | 0.67 |
+| browser, a scroll | 3.11 | 11.1% | 9.9% | 1.13 | 0.47 | 1.57 | 0.56 |
+| drag | 0.79 | 23.2% | 29.5% | 0.32 | 0.19 | 0.45 | 0.26 |
+| small, a desk's small movements | 0.21 | 15.0% | 14.6% | 0.084 | 0.045 | 0.118 | 0.058 |
+| terminal | 0.06 | 14.3% | 13.2% | 0.024 | 0.012 | 0.031 | 0.014 |
 
-So 0.0.138 packs a video in two fifths less of the daemon's processor and
-unpacks it in three tenths less of the agent's, a little over a third less
-between them, for 7–8% more bytes; and a scroll, whose rows are the ones
-above, in two fifths of what packing it took and under three tenths of
-what unpacking it did, for fewer bytes. What the other desktops pack to
-went either way, a drag and the window more and the small movements and
-the terminal fewer, and each takes about half the processor. At 30 frames
-a second the video is then about 360 Mbit/s at 1920×1080, where it is 750
-as it is, and about 990 at 3840×2160, where it is 3000: well inside a
-gigabit link at 1920×1080, and at 3840×2160 a little over the 940 Mbit/s
-such a link has for pictures, 28 of the 30 crossing. Under 0.0.137's
-format it was 330 and 920.
+The same samples and the same two packers on lab1 that day, a Linode KVM
+guest of 4 vCPUs of an AMD EPYC 9845, idle and with no swap, four rounds
+within 1% of each other wherever a frame takes a tenth of a millisecond or
+more, where the packers this one was chosen from were measured:
+
+| sample | pack, ms a frame: 0.0.137 | 0.0.138 | unpack, ms a frame: 0.0.137 | 0.0.138 |
+|---|---|---|---|---|
+| video, 1920×1080 | 1.80 | 1.08 | 1.89 | 1.29 |
+| video, 3840×2160 | 6.55 | 4.11 | 7.15 | 4.91 |
+| window, the video in one | 0.57 | 0.35 | 0.59 | 0.41 |
+| browser, a scroll | 0.52 | 0.21 | 0.95 | 0.27 |
+| drag | 0.19 | 0.11 | 0.28 | 0.15 |
+| small, a desk's small movements | 0.043 | 0.022 | 0.071 | 0.031 |
+| terminal | 0.011 | 0.005 | 0.018 | 0.007 |
+
+So 0.0.138 packs a video in a quarter less of the daemon's processor on
+the older machine and two fifths less on the newer, and unpacks it in
+three tenths less of the agent's on both, for 7–8% more bytes; and a
+scroll, whose rows are the ones above, in two fifths of what packing it
+took and about a third of what unpacking it did, for fewer bytes. What
+the other desktops pack to went either way, a drag and the window more
+and the small movements and the terminal fewer; the desk's own take half
+to three fifths of the processor they did, and the window, a video's
+rows, as the video does. At 30 frames a second the video is then about 360 Mbit/s at
+1920×1080, where it is 750 as it is, and about 990 at 3840×2160, where it
+is 3000: well inside a gigabit link at 1920×1080, and at 3840×2160 a
+little over the 940 Mbit/s such a link has for pictures, 28 of the 30
+crossing. Under 0.0.137's format it was 330 and 920.
 
 The video sample before that day was of another clip, explosions on
 black, and half black itself, 52% of its luma so counted; a black block
@@ -1206,28 +1223,36 @@ to two fifths more packing, and a scroll 3.8% of its bytes where this
 leaves 9.9%. The tools, the inputs' hashes and every round are the
 artifacts' `bench/agent-pack-20261201/`.
 
-A real stream to a real agent, each the 0.0.137 package's binary, in the
-same hour with the Kubernetes guests down: the daemon on testdesktop under a
-headless sway of its own, the explosions sample at 1920×1080 played full screen
-and looped, its agent on testdesktop2 (the UHD 630, the shader encoder), 20 s
-each way, twice. The link between them is the guest's to its host's
-container, not a LAN: what the session shows is what crosses and what
-packing costs each side's processor, not what a link gains by it. Each run
-was 508–510 frames, the encoder's own time 6.0 ms a frame either way, and
-every stream decoded whole:
+A real stream to a real agent, 0.0.137's, its packages' binaries, and
+0.0.138's, built from its branch, in the same five minutes with the
+Kubernetes guests down: the daemon on testdesktop under a headless sway of
+its own, the video sample at 1920×1080 played full screen and looped, its
+agent on testdesktop2 (the UHD 630, the shader encoder), 20 s each way,
+twice, the versions by turns. The link between them is the guest's to its
+host's container, not a LAN: what the session shows is what crosses and
+what packing costs each side's processor, not what a link gains by it. Each
+run was 500–506 frames, the encoder's own time 8.1–8.2 ms a frame every
+way, and every stream decoded whole:
 
 | | pictures sent, MB | crossed as, MB | daemon's process, s | agent's process, s |
 |---|---|---|---|---|
-| as they are | 1583–1589 | 1583–1589 | 1.36–1.38 | 1.40 |
-| packed | 1586–1589 | 411–419 | 2.11 | 2.23–2.24 |
+| 0.0.137, as they are | 1558–1574 | 1558–1574 | 1.36–1.38 | 1.39–1.40 |
+| 0.0.137, packed | 1568–1571 | 689–691 | 2.34–2.35 | 2.64–2.66 |
+| 0.0.138, as they are | 1571–1577 | 1571–1577 | 1.44–1.45 | 1.40 |
+| 0.0.138, packed | 1568–1571 | 732–734 | 2.24–2.25 | 2.29 |
 
-So a quarter of the bytes of the explosions sample, 630 Mbit/s down to
-about 165 at the 25 frames a second the session ran at, for about 1.5 ms
-more of the daemon's processor a frame and 1.6 ms of the agent's: two of
-unpacking, less a third of a millisecond of the system's time reading a
-quarter of the bytes. Not measured: a LAN itself, and so how much sooner a
-frame is back over one; and a session of 0.0.138's, or of the clip the
-samples have now, of which the table above is the packer's and the
-reader's share.
+So 47% of the bytes under 0.0.138, 630 Mbit/s down to about 290 at the 25
+frames a second the session ran at, for about 1.6 ms more of the daemon's
+processor a frame and 1.8 ms of the agent's, where 0.0.137 left 44% of them
+for 1.9 ms and 2.5: under a fifth less of the daemon's and three tenths
+less of the agent's, for 6% more bytes. The two daemons are two builds, the
+package's and one made for this, which is the 0.07 s between their
+sessions as they are. On the explosions sample 0.0.137's session, measured
+on the same two machines on 2026-11-30, was a quarter of the bytes for
+1.5 ms more of the daemon's a frame and 1.6 of the agent's
+(`bench/agent-link-20261129/`). Not measured: a LAN itself, and so how much
+sooner a frame is back over one.
 
-The tools and logs are the artifacts' `bench/agent-link-20261129/`.
+The tools and logs are the artifacts' `bench/agent-pack-20261201/`,
+testdesktop's and the session's in its `results-testdesktop/`, and the
+studies before it `bench/agent-link-20261129/`.

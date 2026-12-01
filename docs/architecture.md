@@ -803,9 +803,9 @@ quantizer each was asked at.
   less of the two ends' processor for 4–8% more of a video's bytes, where
   a gigabit link has room at 1920×1080. The video measured, a street
   driven down in daylight, is half of what it was at 1920×1080 and a third
-  at 3840×2160, and a desktop a tenth to three tenths, exactly, for a
-  millisecond of the daemon's processor a 1920×1080 picture and a
-  millisecond and a third of the agent's
+  at 3840×2160, and a desktop a tenth to three tenths, exactly, for one to
+  two milliseconds of the daemon's processor a 1920×1080 picture, by the
+  processor, and a little more of the agent's
   ([measured](video-performance.md#the-encoding-agents-link)). What a
   picture packs to is its own, by how far its samples are from what their
   neighbours predict, the differences wrapping within 8 bits: no bits where

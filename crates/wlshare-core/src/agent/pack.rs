@@ -2,9 +2,10 @@
 //! ([`crate::agent::client::Agent::packing`]): what a frame sends of its
 //! picture in half of the bytes where it is the video measured at
 //! 1920×1080 and a third at 3840×2160, and a tenth to three tenths where
-//! it is a desktop's, sample for sample as it was, for a millisecond of
-//! the daemon's processor a 1920×1080 picture and a millisecond and a
-//! third of the agent's. Measured in `docs/video-performance.md`,
+//! it is a desktop's, sample for sample as it was, for one to two
+//! milliseconds of the daemon's processor a 1920×1080 picture, by the
+//! processor, and a little more of the agent's. Measured in
+//! `docs/video-performance.md`,
 //! *The encoding agent's link*. What it comes to is the picture's, by how
 //! far its samples are from what their neighbours predict, the differences
 //! below: no bits where a block's are all zero, no more than 2 of a
