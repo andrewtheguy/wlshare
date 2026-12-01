@@ -11,24 +11,29 @@
 # second: a quiet scenario's (still, uncover) first N, and a busy one's the N
 # in a row whose frames said the most pixels changed, a whole picture
 # counting as none, the earliest where
-# several tie. The terminal's, the video's and the window's N are where
-# they were chosen (`chosen` below): the terminal's by eye, from just before
-# a 40-line output to a second and a half after a page printed across the
-# screen; the video's and the window's the N that end before the keyframe
-# asked at 10 s, the clip four seconds into its drive and most of the
-# picture moving (every frame of a video says the same of the picture
-# changed, the whole of it full screen or the window's, so the busiest
-# would be the earliest, the car still pulling away). The
+# several tie. The terminal's, the video's and the window's N start at a
+# frame set for a capture of that name (`chosen` below), and that is all
+# the script holds them to: the name, and that the capture has N frames
+# from there. The frames were picked in the captures the artifacts keep,
+# for 120 of them: the terminal's by eye, from just before a 40-line output
+# to a second and a half after a page printed across the screen; the
+# video's and the window's the 120 that end before the keyframe asked at
+# 10 s, the clip four seconds into its drive and most of the picture moving
+# (every frame of a video says the same of the picture changed, the whole
+# of it full screen or the window's, so the busiest would be the earliest,
+# the car still pulling away). In another capture of the name, or at
+# another N, the cut starts at the same frame and is of what is there. The
 # cut's first frame is a whole picture with a keyframe asked, the picture as
 # it stood, and the rest are as the session handed them to its encoder. A
-# capture whose longest run, from where it moves, is N frames or fewer is
-# copied whole, and so are
-# walk, whose frames slow and come back over all of it, a cut keeping only
-# the slowing, mixed, minutes at the desk of which a cut
+# capture whose longest run is N frames or fewer is copied whole, and so is
+# one with fewer than N from where it moves (with N exactly, those are its
+# cut); and so are walk, whose frames slow and come back over all of it, a
+# cut keeping only the slowing, mixed, minutes at the desk of which a cut
 # would keep only the busiest, the video full screen, and small and many,
-# whose parts are found by their seconds. A README.md says what
-# this run put there, and of each sample how it was cut. Nothing in `--out` is removed unless `--clean` is given,
-# which first empties it of captures. Needs cargo and zstd on the path.
+# whose parts are found by their seconds. A README.md says what this run put
+# there, and of each sample how it was cut. Nothing in `--out` is removed
+# unless `--clean` is given, which first empties it of captures. Needs cargo
+# and zstd on the path.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -50,7 +55,8 @@ quiet=" terminal still uncover "
 # The cuts chosen, `name from`: the frame their N start at, which the
 # terminal's 2026-10-13 captures put 3.5 s before the for loop's output, and
 # the video's and the window's 2026-12-01 captures of DrivingPOV 120 before
-# the keyframe asked at 10 s. The explosions clip's captures before them,
+# the keyframe asked at 10 s. A frame number, taken as it is: nothing looks
+# for that output or that keyframe in the capture it is applied to. The explosions clip's captures before them,
 # kept in the artifacts' `explosions/`, were cut where their own README
 # says.
 chosen="
@@ -158,7 +164,7 @@ done
 	echo
 	echo "The captures of what a wlshare session handed its video encoder, cut to $frames frames each by \`scripts/capture-samples.sh\` in the wlshare repository on $(date -u +%Y-%m-%d), under the names of the captures they are cut from, for an encoder measured on a part of each. What the scenarios are is in the README.md beside the captures."
 	echo
-	echo "Each is cut from the capture's longest run of a size, past the whole pictures that open it where nothing follows them for over a second, and its row says how. \`first\`: its first $frames frames, a quiet scenario's (still, uncover). \`busiest\`: the $frames in a row whose frames said the most pixels changed, a whole picture counting as none, the earliest where several tie, a busy scenario's. \`chosen\`: the $frames from a frame chosen in that capture (\`chosen\` in the script): the terminal's by eye, from just before the for loop's 40 lines of output to a second and a half after the page printed across the screen, and the video's and the window's the $frames that end before the keyframe asked at 10 s, the clip four seconds into its drive and most of the picture moving, since every frame of a video says the same of the picture changed, the whole of it full screen or the window's, and the busiest would be the earliest, the car still pulling away. A capture of one of those names that does not hold its chosen frames, made with another clip or shorter, is cut as its scenario's others are, and its row says that. \`whole\`: the capture as it is, where its run from where it moves is $frames frames or fewer, and walk, whose frames slow and come back over all of it, mixed, minutes at the desk, and small and many, the small movements of a desk one kind at a time and several at once, their parts found by their seconds. A cut's first frame is a whole picture with a keyframe asked, the picture as it stood, its times are counted from it, and every frame after is as captured."
+	echo "Each is cut from the capture's longest run of a size, past the whole pictures that open it where nothing follows them for over a second, and its row says how. \`first\`: its first $frames frames, a quiet scenario's (still, uncover). \`busiest\`: the $frames in a row whose frames said the most pixels changed, a whole picture counting as none, the earliest where several tie, a busy scenario's. \`chosen\`: the $frames from the frame the script has for a capture of that name (\`chosen\` in it), which is all the word says: the frame was picked in the capture the artifacts keep under that name, for 120 frames, where the terminal's run from just before the for loop's 40 lines of output to a second and a half after the page printed across the screen, and the video's and the window's end before the keyframe asked at 10 s, the clip four seconds into its drive and most of the picture moving, since every frame of a video says the same of the picture changed and the busiest would be the earliest, the car still pulling away. In another capture of the name, or at another count than 120, the cut starts at that frame and is of what is there; one that does not have $frames frames from it is cut as its scenario's others are, and its row says that. \`whole\`: the capture as it is, where its longest run is $frames frames or fewer, or fewer than $frames of it are from where it moves, and walk, whose frames slow and come back over all of it, mixed, minutes at the desk, and small and many, the small movements of a desk one kind at a time and several at once, their parts found by their seconds. A cut's first frame is a whole picture with a keyframe asked, the picture as it stood, its times are counted from it, and every frame after is as captured."
 	echo
 	echo "| Capture | Frames | Cut | Size |"
 	echo "|---|---|---|---|"
