@@ -28,14 +28,14 @@
 //!
 //! **Why this and not a compressor.** LZ4 and zstd find what repeats, which
 //! is most of a desktop and little of a video: a video's samples do not
-//! repeat, they are near their neighbours, and LZ4 leaves two fifths of
-//! them for three times the processor this takes. So each sample is
+//! repeat, they are near their neighbours, and LZ4 leaves three quarters
+//! of them for six times the processor this takes. So each sample is
 //! predicted from its neighbours and the difference is what is sent, small
 //! numbers where the picture is smooth and none where it is flat. Coding
-//! those a symbol at a time costs four times the processor of writing each
-//! block of them at the one width its largest needs, more than LZ4 over the
-//! samples as they are, and Huffman's codes leave no fewer bytes for it,
-//! zstd behind the predictor a sixth fewer. A desktop a match finder packs
+//! those a symbol at a time costs seven times the processor of writing
+//! each block of them at the one width its largest needs, more than LZ4
+//! over the samples as they are, and leaves a fifth fewer bytes for it,
+//! by Huffman's codes or by zstd's. A desktop a match finder packs
 //! closer than this does, to a twentieth where this leaves a tenth, which
 //! matters less: a desktop's frames are the small ones, and one coder is
 //! what both ends have.

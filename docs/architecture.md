@@ -792,12 +792,12 @@ quantizer each was asked at.
   rectangle's rows before they go. A compressor is the wrong tool for the
   pictures that need it: LZ4 and zstd find what repeats, which is a
   desktop, and a desktop's frames are the small ones; a video's samples do
-  not repeat, they are near their neighbours, and LZ4 leaves two fifths of
-  them at three times the cost. So each sample is predicted from the ones
+  not repeat, they are near their neighbours, and LZ4 leaves three quarters
+  of them at six times the cost. So each sample is predicted from the ones
   to its left, above and above-left, and the differences are written a
   block of 32 at a time at the one width the block's largest needs, 0 to 8
   bits: no table and no code a symbol, which is where an entropy coder's
-  processor goes, four times this for the same bytes. A row that is the
+  processor goes, seven times this for a fifth fewer bytes. A row that is the
   row above again is one byte, which is what a desktop's rows mostly are
   where they are not text. 32 and not 16, which 0.0.137 wrote: a third
   less of the two ends' processor for 4–8% more of a video's bytes, where

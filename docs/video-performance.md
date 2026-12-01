@@ -1162,39 +1162,25 @@ is 3000: well inside a gigabit link at 1920×1080, and at 3840×2160 a
 little over the 940 Mbit/s such a link has for pictures, 28 of the 30
 crossing. Under 0.0.137's format it was 330 and 920.
 
-The video sample before that day was of another clip, explosions on
-black, and half black itself, 52% of its luma so counted; a black block
-packs to nothing, and it flattered every figure taken on it. It is 25.4%
-of its bytes at 1920×1080 and 19.6% at 3840×2160 under 0.0.137 and 27.4%
-and 20.9% under 0.0.138, and on lab1 packs in 1.15 ms and 4.53 and unpacks
-in 1.42 and 5.64 under the one, 0.71 and 2.94 and 0.92 and 3.65 under the
-other. Its samples are the artifacts' `frame-samples/explosions/`, and
-every figure of a video's packing below is of it.
-
-**Why this coder.** Measured on 2026-11-29 on testdesktop, the guest of
-the sections before, in an hour clear of the host's scheduled jobs and
-with its Kubernetes guests shut down (the host 94–98% idle), each run four
-times, on the explosions sample and with 16 differences at a width, which
-packed the 1920×1080 video in 1.56–1.62 ms a frame there and unpacked it
-in 2.15–2.25, and the 3840×2160 one in 6.4–6.5 and 8.4–8.5. On the same
-guest and hour LZ4 at its closest left 41.1% of the 1920×1080 video for
-4.4–4.5 ms a frame and 32.8% of the 3840×2160 one for 19.2, and of the
-scroll 3.9% for 1.3 ms, zstd 1.5% for 1.3: a match finder is the better
-coder of a desktop and the worse of a video, and it is the video the link
-is short of. Behind the same predictor,
-an order-0 Huffman coder left 26.4% of the video for 6.0 ms and zstd 21.5%
-for 7.1; the fixed widths, in a stand-in that used BMI2's `pext`, 25.4% for
-1.19, which the portable source as built gives for 1.56–1.62. Of the other
-predictors behind the fixed widths, the same sample of the picture before
-left 24.9% for 1.32 ms and unpacks in 0.84, at the cost of the daemon and
-the agent each keeping that picture; the better of the two for every 16
-rows 23.9% for 2.23; and the median of the three neighbours 24.6% for 1.26,
-unpacking in 8.2. On arm64 the same source packs to the same bytes, in
-0.0.138 as in 0.0.137. Its timing there is for reference alone, there
-being no quiet arm64 machine to take it on, and is 0.0.137's: on an Apple
-processor's virtual machine of 8 cores, not held idle, the 1920×1080 video
-packed in 0.72–0.73 ms a frame and unpacked in 1.5, and the 3840×2160 one
-in 2.9 and 5.9–6.0.
+**Why this coder.** Measured on lab1 the same day and on the same samples,
+each coder three times (`linkbench pred`, whose fixed widths are a stand-in
+that packs with BMI2's `pext`). LZ4 at its closest, over the samples as
+they are, left 73.1% of the 1920×1080 video for 6.5 ms a frame and 58.4% of
+the 3840×2160 one for 23.3, and zstd 59.2% and 48.2% for 9.2 and 31.7; of
+the scroll LZ4 left 3.9% for 0.74 ms and zstd 1.5% for 1.02: a match finder
+is the better coder of a desktop and the worse of a video, and it is the
+video the link is short of. Behind the same predictor, an order-0 Huffman
+coder left 38.7% of the 1920×1080 video for 10.0 ms and zstd 39.8% for
+10.7, where the fixed widths leave 44.5% at 16 and 47.8% at 32 for 2.2 and
+1.3 in the stand-in, and 1.08 as built: a fifth fewer bytes for seven
+times the processor and more. Of the other predictors behind the fixed
+widths, at 16: the same sample of the picture before left 59.2%, a video
+that moves having little of the picture before where it was; the better of
+the two for every 16 rows was the neighbours' every time, 44.5% for 2.5 ms;
+and the median of the three neighbours 42.7% for 2.2, unpacking in 6.0
+where this unpacks in 1.2. On arm64 the same source packs to the same
+bytes, which its tests hold it to; it is not timed there, there being no
+quiet arm64 machine to take it on.
 
 **Why 32 at a width.** Measured on 2026-12-01 on lab1, as the table above,
 on six clips with nothing black in them, 120 frames of each at 1920×1080
@@ -1247,10 +1233,7 @@ processor a frame and 1.8 ms of the agent's, where 0.0.137 left 44% of them
 for 1.9 ms and 2.5: under a fifth less of the daemon's and three tenths
 less of the agent's, for 6% more bytes. The two daemons are two builds, the
 package's and one made for this, which is the 0.07 s between their
-sessions as they are. On the explosions sample 0.0.137's session, measured
-on the same two machines on 2026-11-30, was a quarter of the bytes for
-1.5 ms more of the daemon's a frame and 1.6 of the agent's
-(`bench/agent-link-20261129/`). Not measured: a LAN itself, and so how much
+sessions as they are. Not measured: a LAN itself, and so how much
 sooner a frame is back over one.
 
 The tools and logs are the artifacts' `bench/agent-pack-20261201/`,
