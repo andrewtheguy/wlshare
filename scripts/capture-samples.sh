@@ -107,12 +107,21 @@ for capture in "${all[@]}"; do
 	# `WxH: frames A..B, ...` for each run of a size.
 	info="$("$wlcap" info "$capture")"
 	total="$(head -n 1 <<<"$info" | cut -d' ' -f1)"
-	longest="$(sed -n 's/.*: frames \([0-9]*\)\.\.\([0-9]*\),.*/\1 \2/p' <<<"$info" | awk '{ n = $2 - $1 + 1; if (n > most) most = n } END { print most }')"
+	# The longest run, the earliest of the longest: its frames, and its
+	# first and last.
+	read -r longest first last < <(sed -n 's/.*: frames \([0-9]*\)\.\.\([0-9]*\),.*/\1 \2/p' <<<"$info" | awk '{ n = $2 - $1 + 1; if (n > most) { most = n; a = $1; b = $2 } } END { print most, a, b }')
 	if [[ "$longest" -le "$frames" || "$whole" == *" $scenario "* ]]; then
 		cp "$capture" "$out/$name.part" && mv "$out/$name.part" "$out/$name"
 		window="all $total"
 	else
 		from="$(awk -v name="${name%.wlcap.zst}" '$1 == name { print $2 }' <<<"$chosen")"
+		# A cut is chosen for the capture it was chosen in: a capture of
+		# that name with another clip or another length may not have those
+		# frames, and is cut by its scenario's rule.
+		if [[ -n "$from" ]] && ((from < first || from + frames - 1 > last)); then
+			log "$name: frames $first..$last do not hold the $frames chosen from $from, so it is cut as any $scenario"
+			from=""
+		fi
 		if [[ -n "$from" ]]; then
 			how=(--from "$from")
 		elif [[ "$quiet" == *" $scenario "* ]]; then
