@@ -675,11 +675,10 @@ The captures are the source an encoder is measured on, and for a quick run
 parts of them: `scripts/capture-samples.sh` cuts each capture to 120 frames
 under its own name with `wlcap trim --frames`, a quiet scenario's first and
 a busy one's busiest, but the terminal's, the video's and the window's
-where they are chosen, the video's and the window's at the clip's first
-explosion's peak, since every frame of a video ties as the busiest and the
-earliest is still mostly black; the cut's first frame the picture as it
-stood, whole,
-with a keyframe asked; `walk` it copies whole, since its frames slow and
+where they are chosen, the video's and the window's the 120 before the
+keyframe asked at 10 s, since every frame of a video ties as the busiest
+and the earliest is the clip's quiet start; the cut's first frame the
+picture as it stood, whole, with a keyframe asked; `walk` it copies whole, since its frames slow and
 come back over all of it, `mixed`, minutes at the desk of which a cut
 would keep only the busiest, the video full screen, and `small`, the small
 movements of a desk one kind at a time — a spinner, a progress bar, a line
@@ -793,15 +792,20 @@ quantizer each was asked at.
   rectangle's rows before they go. A compressor is the wrong tool for the
   pictures that need it: LZ4 and zstd find what repeats, which is a
   desktop, and a desktop's frames are the small ones; a video's samples do
-  not repeat, they are near their neighbours, and LZ4 leaves two fifths of
-  them at three times the cost. So each sample is predicted from the ones
+  not repeat, they are near their neighbours, and LZ4 leaves three quarters
+  of them at six times the cost. So each sample is predicted from the ones
   to its left, above and above-left, and the differences are written a
-  block of 16 at a time at the one width the block's largest needs, 0 to 8
+  block of 32 at a time at the one width the block's largest needs, 0 to 8
   bits: no table and no code a symbol, which is where an entropy coder's
-  processor goes, four times this for the same bytes. The video measured is
-  a quarter of what it was and a desktop a tenth to a quarter, exactly, for
-  a millisecond and a half of the daemon's processor a 1920×1080 picture and
-  two of the agent's
+  processor goes, seven times this for a fifth fewer bytes. A row that is the
+  row above again is one byte, which is what a desktop's rows mostly are
+  where they are not text. 32 and not 16, which 0.0.137 wrote: a third
+  less of the two ends' processor for 4–8% more of a video's bytes, where
+  a gigabit link has room at 1920×1080. The video measured, a street
+  driven down in daylight, is half of what it was at 1920×1080 and under
+  two fifths at 3840×2160, and a desktop a tenth to three tenths, exactly, for one to
+  two milliseconds of the daemon's processor a 1920×1080 picture, by the
+  processor, and a little more of the agent's
   ([measured](video-performance.md#the-encoding-agents-link)). What a
   picture packs to is its own, by how far its samples are from what their
   neighbours predict, the differences wrapping within 8 bits: no bits where
@@ -811,15 +815,17 @@ quantizer each was asked at.
   rectangle's first sample has nothing to predict it and is its own
   difference, written as any other is, so a flat one still has a
   block at up to 8 bits in each plane. A row at 8 bits is more than it was,
-  by its widths, half a byte a block rounded up to a whole byte, and by
-  what fills its last block out: 3% more where the row is a multiple of 32
-  samples wide, 128 as 1920 or 3840, and more where its blocks are an odd
-  number or its last is not full, 4% at 48 samples, 6% at 16 and 15% at
-  130. A gigabit link carries about 940 Mbit/s of pictures under
-  Ethernet's, IP's and TCP's own bytes, which at 30 frames a second is
-  every 1920×1080 video, 770 Mbit/s at its worst, and a 3840×2160 one whose
-  pictures pack to under 3.9 MB each: 30% of their bytes, about 900 Mbit/s,
-  is the figure to plan by, a margin and not the edge. A frame says
+  by its first byte, by its widths, half a byte a block rounded up to a
+  whole byte, and by what fills its last eight samples out: 2% more where
+  the row is 1920 or 3840 samples wide, and more where it is narrow or its
+  last eight are not full, 4% at 48 samples, 8% at 130 and 13% at 16. A
+  gigabit link carries about 940 Mbit/s of pictures under Ethernet's, IP's
+  and TCP's own bytes, which at 30 frames a second is every 1920×1080
+  video, 760 Mbit/s at its worst, and a 3840×2160 one whose pictures pack
+  to under 3.9 MB each, 31% of their bytes: the video measured is 38% and
+  1120 Mbit/s, where the wire alone has time for 25 of its 30 frames a
+  second and each is packed and coded in the same time, so fewer are made,
+  and a 3840×2160 screen a video fills wants a faster link. A frame says
   whether its rows are packed, and the agent reads either, so nothing is
   agreed and nothing set at the agent; a picture in shared memory is never
   packed, not being sent. The coder is one source for every processor,

@@ -101,7 +101,7 @@ const MAGIC: [u8; 4] = *b"WLEA";
 
 /// The link's version, which both ends must share: any change to its bytes
 /// is another.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 
 /// A hello's random.
 pub const NONCE: usize = 32;
