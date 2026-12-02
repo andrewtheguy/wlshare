@@ -735,7 +735,9 @@ is held past 500 ms — zDesk's `FENCE_HOLD_LIMIT`, its paint window's grace.
 
 Experimental. A host with no GPU codes its H.264 by libx264, which is most of
 what a desktop in motion costs its processor. With an `[enc_agent]` table in
-the configuration, and `hardware_h264` on, every H.264 stream — the video,
+the configuration that says `enabled = true` (one that says false, or none,
+is no agent), and `video_encoder` at `prefer-hardware`, its default, every
+H.264 stream — the video,
 and each moving region of the tiles — is coded instead by the GPU of another
 machine, which runs the agent, and so is a client's VP9 at 4:4:4, by libvpx
 there: `wlshare-enc-agent`, a binary of its own
@@ -899,9 +901,11 @@ encoder's, frame for frame at the quantizer each was asked at.
   is not its own, no room in the memory the two share — or that fails a
   frame fails its encode as any coder's
   failure does, and the session with it, the log saying why; the next
-  session tries the agent again. With `hardware_h264` off the table is not
-  used, and its key not read; its address is held to a host and a port
-  whenever the configuration is read.
+  session tries the agent again. With the table's `enabled = false` it is
+  not used, and its key not read; its address is held to a host and a port
+  whenever the configuration is read. `video_encoder = "prefer-software"`
+  with the agent enabled is refused as the configuration is read: the agent
+  codes on its GPU, and software there is no answer to either.
 - **From where it allows.** The agent is told where its daemon connects
   from, `--allow`, as IPv4 or IPv6 CIDR blocks (`agent/allow.rs`), one
   address a `/32` or a `/128`. There is no default and it does not start
@@ -1534,11 +1538,11 @@ the picture.
 - **H.264, which wlshare chooses: the host's hardware, or libx264.** Every
   region of a held list is H.264, by an encoder found once at startup; the client has no
   say, and a START names no codec. On a host whose GPU has an H.264 encoder a VA-API
-  driver reaches — looked for with `hardware_h264 = true` in the
-  configuration, the default — it is that one, which is what this picture is
+  driver reaches — looked for with `video_encoder = "prefer-hardware"` in
+  the configuration, the default — it is that one, which is what this picture is
   for: the processor pays for the conversion to NV12 and nothing of the
   search ([beside libx264](video-performance.md#the-hardware-beside-libx264):
-  fewer bytes of all but a dragged window's). On a host with none, or with the key off, it is libx264 at its
+  fewer bytes of all but a dragged window's). On a host with none, or at `prefer-software`, it is libx264 at its
   `superfast` preset, its motion searched over 128 pixels
   ([measured](video-performance.md#the-preset-and-the-search)).
   `src/h264/` is that encoder, the GPU's through libva itself

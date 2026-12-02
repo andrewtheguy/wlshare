@@ -151,12 +151,16 @@ Then name the agent in the daemon's configuration, `config.toml`:
 
 ```toml
 [enc_agent]
+enabled = true
 address = "192.168.1.20:5990"
 # key_file = "/home/me/.config/wlshare/enc_agent.key"   # default: beside this file
 ```
 
-`hardware_h264` has to be on, which it is by default: with it off the table
-is not used. The pictures are packed on their way unless `compress = false`
+`enabled` is required: `true` uses the agent, and `false` keeps the table
+without using it, its key not read, the daemon coding on its own as
+`video_encoder` says. `video_encoder` has to stay `"prefer-hardware"`, its
+default: wlshare refuses to start with `"prefer-software"` and the agent
+enabled, since the agent codes on its GPU. The pictures are packed on their way unless `compress = false`
 says otherwise:
 [Packed pictures over the network](#packed-pictures-over-the-network).
 
@@ -256,6 +260,7 @@ they are:
 
 ```toml
 [enc_agent]
+enabled = true
 address = "192.168.1.20:5990"
 compress = false
 ```
@@ -325,6 +330,7 @@ is its `ALLOW`. Here the host is `192.168.1.20` on the bridge and the guest
 
    ```toml
    [enc_agent]
+   enabled = true
    address = "192.168.1.20:5990"
    ```
 
@@ -451,6 +457,7 @@ session or two.
 
    ```toml
    [enc_agent]
+   enabled = true
    address = "192.168.1.20:5990"
    shared_memory = "/sys/bus/pci/devices/0000:00:14.0/resource2_wc"
    ```
@@ -517,6 +524,8 @@ daemon's:
 
 | The log says | What it means |
 | --- | --- |
+| daemon: ``missing field `enabled` `` in the `[enc_agent]` table | The table has to say whether the agent is used: add `enabled = true`, or `false` to keep the table without using it. |
+| daemon: `video_encoder = "prefer-software" with the [enc_agent] table enabled` | The agent codes on its GPU, so software and the agent are two answers. Remove `video_encoder` (its default is `"prefer-hardware"`), or set the table's `enabled = false`. |
 | agent: `this machine has no hardware H.264 encoder to lend` | No VA-API H.264 encoder was found, or the account cannot open the render node. Check `vainfo` and the driver; `RUST_LOG=debug` in the agent's environment says what was tried. |
 | agent: `closed unanswered, being from nowhere this agent allows` | The connection came from an address `ALLOW` does not hold. The line starts with the address the agent saw, which is the one to allow. |
 | agent: `its key is not this agent's`, or daemon: `its key is not this daemon's` | The two key files differ. Copy the agent's again. |

@@ -74,19 +74,30 @@ handshake_timeout_secs = 120
 # record from like any other. The client sends 16-bit PCM only while one of
 # them is recording.
 
-# Whether the video -- the whole desktop as one stream, what a zDesk session
-# started with "Video" is sent -- and the tiles picture's moving regions, of
-# "Settles to lossless", are coded by the host's hardware H.264 encoder, through
-# VA-API; on by default. wlshare looks for one at startup, the shader encoder
-# ahead of the low-power one where a GPU has both (it sends fewer bytes for a
-# closer picture), and logs what it found; with none, or with this off,
-# both are H.264 by libx264 on the CPU, at its fastest preset. With neither
-# working wlshare does not start, and a session whose H.264 coder cannot be
-# opened, or fails a frame, ends, which the log says. The hardware needs a
-# VA-API driver for the GPU (intel-media-va-driver, mesa-va-drivers). A host
-# with no GPU can borrow another machine's: the [enc_agent] table at the end
-# of this file, experimental, which this key has to be on for.
-hardware_h264 = true
+# Which encoder codes the video -- the whole desktop as one stream, what a
+# zDesk session started with "Video" is sent -- and the tiles picture's
+# moving regions, of "Settles to lossless", named as a browser names its
+# hardwareAcceleration:
+#
+#   "prefer-hardware"  the default: a hardware H.264 encoder, falling back to
+#                      software where there is none. With the [enc_agent]
+#                      table at the end of this file enabled, the agent's,
+#                      with no fallback (see there). Otherwise this host's,
+#                      through VA-API: wlshare looks for one at startup, the
+#                      shader encoder ahead of the low-power one where a GPU
+#                      has both (it sends fewer bytes for a closer picture),
+#                      and logs what it found; with none, libx264 on the CPU,
+#                      at its fastest preset.
+#   "prefer-software"  libx264 on the CPU, the hardware not looked for. Not
+#                      with the agent enabled, which codes on its GPU:
+#                      wlshare refuses to start with the two together.
+#
+# A client's VP9 at 4:4:4 is libvpx on the CPU either way: this host's, or
+# the agent's where it is enabled. With nothing working wlshare does not
+# start, and a session whose coder cannot be opened, or fails a frame, ends,
+# which the log says. The hardware needs a VA-API driver for the GPU
+# (intel-media-va-driver, mesa-va-drivers).
+video_encoder = "prefer-hardware"
 
 # Have zDesk outline what the tiles picture streams as video, for seeing what
 # is made a video of and when: magenta around what moves in a region whose
@@ -202,7 +213,8 @@ name = "wlshare"
 # lets every machine on it try the key, though one with the wrong key gets
 # no answer either.
 #
-# With the table, and hardware_h264 on, every
+# With the table enabled (enabled = true, which it has to say; false, or no
+# table, is no agent) and video_encoder at prefer-hardware, every
 # H.264 stream is coded there, and so is a client's VP9 at 4:4:4 (zDesk's
 # VP9 4:4:4 (alpha)), by libvpx on the agent's processor, its pictures twice
 # the bytes: wlshare sends the agent what changed of each
@@ -238,8 +250,9 @@ name = "wlshare"
 # The agent is then the only H.264 and VP9 encoder: there is no fallback.
 # wlshare starts without it and says so, and a session that needs either while the
 # agent is away, or whose agent fails mid-stream, ends, which the log says;
-# the next session tries the agent again. With hardware_h264 off the table is
-# not used.
+# the next session tries the agent again. With enabled = false the table is
+# not used and its key not read, and the encoder is this host's as
+# video_encoder says.
 #
 # An agent codes for one wlshare at a time: while this one has a stream open
 # there, the agent lets nobody in from any other address, and a second
@@ -267,6 +280,7 @@ name = "wlshare"
 # ones. docs/enc-agent.md, "Shared memory with the guest",
 # says how to set it up.
 # [enc_agent]
+# enabled = true
 # address = "192.168.1.20:5990"
 # key_file = "/home/me/.config/wlshare/enc_agent.key"   # default: beside this file
 # shared_memory = "/sys/bus/pci/devices/0000:00:14.0/resource2_wc"   # default: none

@@ -34,7 +34,7 @@
   4:4:4 where the client lists `WLS9` beside it, and nothing of how either is
   coded: the dial is the daemon's
   (`QUALITY` in `src/rfb/mod.rs`), and its one codec setting is
-  `hardware_h264`. Everything is built for its target's baseline, with no CPU floor:
+  `video_encoder` (`prefer-hardware` or `prefer-software`). Everything is built for its target's baseline, with no CPU floor:
   a wider instruction set is used only where the processor says at run time it
   has it. A measurement of the encoder is run on an idle machine,
   alone: no build, test, profile or second measurement beside it. After Rust

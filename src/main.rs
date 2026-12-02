@@ -145,7 +145,10 @@ fn main() -> anyhow::Result<()> {
     // SAFETY: a store of the level, before any thread uses libavcodec.
     unsafe { ffmpeg_sys_next::av_log_set_level(ffmpeg_sys_next::AV_LOG_WARNING) };
     let agent = enc_agent(&config, &path)?;
-    let h264 = Arc::new(h264::Encoder::find(config.hardware_h264, agent)?);
+    let h264 = Arc::new(h264::Encoder::find(
+        config.video_encoder == config::VideoEncoder::PreferHardware,
+        agent,
+    )?);
 
     // The compositor thread comes up first and hands back what it learned about
     // the output, so ServerInit can name a size before the first frame.
@@ -169,9 +172,9 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// The encoding agent the configuration names, with its key read: only where
-/// `hardware_h264` is on, which is where the agent is asked for anything. Off,
-/// the `[enc_agent]` table is not used and its key not read, so one that is
-/// missing or short stops no daemon that would never have used it.
+/// the `[enc_agent]` table is enabled, which is where the agent is asked for
+/// anything. Set off, the table is not used and its key not read, so one
+/// that is missing or short stops no daemon that would never have used it.
 fn enc_agent(
     config: &config::Config,
     config_path: &std::path::Path,
@@ -180,9 +183,9 @@ fn enc_agent(
     let Some(agent) = &config.enc_agent else {
         return Ok(None);
     };
-    if !config.hardware_h264 {
+    if !agent.enabled {
         info!(
-            "hardware_h264 is off: the [enc_agent] table is not used, and the agent at {} not asked",
+            "the [enc_agent] table is not enabled: the agent at {} is not asked",
             agent.address
         );
         return Ok(None);
@@ -523,16 +526,16 @@ mod tests {
     }
 
     /// An agent's key is read where the agent is used, and a key that is not
-    /// there stops that daemon; with `hardware_h264` off it is not read, and
-    /// the daemon has no agent.
+    /// there stops that daemon; with the table not enabled it is not read,
+    /// and the daemon has no agent.
     #[test]
-    fn an_agents_key_is_read_only_with_hardware_h264_on() {
+    fn an_agents_key_is_read_only_with_the_agent_enabled() {
         let dir = std::env::temp_dir().join(format!("wlshare-enc-agent-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
-        let config = |hardware: bool| -> config::Config {
+        let config = |enabled: bool| -> config::Config {
             toml::from_str(&format!(
-                "hardware_h264 = {hardware}\n[enc_agent]\naddress = \"192.0.2.1:5990\"\n"
+                "[enc_agent]\nenabled = {enabled}\naddress = \"192.0.2.1:5990\"\n"
             ))
             .unwrap()
         };
@@ -545,9 +548,10 @@ mod tests {
         let agent = enc_agent(&config(true), &path).unwrap().expect("an agent");
         assert_eq!(agent.address(), "192.0.2.1:5990");
         assert!(!agent.copies(), "pictures are packed unless it is said");
-        let copying: config::Config =
-            toml::from_str("[enc_agent]\naddress = \"192.0.2.1:5990\"\ncompress = false\n")
-                .unwrap();
+        let copying: config::Config = toml::from_str(
+            "[enc_agent]\nenabled = true\naddress = \"192.0.2.1:5990\"\ncompress = false\n",
+        )
+        .unwrap();
         let agent = enc_agent(&copying, &path).unwrap().expect("an agent");
         assert!(
             agent.copies(),
@@ -558,7 +562,7 @@ mod tests {
         // that is not there stops it.
         let sharing = |memory: &std::path::Path| -> config::Config {
             toml::from_str(&format!(
-                "[enc_agent]\naddress = \"192.0.2.1:5990\"\nshared_memory = {:?}\n",
+                "[enc_agent]\nenabled = true\naddress = \"192.0.2.1:5990\"\nshared_memory = {:?}\n",
                 memory.display().to_string()
             ))
             .unwrap()

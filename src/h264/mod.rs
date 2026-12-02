@@ -40,17 +40,20 @@
 //! decoder passes over.
 //!
 //! **Which encoder.** The daemon looks once, at startup ([`Encoder::find`]):
-//! with `hardware_h264` on, each render node in turn, the shader encoder
+//! with `video_encoder` at `prefer-hardware`, its default, each render node
+//! in turn, the shader encoder
 //! first, which sends the fewer bytes for the closer picture, and the
 //! low-power one after it, Intel's fixed-function block, each at the
 //! highest quality level its driver has ([`vaapi`]) and each tried on two
 //! frames of a small picture at two quantizers, since a driver lists more
-//! than it will code; with none working, or the key off, libx264, tried the
+//! than it will code; with none working, or at `prefer-software`, libx264,
+//! tried the
 //! same way. What works is what every session uses; with nothing working the
 //! daemon does not start, since neither the video stream nor a region has
 //! another codec. The low-power block codes a constant quantizer without the
-//! HuC firmware, which only bitrate control needs. A daemon configured with an agent, and
-//! `hardware_h264` on, looks for nothing here: the agent's encoder is its
+//! HuC firmware, which only bitrate control needs. A daemon whose
+//! `[enc_agent]` table is enabled, which the configuration allows only at
+//! `prefer-hardware`, looks for nothing here: the agent's encoder is its
 //! one, tried the same way, and a daemon whose agent is away starts all the
 //! same and says so, since the agent may be back before a session needs it;
 //! one whose agent answers with an encoder that fails the trial does not
@@ -112,7 +115,8 @@ impl Encoder {
     /// libx264 otherwise, each tried on two frames first. An error with
     /// neither working.
     ///
-    /// With `hardware` and an `agent`, the agent's and no other, whether or
+    /// With an `agent`, which the configuration names only where it prefers
+    /// the hardware, the agent's and no other, whether or
     /// not it answers now: an agent that opens no stream — away, of another
     /// key, or with no encoder it can open, which it says before a stream is
     /// one — is said to, and is the encoder all the same, since a session is
@@ -121,36 +125,33 @@ impl Encoder {
     /// the trial it is no encoder, and with no other the daemon does not
     /// start, as it does not on a host where nothing works. The trial waits
     /// no longer on an agent that says nothing than the link's own limits on
-    /// a connection, a handshake and a frame. Without `hardware` an agent is
-    /// not asked.
+    /// a connection, a handshake and a frame.
     pub fn find(hardware: bool, agent: Option<remote::Agent>) -> anyhow::Result<Self> {
-        if hardware {
-            if let Some(agent) = agent {
-                let encoder = Self::Remote(agent.clone());
-                match encoder.trial_stream() {
-                    Err(e) => warn!(
-                        "{e:#}: a session that needs H.264 fails until it answers, since a daemon set to an agent has no other encoder"
-                    ),
-                    Ok(stream) => {
-                        Self::trial(stream).with_context(|| {
-                            format!(
-                                "the encoding agent at {} answers and its encoder fails its trial, and a daemon set to an agent has no other",
-                                agent.address()
-                            )
-                        })?;
-                        info!(
-                            "hardware H.264: the agent at {}, experimental",
+        if let Some(agent) = agent {
+            let encoder = Self::Remote(agent.clone());
+            match encoder.trial_stream() {
+                Err(e) => warn!(
+                    "{e:#}: a session that needs H.264 fails until it answers, since a daemon set to an agent has no other encoder"
+                ),
+                Ok(stream) => {
+                    Self::trial(stream).with_context(|| {
+                        format!(
+                            "the encoding agent at {} answers and its encoder fails its trial, and a daemon set to an agent has no other",
                             agent.address()
-                        );
-                    }
+                        )
+                    })?;
+                    info!(
+                        "hardware H.264: the agent at {}, experimental",
+                        agent.address()
+                    );
                 }
-                return Ok(encoder);
             }
-            if let Some(encoder) = Self::hardware() {
-                return Ok(encoder);
-            }
-        } else {
-            info!("hardware_h264 is off: the hardware H.264 encoder is not looked for");
+            return Ok(encoder);
+        }
+        if !hardware {
+            info!("video_encoder is prefer-software: the hardware H.264 encoder is not looked for");
+        } else if let Some(encoder) = Self::hardware() {
+            return Ok(encoder);
         }
         Self::X264
             .try_frames()

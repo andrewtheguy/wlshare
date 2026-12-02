@@ -26,6 +26,27 @@ text's colour, which 4:2:0 halves.
   Behind an encoding agent it takes the link VP9 at 4:4:4 crosses there
   now, the picture's three planes, the codec named as the stream opens.
 
+## A hardware encoder at 4:4:4 on the encoding agent
+
+The agent codes a client's VP9 at 4:4:4 by libvpx on its processor
+([The encoding agent](architecture.md#the-encoding-agent)): a proof of the
+path, the picture's three planes across the link, standing in for a
+hardware encoder at 4:4:4 that the agent does not have yet. A daemon with
+the agent enabled has no other encoder, for either codec, so
+`video_encoder = "prefer-software"` with the agent enabled is refused: the
+agent is for its GPU, and its libvpx is there only because the 4:4:4 one
+is not.
+
+- **A hardware encoder at 4:4:4 in the POC's place**, HEVC's (above), on
+  the same link, so that the agent is hardware alone, as it is for H.264.
+  The client's choice of codec stays a choice of codec, with no key of its
+  own.
+- **The conditions redrawn with it.** VP9 at 4:4:4 by libvpx is then
+  software alone, coded on the daemon's own processor and never sent to
+  the agent; the agent codes the hardware's codecs and nothing else, and
+  libvpx comes off its linking. What `prefer-software` beside an enabled
+  agent means is decided then, against what the agent codes.
+
 ## The encoding agent's rows, uncompressed
 
 With `compress = false` and no shared memory, the daemon copies each row of
