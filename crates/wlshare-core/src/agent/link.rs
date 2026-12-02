@@ -5,10 +5,12 @@
 //! A host with no GPU codes its streams by libx264, which is most of what a
 //! desktop in motion costs its processor. With an agent configured, a stream
 //! is coded by the agent's GPU instead: the daemon converts the picture to
-//! NV12 as it does for any encoder, sends the agent what changed of it, and
-//! is sent the access unit back. The agent holds a copy of the picture and an
-//! encoder over it ([`crate::h264::vaapi`]), so the stream is the one a local GPU
-//! would have coded, quantizer by quantizer.
+//! NV12 as it does for any H.264 encoder, sends the agent what changed of
+//! it, and is sent the access unit back. The agent holds a copy of the
+//! picture and an encoder over it ([`crate::h264::vaapi`]), so the stream is
+//! the one a local GPU would have coded, quantizer by quantizer. A stream in
+//! VP9 at 4:4:4, which a client asks for by its codec, is the same at 4:4:4,
+//! the agent's encoder libvpx ([`crate::vp9`]).
 //!
 //! **TCP, a connection a stream.** A picture is megabytes and every byte of it
 //! matters: a hole in a picture is coded as garbage, and a lost access unit
@@ -34,8 +36,9 @@
 //! link's version and 32 random bytes, and reads the other's; a version that
 //! is not this one ends the connection, since both ends are wlshare and are
 //! to be the same release. The agent sends its proof, 32 bytes; the daemon its
-//! own, the coded picture's width and height, each `u16`, and the length of
-//! the memory it shares with the agent, a `u64`, none for 0
+//! own, the codec, a byte ([`Codec`]: 0 for H.264, 1 for VP9 at 4:4:4), the
+//! coded picture's width and height, each `u16`, and the length of the
+//! memory it shares with the agent, a `u64`, none for 0
 //! ([`crate::agent::shared`]); the agent answers with a status byte, [`OK`]
 //! or [`FAILED`] and why (a `u16` length and that many bytes of UTF-8), its
 //! encoder open after [`OK`]. Where the daemon shares memory, it then sends
@@ -49,12 +52,14 @@
 //! [`FAILED`]: the two ends map other memory.
 //!
 //! Then a frame at a time. The daemon: [`FRAME`], a flags byte ([`KEYFRAME`],
-//! [`REFINE`]), the quantizer, a `u32` count of rectangles, and each
-//! rectangle as its `x`, `y`, width and height, each `u16` and even, and,
-//! where the picture is not in shared memory, its luma rows and then its
-//! chroma rows, half as many, each row packed or, where the daemon is set
-//! to copy them, copied as it is, a byte before it ([`crate::agent::pack`]);
-//! in shared memory the rows are in the picture already. The agent: [`OK`], a `u32` length and the access unit;
+//! [`REFINE`]), the quantizer, the codec's own, a `u32` count of rectangles,
+//! and each rectangle as its `x`, `y`, width and height, each `u16`, even at
+//! 4:2:0, and, where the picture is not in shared memory, its luma rows and
+//! then its chroma rows: at 4:2:0 half as many, of U and V by turns, and at
+//! 4:4:4 the U plane's and then the V plane's, as many. Each row is packed
+//! or, where the daemon is set to copy them, copied as it is, a byte before
+//! it ([`crate::agent::pack`]); in shared memory the rows are in the
+//! picture already. The agent: [`OK`], a `u32` length and the access unit;
 //! [`NONE`] where its encoder made no frame; or [`FAILED`] and why, after
 //! which the connection is closed. The daemon closes the connection to end
 //! the stream.
@@ -64,7 +69,8 @@
 //! down: a stream's first frame is the whole picture, a typed letter a few
 //! kilobytes, and a frame that only refines no pixels at all. A video filling
 //! the screen is the whole picture every frame, 3 MB at 1920×1080: 93 MB a
-//! second at 30 frames, three quarters of a gigabit link. Over the
+//! second at 30 frames, three quarters of a gigabit link, and twice that at
+//! 4:4:4. Over the
 //! connection the rows are packed ([`crate::agent::pack`]), the video
 //! measured in about half of that and one of noise over the whole range in
 //! no less, the samples the same, unless the daemon is set to copy them as
@@ -75,7 +81,7 @@
 //! **No fallback.** An agent that is away, refuses the key, has no room for
 //! the picture in the memory the two share or fails a frame fails the stream
 //! as any coder's failure does, and the session with it: a daemon set to an
-//! agent has no other H.264 encoder.
+//! agent has no other encoder, H.264's or VP9's.
 //!
 //! **How long.** A handshake is done within [`HANDSHAKE_WITHIN`] and a frame
 //! within [`FRAME_WITHIN`], first byte to last, however the other end spaces
@@ -94,6 +100,8 @@ use hmac::{Hmac, KeyInit as _};
 use rand::Rng as _;
 use sha2::Sha256;
 
+use crate::h264::Format;
+
 pub use hmac::Mac;
 
 /// What every hello starts with.
@@ -101,7 +109,7 @@ const MAGIC: [u8; 4] = *b"WLEA";
 
 /// The link's version, which both ends must share: any change to its bytes
 /// is another.
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
 
 /// A hello's random.
 pub const NONCE: usize = 32;
@@ -122,6 +130,60 @@ pub const MIN_KEY: usize = 32;
 
 /// The longest side of a picture an agent takes, past any H.264 level's.
 pub const MAX_SIDE: usize = 8192;
+
+/// What a stream is coded in, which the daemon names as it asks for one:
+/// the codec the client asked for, and with it the picture's format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Codec {
+    /// H.264, its picture NV12 ([`Format::Nv12`]).
+    H264,
+    /// VP9, its picture at 4:4:4 ([`Format::I444`]).
+    Vp9,
+}
+
+impl Codec {
+    /// The format of the picture the codec's encoder takes.
+    pub fn format(self) -> Format {
+        match self {
+            Self::H264 => Format::Nv12,
+            Self::Vp9 => Format::I444,
+        }
+    }
+
+    /// The coarsest of the codec's quantizers: H.264's 51, VP9's 63.
+    pub fn coarsest(self) -> u8 {
+        match self {
+            Self::H264 => 51,
+            Self::Vp9 => 63,
+        }
+    }
+
+    /// Its byte in the daemon's request.
+    fn byte(self) -> u8 {
+        match self {
+            Self::H264 => 0,
+            Self::Vp9 => 1,
+        }
+    }
+
+    /// The codec a request's byte names: an error for one that names none.
+    fn of(byte: u8) -> anyhow::Result<Self> {
+        match byte {
+            0 => Ok(Self::H264),
+            1 => Ok(Self::Vp9),
+            other => anyhow::bail!("{other} names no codec"),
+        }
+    }
+}
+
+impl std::fmt::Display for Codec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::H264 => "H.264",
+            Self::Vp9 => "VP9 at 4:4:4",
+        })
+    }
+}
 
 /// How long a handshake may take, its first byte to its last: at the agent
 /// until the key is proved, and at the daemon until the agent has opened its
@@ -382,39 +444,51 @@ pub fn read_proof(from: &mut impl Read) -> anyhow::Result<[u8; PROOF]> {
 }
 
 /// The daemon's request for a stream, which ends its handshake: its proof
-/// of the key, the coded picture's width and height, and the length of the
-/// memory it shares with the agent.
-pub const OPEN_REQUEST: usize = PROOF + 4 + 8;
+/// of the key, the codec, the coded picture's width and height, and the
+/// length of the memory it shares with the agent.
+pub const OPEN_REQUEST: usize = PROOF + 1 + 4 + 8;
 
-/// The daemon's request for a stream over a `width`×`height` picture,
-/// sharing `shared` bytes of memory with the agent, none for 0.
-pub fn open_request(
-    proof: &[u8; PROOF],
-    (width, height): (usize, usize),
-    shared: u64,
-) -> [u8; OPEN_REQUEST] {
+/// What the daemon asks for in its request: a stream in `codec` over a
+/// coded picture of `size`, sharing `shared` bytes of memory with the
+/// agent, none for 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub codec: Codec,
+    pub size: (usize, usize),
+    pub shared: u64,
+}
+
+/// The daemon's request for the stream `asked` says, with its proof.
+pub fn open_request(proof: &[u8; PROOF], asked: Request) -> [u8; OPEN_REQUEST] {
+    let (width, height) = asked.size;
     let mut request = [0; OPEN_REQUEST];
     request[..PROOF].copy_from_slice(proof);
-    request[PROOF..PROOF + 2].copy_from_slice(&(width as u16).to_be_bytes());
-    request[PROOF + 2..PROOF + 4].copy_from_slice(&(height as u16).to_be_bytes());
-    request[PROOF + 4..].copy_from_slice(&shared.to_be_bytes());
+    request[PROOF] = asked.codec.byte();
+    request[PROOF + 1..PROOF + 3].copy_from_slice(&(width as u16).to_be_bytes());
+    request[PROOF + 3..PROOF + 5].copy_from_slice(&(height as u16).to_be_bytes());
+    request[PROOF + 5..].copy_from_slice(&asked.shared.to_be_bytes());
     request
 }
 
 /// Read the daemon's request for a stream: its proof, for the agent to
-/// check, the size of the picture it asks an encoder over, and the length
-/// of the memory it shares.
-pub fn read_open_request(
-    from: &mut impl Read,
-) -> anyhow::Result<([u8; PROOF], (usize, usize), u64)> {
+/// check, and what it asks for. An error for a codec it does not name.
+pub fn read_open_request(from: &mut impl Read) -> anyhow::Result<([u8; PROOF], Request)> {
     let proof = read_proof(from)?;
     let mut rest = [0; OPEN_REQUEST - PROOF];
     from.read_exact(&mut rest)
-        .context("reading its picture's size")?;
+        .context("reading what stream it asks for")?;
+    let codec = Codec::of(rest[0])?;
     let [width, height] =
-        [0, 2].map(|at| usize::from(u16::from_be_bytes([rest[at], rest[at + 1]])));
-    let shared = u64::from_be_bytes(rest[4..].try_into().expect("a u64"));
-    Ok((proof, (width, height), shared))
+        [1, 3].map(|at| usize::from(u16::from_be_bytes([rest[at], rest[at + 1]])));
+    let shared = u64::from_be_bytes(rest[5..].try_into().expect("a u64"));
+    Ok((
+        proof,
+        Request {
+            codec,
+            size: (width, height),
+            shared,
+        },
+    ))
 }
 
 /// The places the daemon's streams hold in the memory it shares, which it
@@ -558,12 +632,12 @@ pub const FRAME_HEAD: usize = 7;
 /// What the daemon asks of a frame, ahead of the frame's rectangles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Frame {
-    /// An IDR is asked for.
+    /// A keyframe is asked for.
     pub keyframe: bool,
     /// The encoder is to look at every macroblock again.
     pub refine: bool,
-    /// The quantizer, H.264's 0 to 51.
-    pub qp: u8,
+    /// The quantizer, the stream's codec's: H.264's 0 to 51, VP9's 0 to 63.
+    pub quantizer: u8,
     /// How many rectangles follow.
     pub spans: u32,
 }
@@ -573,21 +647,25 @@ impl Frame {
     pub fn header(&self) -> [u8; FRAME_HEAD] {
         let flags = if self.keyframe { KEYFRAME } else { 0 } | if self.refine { REFINE } else { 0 };
         let [a, b, c, d] = self.spans.to_be_bytes();
-        [FRAME, flags, self.qp, a, b, c, d]
+        [FRAME, flags, self.quantizer, a, b, c, d]
     }
 
-    /// A frame's head read, its `tag` having been already: an error for a
-    /// message that is no frame, or a quantizer that is none of H.264's.
-    pub fn read(tag: u8, from: &mut impl Read) -> anyhow::Result<Self> {
+    /// A frame's head read, its `tag` having been already, for a stream in
+    /// `codec`: an error for a message that is no frame, or a quantizer
+    /// that is none of the codec's.
+    pub fn read(tag: u8, from: &mut impl Read, codec: Codec) -> anyhow::Result<Self> {
         anyhow::ensure!(tag == FRAME, "message {tag} is not a frame");
         let mut header = [0; FRAME_HEAD - 1];
         from.read_exact(&mut header).context("reading a frame")?;
-        let [flags, qp, spans @ ..] = header;
-        anyhow::ensure!(qp <= 51, "{qp} is no H.264 quantizer");
+        let [flags, quantizer, spans @ ..] = header;
+        anyhow::ensure!(
+            quantizer <= codec.coarsest(),
+            "{quantizer} is no {codec} quantizer"
+        );
         Ok(Self {
             keyframe: flags & KEYFRAME != 0,
             refine: flags & REFINE != 0,
-            qp,
+            quantizer,
             spans: u32::from_be_bytes(spans),
         })
     }
@@ -620,7 +698,8 @@ pub fn read_coded(from: &mut impl Read) -> anyhow::Result<Option<usize>> {
 /// A rectangle's header: its four numbers.
 pub const SPAN_HEAD: usize = 8;
 
-/// A rectangle of the coded picture, in luma samples, every number even.
+/// A rectangle of the coded picture, in luma samples, every number even at
+/// 4:2:0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub x: usize,
@@ -636,29 +715,36 @@ impl Span {
         [x[0], x[1], y[0], y[1], w[0], w[1], h[0], h[1]]
     }
 
-    /// A rectangle read from its header, held to a `width`×`height` picture:
-    /// even, with pixels, and inside it.
-    pub fn read(from: &mut impl Read, (width, height): (usize, usize)) -> anyhow::Result<Self> {
+    /// A rectangle read from its header, held to a `width`×`height` picture
+    /// in `format`: with pixels, inside it, and at 4:2:0 even.
+    pub fn read(
+        from: &mut impl Read,
+        (width, height): (usize, usize),
+        format: Format,
+    ) -> anyhow::Result<Self> {
         let mut header = [0; SPAN_HEAD];
         from.read_exact(&mut header)
             .context("reading a rectangle")?;
         let [x, y, w, h] =
             [0, 2, 4, 6].map(|at| usize::from(u16::from_be_bytes([header[at], header[at + 1]])));
+        let even = format == Format::I444 || [x, y, w, h].iter().all(|n| n % 2 == 0);
         anyhow::ensure!(
-            [x, y, w, h].iter().all(|n| n % 2 == 0)
-                && w > 0
-                && h > 0
-                && x + w <= width
-                && y + h <= height,
+            even && w > 0 && h > 0 && x + w <= width && y + h <= height,
             "a {w}x{h} rectangle at {x},{y} is no part of a {width}x{height} picture"
         );
         Ok(Self { x, y, w, h })
     }
 
     /// The rows of each plane the rectangle is, in the order they cross the
-    /// link after its header: the luma's, then the chroma's, half as many.
-    pub(crate) fn plane_rows(&self) -> [Range<usize>; 2] {
-        [self.y..self.y + self.h, self.y / 2..(self.y + self.h) / 2]
+    /// link after its header, the planes' of [`crate::h264::Planes::split`]:
+    /// the luma's, then at 4:2:0 the chroma's, half as many, and at 4:4:4
+    /// the U plane's and the V plane's, as many.
+    pub(crate) fn plane_rows(&self, format: Format) -> Vec<Range<usize>> {
+        let rows = self.y..self.y + self.h;
+        match format {
+            Format::Nv12 => vec![rows, self.y / 2..(self.y + self.h) / 2],
+            Format::I444 => vec![rows.clone(), rows.clone(), rows],
+        }
     }
 }
 
@@ -668,7 +754,7 @@ mod tests {
 
     #[test]
     fn a_rectangle_outside_its_picture_is_refused() {
-        let read = |span: Span| Span::read(&mut &span.header()[..], (100, 70));
+        let read = |span: Span| Span::read(&mut &span.header()[..], (100, 70), Format::Nv12);
         let inside = Span {
             x: 64,
             y: 64,
@@ -685,6 +771,23 @@ mod tests {
         ] {
             assert!(read(outside).is_err(), "{outside:?}");
         }
+        // At 4:4:4 a rectangle of odd numbers is one, inside a picture of odd
+        // sides; past it, or with no pixels, it is none.
+        let read = |span: Span| Span::read(&mut &span.header()[..], (101, 71), Format::I444);
+        let odd = Span {
+            x: 65,
+            y: 64,
+            w: 36,
+            h: 7,
+        };
+        assert_eq!(read(odd).unwrap(), odd);
+        for outside in [
+            Span { w: 37, ..odd },
+            Span { h: 8, ..odd },
+            Span { w: 0, ..odd },
+        ] {
+            assert!(read(outside).is_err(), "{outside:?}");
+        }
     }
 
     /// Each message is read back as what it was written from, and is the
@@ -692,17 +795,37 @@ mod tests {
     #[test]
     fn a_message_is_read_as_it_was_written() {
         let proof = [0xA5; PROOF];
-        let request = open_request(&proof, (1920, 1080), 64 << 20);
+        let asked = Request {
+            codec: Codec::H264,
+            size: (1920, 1080),
+            shared: 64 << 20,
+        };
+        let request = open_request(&proof, asked);
         assert_eq!(request[..PROOF], proof);
         assert_eq!(
             request[PROOF..],
-            [0x07, 0x80, 0x04, 0x38, 0, 0, 0, 0, 0x04, 0, 0, 0]
+            [0, 0x07, 0x80, 0x04, 0x38, 0, 0, 0, 0, 0x04, 0, 0, 0]
         );
         assert_eq!(
             read_open_request(&mut &request[..]).unwrap(),
-            (proof, (1920, 1080), 64 << 20)
+            (proof, asked)
         );
         assert!(read_open_request(&mut &request[..OPEN_REQUEST - 1]).is_err());
+        let vp9 = Request {
+            codec: Codec::Vp9,
+            size: (1921, 1081),
+            shared: 0,
+        };
+        let request = open_request(&proof, vp9);
+        assert_eq!(
+            request[PROOF..],
+            [1, 0x07, 0x81, 0x04, 0x39, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(read_open_request(&mut &request[..]).unwrap(), (proof, vp9));
+        let mut other = request;
+        other[PROOF] = 2;
+        let why = read_open_request(&mut &other[..]).unwrap_err().to_string();
+        assert!(why.contains("2 names no codec"), "{why}");
 
         // The places its streams hold, each where it starts and its length.
         let held = [0x1000..0x5000, 0x10_0000..0x10_2000];
@@ -737,32 +860,45 @@ mod tests {
         let frame = Frame {
             keyframe: true,
             refine: false,
-            qp: 28,
+            quantizer: 28,
             spans: 0x0102_0304,
         };
         assert_eq!(frame.header(), [FRAME, KEYFRAME, 28, 1, 2, 3, 4]);
         let refining = Frame {
             keyframe: false,
             refine: true,
-            qp: 51,
+            quantizer: 51,
             spans: 0,
         };
         assert_eq!(refining.header(), [FRAME, REFINE, 51, 0, 0, 0, 0]);
         let both = Frame {
             keyframe: true,
             refine: true,
-            qp: 0,
+            quantizer: 0,
             spans: 1,
         };
         assert_eq!(both.header(), [FRAME, KEYFRAME | REFINE, 0, 0, 0, 0, 1]);
         for frame in [frame, refining, both] {
             let header = frame.header();
-            assert_eq!(Frame::read(header[0], &mut &header[1..]).unwrap(), frame);
+            for codec in [Codec::H264, Codec::Vp9] {
+                assert_eq!(
+                    Frame::read(header[0], &mut &header[1..], codec).unwrap(),
+                    frame
+                );
+            }
         }
-        let why = |tag, rest: &[u8]| Frame::read(tag, &mut &rest[..]).unwrap_err().to_string();
-        assert!(why(9, &[0, 28, 0, 0, 0, 0]).contains("not a frame"));
-        assert!(why(FRAME, &[0, 52, 0, 0, 0, 0]).contains("quantizer"));
-        assert!(Frame::read(FRAME, &mut &[0, 28, 0][..]).is_err());
+        let why = |tag, rest: &[u8], codec| {
+            Frame::read(tag, &mut &rest[..], codec)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(why(9, &[0, 28, 0, 0, 0, 0], Codec::H264).contains("not a frame"));
+        // A quantizer past H.264's is one of VP9's, up to its own 63.
+        assert!(why(FRAME, &[0, 52, 0, 0, 0, 0], Codec::H264).contains("no H.264 quantizer"));
+        let vp9 = Frame::read(FRAME, &mut &[0, 63, 0, 0, 0, 0][..], Codec::Vp9).unwrap();
+        assert_eq!(vp9.quantizer, 63);
+        assert!(why(FRAME, &[0, 64, 0, 0, 0, 0], Codec::Vp9).contains("no VP9 at 4:4:4 quantizer"));
+        assert!(Frame::read(FRAME, &mut &[0, 28, 0][..], Codec::H264).is_err());
 
         assert_eq!(coded_head(0x0A0B_0C0D), [OK, 0x0A, 0x0B, 0x0C, 0x0D]);
         let coded = |answer: &[u8]| read_coded(&mut &answer[..]);

@@ -3,7 +3,8 @@
 Experimental. A wlshare daemon on a machine with no GPU codes its H.264 with
 libx264, on its processor. The encoding agent, `wlshare-enc-agent`, runs on
 another machine that has a hardware H.264 encoder and lends it to that
-daemon: the daemon sends it what changed of each picture,
+daemon, and codes a client's VP9 at 4:4:4 for it too, by libvpx on its
+processor: the daemon sends it what changed of each picture,
 [packed](#packed-pictures-over-the-network), or writes it into memory the two share, and is
 sent the coded frame back. It is for a wired link that is very fast, as a
 virtual machine has to the host it runs on.
@@ -32,7 +33,12 @@ still desktop sends nothing and a typed letter a few kilobytes; a video
 filling the screen is the whole picture every frame. At 1920×1080 that is
 3 MB a frame, about 750 Mbit/s at 30 frames a second, and at 3840×2160 four
 times that, 3 Gbit/s; packed, about half of it at 1920×1080 and under
-two fifths at 3840×2160 where it packs as the video measured did. A link that cannot
+two fifths at 3840×2160 where it packs as the video measured did. That is
+H.264's picture. A client's VP9 at 4:4:4 sends its colour whole, twice the
+bytes: 6.2 MB a 1920×1080 frame, about 1.5 Gbit/s at 30 frames a second,
+which with `compress = false` no gigabit link carries, and 6 Gbit/s at
+3840×2160; packed, the video measured is about 520 Mbit/s at 1920×1080 and
+1.6 Gbit/s at 3840×2160. A link that cannot
 carry it has the frame rate fall, and a frame that takes five seconds ends
 the session.
 
@@ -42,9 +48,10 @@ proves each to the other and encrypts nothing.
 
 Two things to know before choosing it:
 
-- **No fallback.** A daemon set to an agent has no other H.264 encoder. With
-  the agent away, a session that needs H.264 ends, and the next one tries
-  the agent again.
+- **No fallback.** A daemon set to an agent has no other H.264 encoder, and
+  no other VP9 encoder for a client that asks for VP9 at 4:4:4 (zDesk's
+  *VP9 4:4:4 (alpha)*). With the agent away, a session that needs either
+  ends, and the next one tries the agent again.
 - **One daemon an agent.** An agent codes for one daemon at a time. Give each
   daemon an agent of its own.
 
@@ -71,7 +78,7 @@ joins.
 Each [release](https://github.com/andrewtheguy/wlshare/releases) has the
 agent's package beside the daemon's, for Debian trixie and Ubuntu 26.04
 (resolute), on amd64 and arm64: `wlshare-enc-agent-<suite>-<arch>.deb`. It
-depends on libva alone and brings nothing of the daemon's.
+depends on libva and libvpx alone and brings nothing of the daemon's.
 
 ```sh
 sudo apt install ./wlshare-enc-agent-trixie-amd64.deb
@@ -117,8 +124,9 @@ If a firewall runs on the machine, open the port to the daemon's address.
 
 ### Without the package
 
-The agent is one binary that links libva and nothing else of wlshare's. On a
-machine with Rust and `libva-dev`:
+The agent is one binary that links libva and libvpx and nothing else of
+wlshare's. On a machine with Rust, `libva-dev`, `libvpx-dev`, `libclang-dev`
+(which builds libvpx's bindings) and `pkg-config`:
 
 ```sh
 cargo build --release -p wlshare-enc-agent
@@ -126,8 +134,8 @@ target/release/wlshare-enc-agent --listen 192.168.1.20:5990 --allow 192.168.1.10
 ```
 
 Run this way it keeps its key in `$XDG_CONFIG_HOME/wlshare/enc_agent.key`,
-or the file `--key-file` names, and needs `libva2`, `libva-drm2` and the
-driver on the machine it runs on. `--allow` is repeated, or given commas, for
+or the file `--key-file` names, and needs `libva2`, `libva-drm2`, libvpx
+and the driver on the machine it runs on. `--allow` is repeated, or given commas, for
 more than one block.
 
 ## The daemon's machine
@@ -148,12 +156,16 @@ Then name the agent in the daemon's configuration, `config.toml`:
 
 ```toml
 [enc_agent]
+enabled = true
 address = "192.168.1.20:5990"
 # key_file = "/home/me/.config/wlshare/enc_agent.key"   # default: beside this file
 ```
 
-`hardware_h264` has to be on, which it is by default: with it off the table
-is not used. The pictures are packed on their way unless `compress = false`
+`enabled` is required: `true` uses the agent, and `false` keeps the table
+without using it, its key not read, the daemon coding on its own as
+`video_encoder` says. `video_encoder` has to stay `"prefer-hardware"`, its
+default: wlshare refuses to start with `"prefer-software"` and the agent
+enabled, since the agent codes on its GPU. The pictures are packed on their way unless `compress = false`
 says otherwise:
 [Packed pictures over the network](#packed-pictures-over-the-network).
 
@@ -189,8 +201,10 @@ with:
 
 | The video measured, filling the screen, 30 frames a second | as it is | packed |
 | --- | --- | --- |
-| 1920×1080 | 750 Mbit/s | about 360 |
-| 3840×2160 | 3 Gbit/s | about 1120 |
+| 1920×1080, H.264 | 750 Mbit/s | about 360 |
+| 3840×2160, H.264 | 3 Gbit/s | about 1120 |
+| 1920×1080, VP9 at 4:4:4 | 1.5 Gbit/s | about 520 |
+| 3840×2160, VP9 at 4:4:4 | 6 Gbit/s | about 1590 |
 
 How far a picture packs is the picture's. Each sample is predicted from its
 neighbours, and what is written is its error, the sample less the
@@ -223,8 +237,17 @@ measured video is 38% and 1120 Mbit/s, more than the link carries. The
 wire alone has time for 25 of its 30 frames a second, and each frame is
 packed before it is sent and coded after it is read, in the same time, so
 fewer than that are made, and fewer still of a video with more in it. So
-a gigabit link has room for any video at 1920×1080 and not for one that
-fills a 3840×2160 screen at 30 frames a second, which wants a faster link. What is past a link is a video whose packed megabits a second are
+a gigabit link has room for any video at 1920×1080 in H.264 and not for one
+that fills a 3840×2160 screen at 30 frames a second, which wants a faster
+link.
+
+That is H.264's picture. A client's VP9 at 4:4:4 sends its colour whole,
+twice the samples: a 1920×1080 picture is 6.2 MB, and 6.4 MB packed at its
+worst, more than the 3.9 MB a gigabit link carries a frame. One that packs
+to 62% of its bytes or less fits, as the measured video does at 35%, 2.2 MB
+and about 520 Mbit/s, and one past that has its frame rate fall. At
+3840×2160 the measured video packs to 6.6 MB, 1.6 Gbit/s, which wants a
+faster link still. What is past a link is a video whose packed megabits a second are
 over what it carries, whatever its share of its bytes and its frames a
 second, and that one's frame rate falls as it would with nothing
 packed. The agent's log, below, says what a stream's pictures packed
@@ -253,6 +276,7 @@ they are:
 
 ```toml
 [enc_agent]
+enabled = true
 address = "192.168.1.20:5990"
 compress = false
 ```
@@ -269,8 +293,8 @@ about four fifths of packing's cost and three quarters, its frames 0.0.138's
 within 1%
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
 Sent as they are, a video filling a 1920×1080 screen is 750 Mbit/s at 30
-frames a second and one filling a 3840×2160 screen 3 Gbit/s, every second
-it plays: a link that cannot keep that up has the frame rate fall, so where
+frames a second and one filling a 3840×2160 screen 3 Gbit/s in H.264, and
+twice that in VP9 at 4:4:4, 1.5 and 6 Gbit/s, every second it plays: a link that cannot keep that up has the frame rate fall, so where
 in doubt leave it on. The agent takes either without being told. With
 `shared_memory` set the pictures do not cross the connection, only each
 frame's rectangles and the coded frame back, and `compress` does
@@ -322,6 +346,7 @@ is its `ALLOW`. Here the host is `192.168.1.20` on the bridge and the guest
 
    ```toml
    [enc_agent]
+   enabled = true
    address = "192.168.1.20:5990"
    ```
 
@@ -371,7 +396,8 @@ memory is a file on the host. What it costs:
   write into them. The key covers the network alone.
 
 The memory is laid out by the agent, a picture a stream: about 3.1 MB a
-1920×1080 picture and 12.4 MB a 3840×2160 one. A stream it has no room for
+1920×1080 picture and 12.4 MB a 3840×2160 one, twice that for a client's
+VP9 at 4:4:4. A stream it has no room for
 is refused: its pictures are never sent over the network in the memory's
 place. The whole desktop's video stream refused ends its session, as with
 an agent that is away, and so does a tiles session's H.264 region opened
@@ -380,7 +406,8 @@ is sent as still tiles instead, and one made smaller keeps the region it
 had. A resized
 desktop's stream takes the place its old one lets go. So give it room for
 the streams that are open at once: 64 MiB holds twenty 1920×1080
-pictures or five 3840×2160 ones, plenty for a session or two.
+pictures or five 3840×2160 ones, half as many at 4:4:4, plenty for a
+session or two.
 
 1. **On the host, the file.** It has to be readable and writable by the
    agent's account and no other, and to stay the same file while the agent
@@ -446,6 +473,7 @@ pictures or five 3840×2160 ones, plenty for a session or two.
 
    ```toml
    [enc_agent]
+   enabled = true
    address = "192.168.1.20:5990"
    shared_memory = "/sys/bus/pci/devices/0000:00:14.0/resource2_wc"
    ```
@@ -512,6 +540,8 @@ daemon's:
 
 | The log says | What it means |
 | --- | --- |
+| daemon: ``missing field `enabled` `` in the `[enc_agent]` table | The table has to say whether the agent is used: add `enabled = true`, or `false` to keep the table without using it. |
+| daemon: `video_encoder = "prefer-software" with the [enc_agent] table enabled` | The agent codes on its GPU, so software and the agent are two answers. Remove `video_encoder` (its default is `"prefer-hardware"`), or set the table's `enabled = false`. |
 | agent: `this machine has no hardware H.264 encoder to lend` | No VA-API H.264 encoder was found, or the account cannot open the render node. Check `vainfo` and the driver; `RUST_LOG=debug` in the agent's environment says what was tried. |
 | agent: `closed unanswered, being from nowhere this agent allows` | The connection came from an address `ALLOW` does not hold. The line starts with the address the agent saw, which is the one to allow. |
 | agent: `its key is not this agent's`, or daemon: `its key is not this daemon's` | The two key files differ. Copy the agent's again. |

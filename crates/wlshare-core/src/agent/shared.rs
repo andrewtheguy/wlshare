@@ -60,7 +60,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 
 use crate::agent::link::MARK;
-use crate::h264::Planes;
+use crate::h264::{Format, Planes};
 
 /// Where every picture starts in the region: a page.
 pub const ALIGN: usize = 4096;
@@ -165,10 +165,10 @@ fn size(bytes: usize) -> String {
     }
 }
 
-/// The bytes a `width`×`height` picture takes of the region, its planes and
-/// what is left of the last page.
-pub fn picture_bytes((width, height): (usize, usize)) -> usize {
-    let (_, y, uv) = Planes::layout(width as u16, height as u16);
+/// The bytes a `width`×`height` picture in `format` takes of the region,
+/// its planes and what is left of the last page.
+pub fn picture_bytes(format: Format, (width, height): (usize, usize)) -> usize {
+    let (_, y, uv) = Planes::layout(format, width as u16, height as u16);
     (y + uv).next_multiple_of(ALIGN)
 }
 
@@ -218,20 +218,23 @@ pub struct Picture {
     /// Its planes have been made, which they are once.
     given: bool,
     at: usize,
-    /// Where the chroma plane starts, after the luma.
+    /// Where the chroma starts, after the luma.
     uv: usize,
+    format: Format,
     size: (usize, usize),
 }
 
 impl Picture {
-    /// The picture of a `width`×`height` stream at `at` in `region`, where
-    /// the agent said it is: an error for a place that is not one.
+    /// The picture of a `width`×`height` stream in `format` at `at` in
+    /// `region`, where the agent said it is: an error for a place that is
+    /// not one.
     pub fn new(
         region: Arc<Region>,
         at: u64,
+        format: Format,
         (width, height): (usize, usize),
     ) -> anyhow::Result<Self> {
-        let bytes = picture_bytes((width, height));
+        let bytes = picture_bytes(format, (width, height));
         let at = usize::try_from(at).ok().filter(|at| {
             at.is_multiple_of(ALIGN) && at.checked_add(bytes).is_some_and(|end| end <= region.len())
         });
@@ -256,13 +259,14 @@ impl Picture {
             region: region.clone(),
             range,
         });
-        let (_, y, _) = Planes::layout(width as u16, height as u16);
+        let (_, y, _) = Planes::layout(format, width as u16, height as u16);
         Ok(Self {
             region,
             hold,
             given: false,
             at,
             uv: at + y,
+            format,
             size: (width, height),
         })
     }
@@ -291,7 +295,7 @@ impl Picture {
             return None;
         }
         let (width, height) = (self.size.0 as u16, self.size.1 as u16);
-        let (_, y, uv) = Planes::layout(width, height);
+        let (_, y, uv) = Planes::layout(self.format, width, height);
         let view = |at, bytes| View {
             region: self.region.clone(),
             _held: self.hold.clone(),
@@ -299,6 +303,7 @@ impl Picture {
             bytes,
         };
         let mut planes = Planes::over(
+            self.format,
             width,
             height,
             view(self.at, y).into(),
@@ -360,7 +365,17 @@ impl Places {
         &self.region
     }
 
-    /// A place for a `width`×`height` picture, the first free one that fits
+    /// The places the agent's streams hold in the region, in no order.
+    pub fn held(&self) -> Vec<Range<u64>> {
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|range| range.start as u64..range.end as u64)
+            .collect()
+    }
+
+    /// A place for a `width`×`height` picture in `format`, the first free one that fits
     /// clear of the places the daemon says it holds (`theirs`) and the
     /// agent's own; none while the region has no room for one. Where it
     /// would fit clear of the daemon's alone, the agent's others being
@@ -368,11 +383,12 @@ impl Places {
     /// up to `within`.
     pub fn take(
         self: &Arc<Self>,
+        format: Format,
         size: (usize, usize),
         theirs: &[Range<u64>],
         within: Duration,
     ) -> Option<Place> {
-        let bytes = picture_bytes(size);
+        let bytes = picture_bytes(format, size);
         let theirs: Vec<Range<usize>> = theirs
             .iter()
             .map(|range| {
@@ -402,6 +418,7 @@ impl Places {
         Some(Place {
             places: self.clone(),
             range: at..at + bytes,
+            format,
             size,
         })
     }
@@ -412,6 +429,7 @@ impl Places {
 pub struct Place {
     places: Arc<Places>,
     range: Range<usize>,
+    format: Format,
     size: (usize, usize),
 }
 
@@ -450,7 +468,8 @@ impl Place {
     /// held for as long as they are.
     pub fn planes(self) -> Planes {
         let (width, height) = (self.size.0 as u16, self.size.1 as u16);
-        let (_, y, uv) = Planes::layout(width, height);
+        let format = self.format;
+        let (_, y, uv) = Planes::layout(format, width, height);
         let start = self.range.start;
         let region = self.places.region.clone();
         let place = Arc::new(self);
@@ -461,6 +480,7 @@ impl Place {
             bytes,
         };
         Planes::over(
+            format,
             width,
             height,
             view(start, y).into(),
@@ -533,16 +553,18 @@ pub(crate) mod tests {
     /// names is not, and the region with it full is no room at once.
     #[test]
     fn an_ending_streams_place_is_waited_for() {
-        let bytes = picture_bytes((64, 64));
+        let bytes = picture_bytes(Format::Nv12, (64, 64));
         let file = Scratch::new("ending", bytes as u64);
         let places = Places::new(Region::open(&file.0).unwrap());
-        let ending = places.take((64, 64), &[], Duration::ZERO).unwrap();
+        let ending = places
+            .take(Format::Nv12, (64, 64), &[], Duration::ZERO)
+            .unwrap();
         let whole = 0..bytes as u64;
         let named = std::slice::from_ref(&whole);
         let began = Instant::now();
         assert!(
             places
-                .take((64, 64), named, Duration::from_secs(5))
+                .take(Format::Nv12, (64, 64), named, Duration::from_secs(5))
                 .is_none()
         );
         assert!(
@@ -553,7 +575,9 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_millis(50));
             drop(ending);
         });
-        let place = places.take((64, 64), &[], Duration::from_secs(5)).unwrap();
+        let place = places
+            .take(Format::Nv12, (64, 64), &[], Duration::from_secs(5))
+            .unwrap();
         assert_eq!(place.at(), 0);
         letting_go.join().unwrap();
     }
@@ -572,33 +596,57 @@ pub(crate) mod tests {
     /// once, and every one again once its stream lets it go.
     #[test]
     fn a_place_is_one_streams_at_a_time() {
-        let bytes = picture_bytes((1920, 1080));
+        let bytes = picture_bytes(Format::Nv12, (1920, 1080));
         assert_eq!(bytes % ALIGN, 0);
         let file = Scratch::new("places", (bytes * 3) as u64);
         let places = Places::new(Region::open(&file.0).unwrap());
-        let first = places.take((1920, 1080), &[], Duration::ZERO).unwrap();
-        let second = places.take((1920, 1080), &[], Duration::ZERO).unwrap();
-        let third = places.take((1920, 1080), &[], Duration::ZERO).unwrap();
+        let first = places
+            .take(Format::Nv12, (1920, 1080), &[], Duration::ZERO)
+            .unwrap();
+        let second = places
+            .take(Format::Nv12, (1920, 1080), &[], Duration::ZERO)
+            .unwrap();
+        let third = places
+            .take(Format::Nv12, (1920, 1080), &[], Duration::ZERO)
+            .unwrap();
         assert_eq!(
             [first.at(), second.at(), third.at()],
             [0, bytes as u64, 2 * bytes as u64]
         );
         assert!(
-            places.take((64, 64), &[], Duration::ZERO).is_none(),
+            places
+                .take(Format::Nv12, (64, 64), &[], Duration::ZERO)
+                .is_none(),
             "the region is full"
         );
         drop(second);
         // A small one where the middle one was, and no large one beside it.
-        let small = places.take((64, 64), &[], Duration::ZERO).unwrap();
+        let small = places
+            .take(Format::Nv12, (64, 64), &[], Duration::ZERO)
+            .unwrap();
         assert_eq!(small.at(), bytes as u64);
-        assert!(places.take((1920, 1080), &[], Duration::ZERO).is_none());
+        assert!(
+            places
+                .take(Format::Nv12, (1920, 1080), &[], Duration::ZERO)
+                .is_none()
+        );
         // Held for as long as its planes are.
         let planes = third.planes();
-        assert!(places.take((1920, 1080), &[], Duration::ZERO).is_none());
-        drop(planes);
-        assert!(places.take((1920, 1080), &[], Duration::ZERO).is_some());
         assert!(
-            places.take((3840, 2160), &[], Duration::ZERO).is_none(),
+            places
+                .take(Format::Nv12, (1920, 1080), &[], Duration::ZERO)
+                .is_none()
+        );
+        drop(planes);
+        assert!(
+            places
+                .take(Format::Nv12, (1920, 1080), &[], Duration::ZERO)
+                .is_some()
+        );
+        assert!(
+            places
+                .take(Format::Nv12, (3840, 2160), &[], Duration::ZERO)
+                .is_none(),
             "past the region"
         );
         drop(first);
@@ -607,18 +655,23 @@ pub(crate) mod tests {
     /// The daemon's planes and the agent's are the one picture: black as
     /// the daemon's are made, over the mark the agent found, and every
     /// sample the daemon writes the agent's to read, none of it outside the
-    /// picture; and only the agent's planes hold its place.
+    /// picture; and only the agent's planes hold its place. At 4:2:0 and at
+    /// 4:4:4, whose picture is of odd sides and three planes.
     #[test]
     fn the_daemons_planes_are_the_agents() {
-        let size = (150, 90);
-        let file = Scratch::new("pictures", (picture_bytes(size) * 2) as u64);
+        the_daemons_planes_are_the_agents_at(Format::Nv12, (150, 90));
+        the_daemons_planes_are_the_agents_at(Format::I444, (151, 91));
+    }
+
+    fn the_daemons_planes_are_the_agents_at(format: Format, size: (usize, usize)) {
+        let file = Scratch::new("pictures", (picture_bytes(format, size) * 2) as u64);
         let (daemon, agent) = (
             Region::open(&file.0).unwrap(),
             Places::new(Region::open(&file.0).unwrap()),
         );
-        let first = agent.take(size, &[], Duration::ZERO).unwrap();
-        let place = agent.take(size, &[], Duration::ZERO).unwrap();
-        let mut picture = Picture::new(daemon, place.at(), size).unwrap();
+        let first = agent.take(format, size, &[], Duration::ZERO).unwrap();
+        let place = agent.take(format, size, &[], Duration::ZERO).unwrap();
+        let mut picture = Picture::new(daemon, place.at(), format, size).unwrap();
         let mark = [0xC3; MARK];
         assert!(!place.holds(&mark));
         picture.mark(&mark).unwrap();
@@ -635,9 +688,9 @@ pub(crate) mod tests {
             "the planes are not black over the mark"
         );
         assert!(picture.holds(&written));
-        assert!(!picture.holds(&Planes::new(150, 90)));
+        assert!(!picture.holds(&Planes::new(format, size.0 as u16, size.1 as u16)));
         let seen = place.planes();
-        let black = Planes::new(150, 90);
+        let black = Planes::new(format, size.0 as u16, size.1 as u16);
         assert!(seen.y == black.y && seen.uv == black.uv);
         for (at, sample) in written.y.iter_mut().chain(&mut written.uv).enumerate() {
             *sample = (at % 253) as u8;
@@ -651,7 +704,7 @@ pub(crate) mod tests {
         );
         drop(seen);
         assert!(
-            agent.take(size, &[], Duration::ZERO).is_some(),
+            agent.take(format, size, &[], Duration::ZERO).is_some(),
             "the daemon's planes hold the place"
         );
         drop(written);
@@ -663,30 +716,40 @@ pub(crate) mod tests {
     #[test]
     fn neither_ends_places_are_given_again() {
         let size = (64, 64);
-        let bytes = picture_bytes(size);
+        let bytes = picture_bytes(Format::Nv12, size);
         let file = Scratch::new("theirs", (bytes * 3) as u64);
         let (daemon, agent) = (
             Region::open(&file.0).unwrap(),
             Places::new(Region::open(&file.0).unwrap()),
         );
         let theirs = [0..bytes as u64, 2 * bytes as u64..3 * bytes as u64];
-        let place = agent.take(size, &theirs, Duration::ZERO).unwrap();
+        let place = agent
+            .take(Format::Nv12, size, &theirs, Duration::ZERO)
+            .unwrap();
         assert_eq!(place.at(), bytes as u64);
         assert!(
             agent
-                .take(size, &theirs[..1], Duration::ZERO)
+                .take(Format::Nv12, size, &theirs[..1], Duration::ZERO)
                 .is_some_and(|other| other.at() == 2 * bytes as u64)
         );
-        assert!(agent.take(size, &theirs, Duration::ZERO).is_none());
+        assert!(
+            agent
+                .take(Format::Nv12, size, &theirs, Duration::ZERO)
+                .is_none()
+        );
         // Past the region, or bigger than it: clear of it all the same.
         let everything = 0..u64::MAX;
-        assert!(agent.take(size, &[everything], Duration::ZERO).is_none());
+        assert!(
+            agent
+                .take(Format::Nv12, size, &[everything], Duration::ZERO)
+                .is_none()
+        );
 
         assert!(daemon.held().is_empty());
         let first = 0..bytes as u64;
-        let mut picture = Picture::new(daemon.clone(), 0, size).unwrap();
+        let mut picture = Picture::new(daemon.clone(), 0, Format::Nv12, size).unwrap();
         assert_eq!(daemon.held(), std::slice::from_ref(&first));
-        let why = Picture::new(daemon.clone(), 0, size)
+        let why = Picture::new(daemon.clone(), 0, Format::Nv12, size)
             .err()
             .unwrap()
             .to_string();
@@ -696,7 +759,7 @@ pub(crate) mod tests {
         assert_eq!(daemon.held(), [first], "the planes hold it");
         drop(planes);
         assert!(daemon.held().is_empty());
-        assert!(Picture::new(daemon, 0, size).is_ok());
+        assert!(Picture::new(daemon, 0, Format::Nv12, size).is_ok());
     }
 
     /// The daemon takes no place the agent could not have given: one off a
@@ -704,13 +767,16 @@ pub(crate) mod tests {
     #[test]
     fn a_place_past_the_region_is_refused() {
         let size = (64, 64);
-        let file = Scratch::new("refused", (picture_bytes(size) + ALIGN) as u64);
+        let file = Scratch::new(
+            "refused",
+            (picture_bytes(Format::Nv12, size) + ALIGN) as u64,
+        );
         let region = Region::open(&file.0).unwrap();
-        assert!(Picture::new(region.clone(), 0, size).is_ok());
-        assert!(Picture::new(region.clone(), ALIGN as u64, size).is_ok());
-        assert!(Picture::new(region.clone(), 2 * ALIGN as u64, size).is_err());
-        assert!(Picture::new(region.clone(), 8, size).is_err());
-        assert!(Picture::new(region, u64::MAX, size).is_err());
+        assert!(Picture::new(region.clone(), 0, Format::Nv12, size).is_ok());
+        assert!(Picture::new(region.clone(), ALIGN as u64, Format::Nv12, size).is_ok());
+        assert!(Picture::new(region.clone(), 2 * ALIGN as u64, Format::Nv12, size).is_err());
+        assert!(Picture::new(region.clone(), 8, Format::Nv12, size).is_err());
+        assert!(Picture::new(region, u64::MAX, Format::Nv12, size).is_err());
         let empty = Scratch::new("empty", 0);
         let why = Region::open(&empty.0).err().unwrap().to_string();
         assert!(why.contains("empty"), "{why}");

@@ -1270,9 +1270,9 @@ and the studies before it `bench/agent-link-20261129/`.
 
 ### Lossless packing for a 4:4:4 agent link
 
-The agent's link carries NV12; a picture at 4:4:4 would carry its chroma
-whole, twice the luma's samples, and this is how they would be packed, no
-encoder behind them yet. Luma stays as it is. Each chroma plane is packed
+A picture at 4:4:4 carries its chroma whole on the agent's link, twice the
+luma's samples, a client's VP9 at 4:4:4 coded by libvpx on the agent, and
+this is how they are packed (`agent/pack.rs`). Luma stays as it is. Each chroma plane is packed
 apart, predicted from the row above it smoothed: a sample less
 `avg(avg(above-left, above-right), above)`, where `avg` rounds up, which is
 `(UL + 2U + UR + 3) >> 2` and two `pavgb`, a row's ends taking the sample
@@ -1340,7 +1340,7 @@ Gbit/s. LZ4 behind it took a quarter of a point at most off a video's bytes
 and halved `many`'s chroma, 0.18 ms quicker a frame at 940 Mbit/s and none
 at 2.31 Gbit/s. Neither is taken.
 
-Not measured: the Proxmox guests, and a 4:4:4 stream to an agent, there
-being no encoder at 4:4:4 behind it. The tools, inputs and rounds are the
+Not measured: the Proxmox guests, and a session's stream at 4:4:4 through
+an agent. The tools, inputs and rounds are the
 artifacts' `bench/agent-pack-444-20261201/bench/`, and the studies it was
 chosen from the rest of that folder.

@@ -1,5 +1,5 @@
 [Unit]
-Description=wlshare encoding agent, lending this machine's hardware H.264 encoder to a wlshare daemon
+Description=wlshare encoding agent, lending this machine's hardware H.264 encoder, and libvpx's VP9 at 4:4:4, to a wlshare daemon
 Documentation=https://github.com/andrewtheguy/wlshare/blob/main/docs/enc-agent.md
 Wants=network-online.target
 After=network-online.target

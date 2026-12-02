@@ -721,8 +721,9 @@ impl Session {
                         h264.name()
                     )
                 })?),
-                // libvpx's, on any machine: nothing to open but the stream.
-                VideoCodec::Vp9 => Box::new(crate::vp9::Coder),
+                // libvpx's, on any machine, or the agent's where the daemon
+                // is set to one: nothing to open but the stream.
+                VideoCodec::Vp9 => Box::new(crate::vp9::Coder::new(h264.agent().cloned())),
             };
             VideoEncoder::new(&mut *coder, width, height)
                 .with_context(|| format!("starting the video stream of a {width}x{height} desktop"))
@@ -1062,8 +1063,9 @@ impl Session {
                             crate::rfb::QUALITY
                         ),
                         VideoCodec::Vp9 => info!(
-                            "client {}: asked for video, VP9 at 4:4:4 by libvpx up to quality {}, walked by its lag",
+                            "client {}: asked for video, VP9 at 4:4:4 by {} up to quality {}, walked by its lag",
                             self.id.0,
+                            crate::vp9::Coder::new(self.config.h264.agent().cloned()).name(),
                             crate::rfb::QUALITY
                         ),
                     }
@@ -2801,8 +2803,10 @@ mod pacing_tests {
     #[test]
     fn a_resized_desktop_needs_room_in_shared_memory_for_one_picture() {
         use wlshare_core::agent::shared::picture_bytes;
+        use wlshare_core::h264::Format;
         let (large, small) = ((256u16, 128u16), (192u16, 96u16));
-        let bytes = |(w, h): (u16, u16)| picture_bytes((usize::from(w), usize::from(h)));
+        let bytes =
+            |(w, h): (u16, u16)| picture_bytes(Format::Nv12, (usize::from(w), usize::from(h)));
         let room = bytes(large);
         assert!(room >= bytes(small) && room < bytes(large) + bytes(small));
         let mut session = ticking_with(Arc::new(crate::h264::tests::sharing_agent_of(room as u64)));

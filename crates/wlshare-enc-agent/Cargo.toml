@@ -29,12 +29,14 @@ name = "wlshare-enc-agent"
 maintainer = "Andrew Chen <hello@andrewtheguy.com>"
 extended-description = """The experimental encoding agent of wlshare: it lends this machine's hardware
 H.264 encoder, through VA-API, to a wlshare daemon on a machine that has none,
-over a fast link the two have between them."""
+over a fast link the two have between them, and codes a client's VP9 at 4:4:4
+for it by libvpx."""
 section = "net"
 priority = "optional"
-# libva and libva-drm are all the agent links beside the C library, which
-# $auto names from the binary; the build stops if it names anything else
-# (docker/Dockerfile). libva's bindings are written out by hand
+# libva, libva-drm and libvpx are all the agent links beside the C library,
+# which $auto names from the binary; the build stops if it names anything
+# else (docker/Dockerfile). libvpx is VP9 at 4:4:4, which the agent codes
+# on its processor where a client asks for it. libva's bindings are written out by hand
 # (wlshare-core's h264/libva.rs) and hold for libva 2.1.0 onward, a floor
 # stated here as in the daemon's package, with docker/merge-depends.sh
 # dropping $auto's lower one.

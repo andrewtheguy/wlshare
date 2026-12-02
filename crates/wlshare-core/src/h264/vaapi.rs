@@ -48,7 +48,7 @@ use log::{debug, info, warn};
 
 use super::libva as va;
 use super::syntax::{self, Sequence, Slice};
-use super::{Backend, Planes};
+use super::{Backend, Format, Planes};
 
 /// Where render nodes are.
 const DRI: &str = "/dev/dri";
@@ -128,7 +128,7 @@ pub fn moves_its_quantizer(node: &Path, low_power: bool) -> anyhow::Result<()> {
         low_power,
         (SIDE.into(), SIDE.into()),
     )?;
-    let mut planes = Planes::new(SIDE, SIDE);
+    let mut planes = Planes::new(Format::Nv12, SIDE, SIDE);
     let mut state = 0x9E37_79B9u32;
     let mut sizes = Vec::new();
     for (n, (qp, nal)) in [(28, 5), (16, 1), (40, 1)].into_iter().enumerate() {
@@ -508,7 +508,8 @@ impl Stream {
                 ),
                 "making the encoder",
             )?;
-            let size = super::most_coded((mbs.0 as usize * 16, mbs.1 as usize * 16)) as u32;
+            let size =
+                super::most_coded(Format::Nv12, (mbs.0 as usize * 16, mbs.1 as usize * 16)) as u32;
             status(
                 va::vaCreateBuffer(
                     dpy,
@@ -577,6 +578,10 @@ impl Stream {
         // to the stream's picture, and to holding the rows it has, before a
         // sample of them is read.
         let size = (self.sequence.size.0 as usize, self.sequence.size.1 as usize);
+        anyhow::ensure!(
+            planes.format == Format::Nv12,
+            "planes at 4:4:4 were handed to an H.264 stream, which takes NV12"
+        );
         anyhow::ensure!(
             planes.coded == size,
             "planes of a {w}x{h} picture were handed to a stream of {}x{}",
@@ -1099,7 +1104,7 @@ mod tests {
                     let (w, h) = (96 + 32 * n, 64 + 16 * n);
                     let mut stream =
                         Stream::open(display, low_power, (w.into(), h.into())).unwrap();
-                    let mut planes = Planes::new(w, h);
+                    let mut planes = Planes::new(Format::Nv12, w, h);
                     let mut state = 0x9E37_79B9u32 + u32::from(n);
                     for frame in 0..40 {
                         for sample in planes.y.iter_mut().chain(&mut planes.uv) {
@@ -1138,7 +1143,7 @@ mod tests {
         assert!(Stream::open(display.clone(), low_power, (96, 0)).is_err());
         assert!(Stream::open(display.clone(), low_power, (95, 64)).is_err());
         let mut stream = Stream::open(display, low_power, (96, 64)).unwrap();
-        let mut planes = Planes::new(96, 64);
+        let mut planes = Planes::new(Format::Nv12, 96, 64);
         let mut frame = |planes: &mut Planes, keyframe| {
             let mut unit = vec![0xAA];
             let made = stream.frame(planes, keyframe, 28, &mut unit);
@@ -1156,17 +1161,17 @@ mod tests {
             "and the next a P frame"
         );
 
-        let mut narrow = Planes::new(96, 64);
+        let mut narrow = Planes::new(Format::Nv12, 96, 64);
         narrow.stride = 32;
-        let mut short = Planes::new(96, 64);
+        let mut short = Planes::new(Format::Nv12, 96, 64);
         short.uv = short.uv[..short.stride * 8].to_vec().into();
         // Rows so far apart that where the last is wraps round to a place
         // the plane has.
-        let mut apart = Planes::new(96, 64);
+        let mut apart = Planes::new(Format::Nv12, 96, 64);
         apart.stride = usize::MAX / 63 + 2;
         for (mut wrong, keyframe) in [
-            (Planes::new(64, 64), true),
-            (Planes::new(96, 128), false),
+            (Planes::new(Format::Nv12, 64, 64), true),
+            (Planes::new(Format::Nv12, 96, 128), false),
             (narrow, false),
             (short, false),
             (apart, false),
@@ -1195,7 +1200,7 @@ mod tests {
         };
         let display = Arc::new(Display::open(&node).unwrap());
         let mut stream = Stream::open(display, low_power, (96, 64)).unwrap();
-        let mut planes = Planes::new(96, 64);
+        let mut planes = Planes::new(Format::Nv12, 96, 64);
         let mut state = 0x9E37_79B9u32;
         // New noise each frame, and whether the frame made of it is an IDR.
         let mut frame = |stream: &mut Stream| {

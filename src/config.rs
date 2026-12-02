@@ -50,12 +50,11 @@ pub struct Config {
     /// most of this waiting on the person.
     #[serde(default = "default_handshake_timeout_secs")]
     pub handshake_timeout_secs: u64,
-    /// Whether the video stream and the tiles picture's moving regions are
-    /// coded by the host's hardware H.264 encoder, through VA-API, where the
-    /// daemon finds one at startup; on by default. Off, or with none found,
-    /// they are libx264's.
-    #[serde(default = "default_true")]
-    pub hardware_h264: bool,
+    /// Which encoder codes the video stream and the tiles picture's moving
+    /// regions, named as a browser's `hardwareAcceleration` is:
+    /// [`VideoEncoder::PreferHardware`] by default.
+    #[serde(default)]
+    pub video_encoder: VideoEncoder,
     /// Whether a tiles picture that holds its dial marks every region it
     /// streams as video for the client to outline
     /// ([`crate::rfb::tiles::TilesEncoder::set_debug`]): for seeing what the
@@ -63,9 +62,10 @@ pub struct Config {
     #[serde(default)]
     pub motion_debug: bool,
     /// Experimental: another machine's hardware H.264 encoder, through the
-    /// agent it runs (`wlshare-enc-agent`), in place of this host's. Only
-    /// with `hardware_h264` on; then it is the one encoder, and a session
-    /// that needs H.264 while the agent is away fails.
+    /// agent it runs (`wlshare-enc-agent`), in place of this host's, and its
+    /// libvpx for VP9 at 4:4:4. Used where the table says `enabled = true`
+    /// ([`Config::agent`]); then it is the one encoder, and a session that
+    /// needs it while the agent is away fails.
     pub enc_agent: Option<EncAgent>,
     /// The desktop name in ServerInit.
     #[serde(default = "default_name")]
@@ -125,10 +125,28 @@ pub struct Password {
     pub rsa_key_file: Option<PathBuf>,
 }
 
-/// The `[enc_agent]` table: where the agent listens, and the key it shares.
+/// Which encoder codes the video, as the `video_encoder` key names it.
+#[derive(Debug, Default, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum VideoEncoder {
+    /// A hardware encoder: the encoding agent's where `[enc_agent]` is
+    /// enabled, with no fallback; else this host's through VA-API where the
+    /// daemon finds one at startup, and libx264 where it finds none.
+    #[default]
+    PreferHardware,
+    /// libx264 and libvpx on this host, the hardware not looked for. Not
+    /// with an enabled agent, which codes on its GPU.
+    PreferSoftware,
+}
+
+/// The `[enc_agent]` table: whether the agent is used, where it listens,
+/// and the key it shares.
 #[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct EncAgent {
+    /// Whether the agent codes the video, said in so many words: a table
+    /// with `enabled = false` is kept and not used, its key not read.
+    pub enabled: bool,
     /// The agent's host and port.
     pub address: String,
     /// The pre-shared key, a copy of the agent's file. Absent means
@@ -191,7 +209,8 @@ impl Config {
 
     /// What the types cannot say: a rate that is a rate, a timeout a handshake
     /// can finish inside, one answer to the question of who may connect, and
-    /// an agent somewhere a connection can be made to.
+    /// an agent somewhere a connection can be made to, and no agent asked
+    /// to code what is to be software.
     fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.max_fps > 0, "max_fps must be at least 1");
         anyhow::ensure!(
@@ -210,7 +229,16 @@ impl Config {
             wlshare_core::agent::client::Agent::check(&agent.address)
                 .context("the [enc_agent] table's address")?;
         }
+        anyhow::ensure!(
+            self.agent().is_none() || self.video_encoder == VideoEncoder::PreferHardware,
+            "video_encoder = \"prefer-software\" with the [enc_agent] table enabled: the agent codes on its GPU; set video_encoder to \"prefer-hardware\" or the agent's enabled to false"
+        );
         Ok(())
+    }
+
+    /// The `[enc_agent]` table, where it is there and enabled.
+    pub fn agent(&self) -> Option<&EncAgent> {
+        self.enc_agent.as_ref().filter(|agent| agent.enabled)
     }
 
     /// Where the RSA-AES key lives when either table is set: that table's path,
@@ -341,20 +369,25 @@ mod tests {
     fn an_enc_agent_is_an_address_and_a_key_beside_the_config() {
         let c: Config = toml::from_str("").unwrap();
         assert!(c.enc_agent.is_none());
-        let c: Config = toml::from_str("[enc_agent]\naddress = \"gpu.lan:5990\"").unwrap();
+        let c: Config =
+            toml::from_str("[enc_agent]\nenabled = true\naddress = \"gpu.lan:5990\"").unwrap();
         c.validate().unwrap();
-        let agent = c.enc_agent.as_ref().unwrap();
+        let agent = c.agent().unwrap();
         assert_eq!(agent.address, "gpu.lan:5990");
         assert!(agent.compress, "pictures are packed unless it is said");
-        let copying: Config =
-            toml::from_str("[enc_agent]\naddress = \"gpu.lan:5990\"\ncompress = false").unwrap();
+        let copying: Config = toml::from_str(
+            "[enc_agent]\nenabled = true\naddress = \"gpu.lan:5990\"\ncompress = false",
+        )
+        .unwrap();
         assert!(!copying.enc_agent.unwrap().compress);
         assert_eq!(
             agent.key_file(Path::new("/etc/x/config.toml")),
             PathBuf::from("/etc/x/enc_agent.key")
         );
-        let c: Config =
-            toml::from_str("[enc_agent]\naddress = \"[::1]:5990\"\nkey_file = \"/k\"").unwrap();
+        let c: Config = toml::from_str(
+            "[enc_agent]\nenabled = true\naddress = \"[::1]:5990\"\nkey_file = \"/k\"",
+        )
+        .unwrap();
         assert_eq!(
             c.enc_agent
                 .unwrap()
@@ -364,10 +397,56 @@ mod tests {
         // An agent is somewhere, at a port: an address with none is the
         // configuration's mistake, said when it is read and not found out
         // as an agent that never answers.
-        assert!(toml::from_str::<Config>("[enc_agent]\n").is_err());
-        let portless: Config = toml::from_str("[enc_agent]\naddress = \"gpu.lan\"").unwrap();
+        assert!(toml::from_str::<Config>("[enc_agent]\nenabled = true\n").is_err());
+        let portless: Config =
+            toml::from_str("[enc_agent]\nenabled = false\naddress = \"gpu.lan\"").unwrap();
         let why = format!("{:#}", portless.validate().unwrap_err());
         assert!(why.contains("[enc_agent]") && why.contains("port"), "{why}");
+    }
+
+    /// The agent is used where its table says so, and only then: a table
+    /// that does not say is refused, and one set off is kept and not used.
+    #[test]
+    fn an_enc_agent_is_enabled_in_so_many_words() {
+        let unsaid: Result<Config, _> = toml::from_str("[enc_agent]\naddress = \"gpu.lan:5990\"");
+        let why = unsaid.unwrap_err().to_string();
+        assert!(why.contains("enabled"), "{why}");
+        let off: Config =
+            toml::from_str("[enc_agent]\nenabled = false\naddress = \"gpu.lan:5990\"").unwrap();
+        off.validate().unwrap();
+        assert!(off.enc_agent.is_some() && off.agent().is_none());
+        assert!(toml::from_str::<Config>("").unwrap().agent().is_none());
+    }
+
+    /// The hardware is preferred unless the key says software, by the
+    /// names a browser's `hardwareAcceleration` has; software with an agent
+    /// enabled, which codes on its GPU, is refused, and with one set off is
+    /// not.
+    #[test]
+    fn the_video_encoder_prefers_the_hardware_unless_told() {
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.video_encoder, VideoEncoder::PreferHardware);
+        let c: Config = toml::from_str("video_encoder = \"prefer-software\"").unwrap();
+        c.validate().unwrap();
+        assert_eq!(c.video_encoder, VideoEncoder::PreferSoftware);
+        assert!(toml::from_str::<Config>("video_encoder = \"hardware\"").is_err());
+        assert!(toml::from_str::<Config>("hardware_h264 = true").is_err());
+        let with = |enabled: bool, encoder: &str| -> Config {
+            toml::from_str(&format!(
+                "video_encoder = \"{encoder}\"\n[enc_agent]\nenabled = {enabled}\naddress = \"gpu.lan:5990\""
+            ))
+            .unwrap()
+        };
+        let why = format!(
+            "{:#}",
+            with(true, "prefer-software").validate().unwrap_err()
+        );
+        assert!(
+            why.contains("prefer-software") && why.contains("[enc_agent]"),
+            "{why}"
+        );
+        with(false, "prefer-software").validate().unwrap();
+        with(true, "prefer-hardware").validate().unwrap();
     }
 
     #[test]

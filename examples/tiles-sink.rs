@@ -10,8 +10,8 @@
 //! The handshake is RFB 3.8 with security None, so the daemon is one started
 //! without a `[pam]` or `[password]` table. The list names the tiles encoding
 //! — the regions are H.264, through the host's hardware or
-//! libx264, the daemon's choice; `hardware_h264 = false` skips the hardware
-//! probe and uses libx264 — and Fence and
+//! libx264, the daemon's choice; `video_encoder = "prefer-software"` skips
+//! the hardware probe and uses libx264 — and Fence and
 //! ContinuousUpdates so updates flow, ExtendedDesktopSize so
 //! `--size` can be sent as a SetDesktopSize before the first picture,
 //! Cursor because the daemon requires it, and the protocol version, whose

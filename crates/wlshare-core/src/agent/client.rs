@@ -30,14 +30,14 @@ use std::time::Duration;
 use anyhow::Context as _;
 
 use crate::agent::link::{
-    FRAME_HEAD, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MAX_SIDE, Mac as _, PROOF, Role, SPAN_HEAD,
-    Span, Timed, hello, keepalive, nonce, open_request, places, proof, read_coded, read_hello,
-    read_opened, read_placed, read_proof, read_seen,
+    Codec, FRAME_HEAD, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MAX_SIDE, Mac as _, PROOF, Request,
+    Role, SPAN_HEAD, Span, Timed, hello, keepalive, nonce, open_request, places, proof, read_coded,
+    read_hello, read_opened, read_placed, read_proof, read_seen,
 };
 use crate::agent::pack::Packed;
 use crate::agent::shared::{Picture, Region};
 use crate::agent::zerocopy::ZeroCopy;
-use crate::h264::{Backend, Planes, most_coded};
+use crate::h264::{Backend, Format, Planes, most_coded};
 
 /// How long a connection to the agent may take to open.
 const CONNECT: Duration = Duration::from_secs(3);
@@ -232,6 +232,8 @@ enum Rows {
 /// One stream on an agent: the connection it is coded over.
 pub struct Stream {
     link: TcpStream,
+    /// The format of the picture its codec takes.
+    format: Format,
     /// Where the stream's picture is in shared memory, or its rows packed,
     /// to cross the connection from there: the one or the other.
     rows: Rows,
@@ -250,11 +252,12 @@ pub struct Stream {
 }
 
 impl Stream {
-    /// A stream over a `width`×`height` picture, both even, on `agent`.
-    pub fn open(agent: &Agent, size: (usize, usize)) -> anyhow::Result<Self> {
+    /// A stream in `codec` over a coded picture of `size` on `agent`: both
+    /// sides even for H.264 ([`Planes::coded_size`]).
+    pub fn open(agent: &Agent, codec: Codec, size: (usize, usize)) -> anyhow::Result<Self> {
         let opened = agent
             .at()
-            .and_then(|address| Self::open_at(agent, &address, size));
+            .and_then(|address| Self::open_at(agent, &address, codec, size));
         if opened.is_err() {
             agent.forget();
         }
@@ -265,8 +268,10 @@ impl Stream {
     fn open_at(
         agent: &Agent,
         address: &SocketAddr,
+        codec: Codec,
         (width, height): (usize, usize),
     ) -> anyhow::Result<Self> {
+        let format = codec.format();
         anyhow::ensure!(
             width <= MAX_SIDE && height <= MAX_SIDE,
             "a {width}x{height} picture is past the {MAX_SIDE} pixels a side an agent takes"
@@ -293,8 +298,13 @@ impl Stream {
             .shared
             .as_ref()
             .map_or(0, |region| region.len() as u64);
+        let asked = Request {
+            codec,
+            size: (width, height),
+            shared,
+        };
         timed
-            .write_all(&open_request(&proved, (width, height), shared))
+            .write_all(&open_request(&proved, asked))
             .context("asking for a stream")?;
         read_opened(&mut timed).context("opening a stream")?;
         let rows = match &agent.shared {
@@ -313,7 +323,7 @@ impl Stream {
                     .write_all(&places(&region.held())?)
                     .context("naming its places in shared memory")?;
                 let at = read_placed(&mut timed).context("placing its picture")?;
-                let mut picture = Picture::new(region.clone(), at, (width, height))?;
+                let mut picture = Picture::new(region.clone(), at, format, (width, height))?;
                 drop(placing);
                 // Written where the picture starts, for the agent to find
                 // there: two ends that map other memory find out now.
@@ -327,10 +337,11 @@ impl Stream {
         let sends = ZeroCopy::new(&link).context("sending zero-copy")?;
         Ok(Self {
             link,
+            format,
             rows,
             head: Vec::new(),
             // The agent's own buffer for one.
-            most: most_coded((width, height)),
+            most: most_coded(format, (width, height)),
             sends,
             failed: false,
             within: FRAME_WITHIN,
@@ -374,7 +385,7 @@ impl Backend for Stream {
             Rows::Shared(picture) => picture.planes(),
             Rows::Packed(_) => None,
         }
-        .unwrap_or_else(|| Planes::new(width, height))
+        .unwrap_or_else(|| Planes::new(self.format, width, height))
     }
 
     fn frame(
@@ -388,13 +399,19 @@ impl Backend for Stream {
             !self.failed,
             "the encoding agent's stream failed a frame before"
         );
+        anyhow::ensure!(
+            planes.format == self.format,
+            "planes in {:?} were handed to the encoding agent's stream in {:?}",
+            planes.format,
+            self.format
+        );
         let spans = changed(planes);
         let head = &mut self.head;
         head.clear();
         let frame = Frame {
             keyframe,
             refine: planes.refine,
-            qp,
+            quantizer: qp,
             spans: spans.len() as u32,
         };
         head.extend_from_slice(&frame.header());
@@ -467,11 +484,7 @@ impl Backend for Stream {
             let pending = self.sends.pending();
             let mut buffers = Vec::new();
             match &mut self.rows {
-                Rows::Shared(_) => {
-                    let (_, y, uv) = Planes::layout(planes.coded.0 as u16, planes.coded.1 as u16);
-                    planes.y = vec![16; y].into();
-                    planes.uv = vec![128; uv].into();
-                }
+                Rows::Shared(_) => (planes.y, planes.uv) = planes.black(),
                 Rows::Packed(packed) if pending => buffers.push(packed.take()),
                 Rows::Packed(_) => {}
             }
@@ -490,14 +503,14 @@ mod tests {
 
     /// Planes whose macroblocks have all been coded as they stand.
     fn coded(width: u16, height: u16) -> Planes {
-        let mut planes = Planes::new(width, height);
+        let mut planes = Planes::new(Format::Nv12, width, height);
         planes.still.fill(1);
         planes
     }
 
     #[test]
     fn a_new_picture_is_sent_whole_in_one_rectangle() {
-        let planes = Planes::new(100, 70);
+        let planes = Planes::new(Format::Nv12, 100, 70);
         assert_eq!(
             changed(&planes),
             [Span {

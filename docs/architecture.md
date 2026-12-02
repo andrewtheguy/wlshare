@@ -23,22 +23,25 @@ wlroots compositor ── Wayland socket ──▶ compositor thread ──▶ F
   APIs, and each builder is tested against a decoder written from the
   documented layout and read back by its parser.
 - `crates/wlshare-core` is what the daemon shares with the encoding agent:
-  the hardware H.264 encoder, the GPU's through libva itself (`h264/`), and
-  both ends of the link that lends one machine's to a daemon on another
-  (`agent/`, [The encoding agent](#the-encoding-agent)). It links the
-  system's libva and libva-drm and nothing else outside Rust, and nothing
-  outside this repository depends on it.
+  the hardware H.264 encoder, the GPU's through libva itself (`h264/`), VP9
+  at 4:4:4 by libvpx (`vp9.rs`), and both ends of the link that lends one
+  machine's encoders to a daemon on another (`agent/`,
+  [The encoding agent](#the-encoding-agent)). It links the system's libva,
+  libva-drm and libvpx and nothing else outside Rust, and nothing outside
+  this repository depends on it.
 - `crates/wlshare-enc-agent` is the encoding agent, experimental: a binary
   of its own, `wlshare-enc-agent`, built on `wlshare-core` alone, so that the
-  machine it lends the GPU of needs libva and a VA-API driver and nothing
-  else of the daemon's. It is a package of its own too, whose build is
-  stopped by a dependency past the C library and libva, with a systemd unit
+  machine it lends the GPU of needs libva, a VA-API driver and libvpx and
+  nothing else of the daemon's. It is a package of its own too, whose build
+  is stopped by a dependency past the C library, libva and libvpx, with a
+  systemd unit
   that runs it as an account of its own; [`enc-agent.md`](enc-agent.md) is
   how it is set up.
 - `crates/wlshare-vpx-sys` is libvpx's encoder API, bound by bindgen as it
   is built, from the headers of the libvpx installed, which it links: for
-  VP9 at 4:4:4 (`src/vp9.rs`), the video of a client that asks for it in
-  that codec ([As VP9 at 4:4:4](#as-vp9-at-444)).
+  VP9 at 4:4:4 (`wlshare-core`'s `vp9.rs`), the video of a client that asks
+  for it in that codec ([As VP9 at 4:4:4](#as-vp9-at-444)), coded by the
+  daemon or by its encoding agent.
 - The package at the root, `wlshare`, is the daemon. `rfb/` decides every byte on the wire that
   is not a private extension's: handshake, message parsing and building,
   RSA-AES and its frames, the ZRLE encoder, the video encoder, the tiles
@@ -568,11 +571,14 @@ running stream starts it over at a keyframe, on a fresh walk.
 Everything above holds of it but the codec: the rectangle and its framing,
 a keyframe wherever a decoder has to be able to start, a frame at each dial
 the walk asks with no keyframe between, the settle frames, the fence that
-keeps one frame in flight. What is its own (`src/vp9.rs`):
+keeps one frame in flight. What is its own (`src/vp9.rs`, and the encoder
+`wlshare-core`'s `vp9.rs`):
 
 - **libvpx on the processor**, through its own API, bound by
-  `wlshare-vpx-sys`. There is no hardware encoder for it, and the encoding
-  agent codes none of it.
+  `wlshare-vpx-sys`. There is no hardware encoder for it. A daemon set to
+  an encoding agent has it coded by the agent's libvpx, at the same
+  settings, and by no other
+  ([The encoding agent](#the-encoding-agent)).
 - **The picture is the framebuffer's own size**, 4:4:4 having no side to
   round up to even, BT.601 at studio swing as the H.264's is, which each
   keyframe's header says. One frame a rectangle, shown, with none hidden
@@ -599,7 +605,8 @@ It costs about three times the progressive tiles' processor for about a
 quarter fewer bytes, and shows a desktop that moves 3 to 13 dB finer
 ([VP9 at 4:4:4 in software](video-performance.md#vp9-at-444-in-software)).
 Its tests read every frame back with libavcodec's VP9 decoder, which shares
-nothing with libvpx.
+nothing with libvpx, and hold an agent's frames byte for byte to libvpx's
+on the daemon's own side.
 
 ### Capturing what the encoder is handed
 
@@ -728,14 +735,17 @@ is held past 500 ms — zDesk's `FENCE_HOLD_LIMIT`, its paint window's grace.
 
 Experimental. A host with no GPU codes its H.264 by libx264, which is most of
 what a desktop in motion costs its processor. With an `[enc_agent]` table in
-the configuration, and `hardware_h264` on, every H.264 stream — the video,
+the configuration that says `enabled = true` (one that says false, or none,
+is no agent), and `video_encoder` at `prefer-hardware`, its default, every
+H.264 stream — the video,
 and each moving region of the tiles — is coded instead by the GPU of another
-machine, which runs the agent: `wlshare-enc-agent`, a binary of its own
+machine, which runs the agent, and so is a client's VP9 at 4:4:4, by libvpx
+there: `wlshare-enc-agent`, a binary of its own
 (`crates/wlshare-enc-agent`) built on `wlshare-core` alone, so that machine
-needs libva and a VA-API driver and neither a compositor nor anything else of
-the daemon's. The agent looks for its encoder at startup as a daemon does, the
-shader one first, and with none does not start: an agent is a GPU, not
-another processor to run libx264 on.
+needs libva, a VA-API driver and libvpx and neither a compositor nor
+anything else of the daemon's. The agent looks for its encoder at startup as
+a daemon does, the shader one first, and with none does not start: an agent
+is a GPU, not another processor to run libx264 on.
 
 It is for two machines with a fast link of their own between them, and no
 others: a virtual machine or container with no GPU and the host it runs on,
@@ -748,12 +758,26 @@ daemon.
 
 To the daemon the agent is one more H.264 coder (`Encoder::Remote` in
 `src/h264/`), and a stream on it one more backend beside VA-API's and
-libx264's, so the video encoder, the tiles encoder and the walk are as they
-were. The daemon converts the picture to NV12 as for any encoder, sends the
-agent what changed of it, and is sent the access unit back; the agent keeps a
-copy of the picture and, over it, the encoder a daemon on its own machine
-would have had. The stream is that encoder's, frame for frame at the
-quantizer each was asked at.
+libx264's, or for VP9 beside libvpx's at home (`src/vp9.rs`), so the video
+encoder, the tiles encoder and the walk are as they were. The daemon
+converts the picture to NV12, or to 4:4:4 for VP9, as for any encoder
+(`src/h264/picture.rs`), sends the agent what changed of it, and is sent
+the coded frame back; the agent keeps a copy of the picture and, over it,
+the encoder a daemon on its own machine would have had. The stream is that
+encoder's, frame for frame at the quantizer each was asked at.
+
+- **VP9 at 4:4:4, the client's choice.** A client that asks for VP9 at
+  4:4:4 (`WLS9`, [As VP9 at 4:4:4](#as-vp9-at-444)) of a daemon set to an
+  agent has it coded there, with no setting of its own and, as for H.264,
+  no fallback: the daemon names the codec as it opens the stream, the
+  picture crosses at 4:4:4, three whole planes at the desktop's own size, a
+  rectangle any whole pixels, and the agent codes it by libvpx at the
+  daemon's settings (`wlshare-core`'s `vp9.rs`), on at most two of its
+  threads as at home. There being no hardware encoder of it to lend, that
+  is the agent's processor and not its GPU, which an agent beside a daemon
+  with processors to spare does not save; it is the path a hardware
+  encoder at 4:4:4 takes behind an agent, HEVC's being the one there is
+  ([roadmap](roadmap.md)). So the agent links libvpx beside libva.
 
 - **TCP, a connection a stream.** A picture is megabytes and every byte of it
   matters: a hole in a picture is coded as garbage, and a lost access unit
@@ -781,9 +805,10 @@ quantizer each was asked at.
   rectangles of whole macroblocks merged across and down: a stream's first
   frame is the whole picture, a typed letter a few kilobytes, a frame that
   only refines no pixels at all. A video filling a 1920×1080 screen is the
-  whole picture every frame, 3 MB, 93 MB a second at 30 frames: three
-  quarters of a gigabit link, so the rows are packed, or not sent at all
-  where the two share memory.
+  whole picture every frame, 3 MB in H.264's NV12, 93 MB a second at 30
+  frames: three quarters of a gigabit link, and VP9 at 4:4:4's 6.2 MB a
+  frame half again as much as the link carries, so the rows are packed, or
+  not sent at all where the two share memory.
 - **Packed where it crosses the connection, unless set off**
   (`agent/pack.rs`). On a LAN the link is what a frame waits on, and the
   daemon packs each rectangle's rows before they go, by default: few links
@@ -810,7 +835,17 @@ quantizer each was asked at.
   bits: no table and no code a symbol, which is where an entropy coder's
   processor goes, seven times this for a fifth fewer bytes. A row that is the
   row above again is one byte, which is what a desktop's rows mostly are
-  where they are not text. 32 and not 16, which 0.0.137 wrote: a third
+  where they are not text. At 4:4:4 the chroma, twice luma's samples, is
+  packed otherwise, each plane apart: a sample less the row above it
+  smoothed, `avg(avg(above-left, above-right), above)` rounded up, which
+  sits on the upper of the two values a played picture's chroma is dithered
+  between, and each block's header a whole byte, the row's headers ahead
+  of its blocks as luma's widths are, its width and a bit for each eight
+  written a bit narrower, so that one wide difference no
+  longer widens the other 24: a quarter of the DrivingPOV sample's chroma
+  bytes at 1920×1080
+  ([measured](video-performance.md#lossless-packing-for-a-444-agent-link)),
+  with no LZ4 or zstd behind it either. 32 and not 16, which 0.0.137 wrote: a third
   less of the two ends' processor for 4–8% more of a video's bytes, where
   a gigabit link has room at 1920×1080. The video measured, a street
   driven down in daylight, is half of what it was at 1920×1080 and under
@@ -832,11 +867,16 @@ quantizer each was asked at.
   last eight are not full, 4% at 48 samples, 8% at 130 and 13% at 16. A
   gigabit link carries about 940 Mbit/s of pictures under Ethernet's, IP's
   and TCP's own bytes, which at 30 frames a second is every 1920×1080
-  video, 760 Mbit/s at its worst, and a 3840×2160 one whose pictures pack
+  video in H.264, 760 Mbit/s at its worst, and a 3840×2160 one whose pictures pack
   to under 3.9 MB each, 31% of their bytes: the video measured is 38% and
   1120 Mbit/s, where the wire alone has time for 25 of its 30 frames a
   second and each is packed and coded in the same time, so fewer are made,
-  and a 3840×2160 screen a video fills wants a faster link. A stream's
+  and a 3840×2160 screen a video fills wants a faster link. In VP9 at
+  4:4:4, twice the samples, a 1920×1080 picture is 6.4 MB packed at its
+  worst, and one fits a gigabit link where it packs to 62% of its bytes or
+  less, the video measured 35%, about 520 Mbit/s; at 3840×2160 that video
+  is 1.6 Gbit/s
+  ([measured](video-performance.md#lossless-packing-for-a-444-agent-link)). A stream's
   rows cross packed or copied where its picture is not in shared memory,
   and not at all where it is; nothing is agreed, each row saying which it
   is, and nothing is set at the agent.
@@ -847,13 +887,14 @@ quantizer each was asked at.
 - **The link's bytes** are `wlshare-core`'s (`agent/link.rs`), both ends
   built and parsed there, big-endian, and laid out in that module: each end's
   hello (`WLEA`, the link's version, the random), the agent's proof, the
-  daemon's proof, the coded picture's size and the length of the memory it
-  shares with the agent, the agent's status, and where they share memory
+  daemon's proof, the codec (H.264, or VP9 at 4:4:4), the coded picture's
+  size and the length of the memory it shares with the agent, the agent's status, and where they share memory
   the places the daemon's streams hold there and where in it the agent put
   the stream's picture, or why it has no room, and then the daemon's mark
   there and the agent's word on it; then for each frame the daemon's flags
-  (a keyframe, a refinement), quantizer and rectangles, each with its luma
-  and chroma rows packed or copied where the picture is not in shared memory
+  (a keyframe, a refinement), quantizer, the codec's own, and rectangles,
+  each with its planes' rows packed or copied where the picture is not in
+  shared memory
   (`agent/pack.rs`, which lays those bytes out), and the agent's access
   unit. The version is the link's own, not the protocol version: both ends
   are wlshare, built from one release, and an end of another version is
@@ -867,9 +908,11 @@ quantizer each was asked at.
   is not its own, no room in the memory the two share — or that fails a
   frame fails its encode as any coder's
   failure does, and the session with it, the log saying why; the next
-  session tries the agent again. With `hardware_h264` off the table is not
-  used, and its key not read; its address is held to a host and a port
-  whenever the configuration is read.
+  session tries the agent again. With the table's `enabled = false` it is
+  not used, and its key not read; its address is held to a host and a port
+  whenever the configuration is read. `video_encoder = "prefer-software"`
+  with the agent enabled is refused as the configuration is read: the agent
+  codes on its GPU, and software there is no answer to either.
 - **From where it allows.** The agent is told where its daemon connects
   from, `--allow`, as IPv4 or IPv6 CIDR blocks (`agent/allow.rs`), one
   address a `/32` or a `/128`. There is no default and it does not start
@@ -1003,7 +1046,7 @@ quantizer each was asked at.
   it had. Its pictures never cross the connection in the memory's place,
   which keeps a daemon that shares memory to the one way of sending them,
   and the remedy is a larger memory, 64 MiB holding twenty 1920×1080
-  pictures or five 3840×2160 ones. It is a second transport beside TCP and not one in its place:
+  pictures or five 3840×2160 ones, half as many at 4:4:4. It is a second transport beside TCP and not one in its place:
   the handshake, the frame's header and the access unit stay on the
   connection, and an agent anywhere but the guest's own host has only the
   connection. The pictures in the memory are past the key: whoever can open
@@ -1023,8 +1066,10 @@ of the daemon's still is; and the daemon's tests put libx264
 behind an agent on loopback, over the connection and through shared memory,
 and hold its frames, byte for byte, to libx264's on the daemon's own side of
 the link, through damage, frames of none, refinements and keyframes, and
-decode them with libavcodec; the hardware behind an agent both ways, where
-the machine has one.
+decode them with libavcodec, and libvpx behind it the same, at 4:4:4, held
+to libvpx's; the hardware behind an agent both ways, where the machine has
+one. `wlshare-core` holds the pictures at 4:4:4 too, of odd sizes and
+rectangles, packed, copied and shared.
 
 ## The tiles encoding
 
@@ -1500,11 +1545,11 @@ the picture.
 - **H.264, which wlshare chooses: the host's hardware, or libx264.** Every
   region of a held list is H.264, by an encoder found once at startup; the client has no
   say, and a START names no codec. On a host whose GPU has an H.264 encoder a VA-API
-  driver reaches — looked for with `hardware_h264 = true` in the
-  configuration, the default — it is that one, which is what this picture is
+  driver reaches — looked for with `video_encoder = "prefer-hardware"` in
+  the configuration, the default — it is that one, which is what this picture is
   for: the processor pays for the conversion to NV12 and nothing of the
   search ([beside libx264](video-performance.md#the-hardware-beside-libx264):
-  fewer bytes of all but a dragged window's). On a host with none, or with the key off, it is libx264 at its
+  fewer bytes of all but a dragged window's). On a host with none, or at `prefer-software`, it is libx264 at its
   `superfast` preset, its motion searched over 128 pixels
   ([measured](video-performance.md#the-preset-and-the-search)).
   `src/h264/` is that encoder, the GPU's through libva itself

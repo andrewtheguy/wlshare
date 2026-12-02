@@ -74,19 +74,30 @@ handshake_timeout_secs = 120
 # record from like any other. The client sends 16-bit PCM only while one of
 # them is recording.
 
-# Whether the video -- the whole desktop as one stream, what a zDesk session
-# started with "Video" is sent -- and the tiles picture's moving regions, of
-# "Settles to lossless", are coded by the host's hardware H.264 encoder, through
-# VA-API; on by default. wlshare looks for one at startup, the shader encoder
-# ahead of the low-power one where a GPU has both (it sends fewer bytes for a
-# closer picture), and logs what it found; with none, or with this off,
-# both are H.264 by libx264 on the CPU, at its fastest preset. With neither
-# working wlshare does not start, and a session whose H.264 coder cannot be
-# opened, or fails a frame, ends, which the log says. The hardware needs a
-# VA-API driver for the GPU (intel-media-va-driver, mesa-va-drivers). A host
-# with no GPU can borrow another machine's: the [enc_agent] table at the end
-# of this file, experimental, which this key has to be on for.
-hardware_h264 = true
+# Which encoder codes the video -- the whole desktop as one stream, what a
+# zDesk session started with "Video" is sent -- and the tiles picture's
+# moving regions, of "Settles to lossless", named as a browser names its
+# hardwareAcceleration:
+#
+#   "prefer-hardware"  the default: a hardware H.264 encoder, falling back to
+#                      software where there is none. With the [enc_agent]
+#                      table at the end of this file enabled, the agent's,
+#                      with no fallback (see there). Otherwise this host's,
+#                      through VA-API: wlshare looks for one at startup, the
+#                      shader encoder ahead of the low-power one where a GPU
+#                      has both (it sends fewer bytes for a closer picture),
+#                      and logs what it found; with none, libx264 on the CPU,
+#                      at its fastest preset.
+#   "prefer-software"  libx264 on the CPU, the hardware not looked for. Not
+#                      with the agent enabled, which codes on its GPU:
+#                      wlshare refuses to start with the two together.
+#
+# A client's VP9 at 4:4:4 is libvpx on the CPU either way: this host's, or
+# the agent's where it is enabled. With nothing working wlshare does not
+# start, and a session whose coder cannot be opened, or fails a frame, ends,
+# which the log says. The hardware needs a VA-API driver for the GPU
+# (intel-media-va-driver, mesa-va-drivers).
+video_encoder = "prefer-hardware"
 
 # Have zDesk outline what the tiles picture streams as video, for seeing what
 # is made a video of and when: magenta around what moves in a region whose
@@ -202,29 +213,36 @@ name = "wlshare"
 # lets every machine on it try the key, though one with the wrong key gets
 # no answer either.
 #
-# With the table, and hardware_h264 on, every
-# H.264 stream is coded there: wlshare sends the agent what changed of each
+# With the table enabled (enabled = true, which it has to say; false, or no
+# table, is no agent) and video_encoder at prefer-hardware, every
+# H.264 stream is coded there, and so is a client's VP9 at 4:4:4 (zDesk's
+# VP9 4:4:4 (alpha)), by libvpx on the agent's processor, its pictures twice
+# the bytes: wlshare sends the agent what changed of each
 # picture and is sent the frame back, over TCP. A video that fills a
-# 1920x1080 screen is 3 MB a frame, about 750 Mbit/s at 30 frames a second, as
-# it is.
+# 1920x1080 screen is 3 MB a frame for H.264, about 750 Mbit/s at 30 frames a
+# second, as it is, and 6.2 MB for VP9 at 4:4:4, about 1.5 Gbit/s.
 #
 # wlshare packs the pictures before it sends them, exactly, sample for sample,
 # unless compress = false, below. How far one packs is the picture's: the video measured
-# is then half of the bytes at 1920x1080, about 360 Mbit/s, and under two
-# fifths at 3840x2160, about 1120. The further a picture's samples are from
-# what their neighbours predict, the less it packs, down to nothing saved. A
-# gigabit link carries about 940 Mbit/s of pictures: at 30 frames a second,
-# any 1920x1080 video, and a 3840x2160 one that packs to 31% of its bytes or
-# less, which the video measured is over: the wire alone has time for 25 of
-# its 30 frames a second, and fewer are made, each being packed and coded in
-# the same time. A video whose packed megabits a second are over what the
+# is then, for H.264, half of the bytes at 1920x1080, about 360 Mbit/s, and
+# under two fifths at 3840x2160, about 1120; for VP9 at 4:4:4 about 520
+# Mbit/s at 1920x1080 and 1.6 Gbit/s at 3840x2160. The further a picture's
+# samples are from what their neighbours predict, the less it packs, down to
+# nothing saved. A gigabit link carries about 940 Mbit/s of pictures: at 30
+# frames a second, any 1920x1080 video in H.264, a 1920x1080 one in VP9 at
+# 4:4:4 that packs to 62% of its bytes or less, which the video measured
+# does, and a 3840x2160 one in H.264 that packs to 31% or less, which the
+# video measured is over, as it is in VP9: the wire alone has time for 25 of
+# its 30 frames a second in H.264, and fewer are made, each being packed and
+# coded in the same time. A video whose packed megabits a second are over what the
 # link carries has its frame rate fall; the agent's log says what a stream's
 # pictures packed to. It costs this host one to two milliseconds of its
 # processor a 1920x1080 picture of a video, by the processor, and the agent
 # a little more.
 #
 # compress = false sends the pictures as they are: 750 Mbit/s for that
-# 1920x1080 video and 3 Gbit/s at 3840x2160, every second it plays. Turn it
+# 1920x1080 video and 3 Gbit/s at 3840x2160 in H.264, and twice that in VP9
+# at 4:4:4, 1.5 and 6 Gbit/s, every second it plays. Turn it
 # off only where you are sure the link keeps that up, not just in bursts, and
 # sooner than the pictures pack: a virtual machine's bridge to the host it
 # runs on, the agent there, where packing cost about 3 ms of the host's
@@ -233,11 +251,12 @@ name = "wlshare"
 # the agent, below, and the pictures are not sent, only the frames' rectangles
 # and the coded frames back; compress then does nothing.
 #
-# The agent is then the only H.264 encoder: there is no fallback. wlshare
-# starts without it and says so, and a session that needs H.264 while the
+# The agent is then the only H.264 and VP9 encoder: there is no fallback.
+# wlshare starts without it and says so, and a session that needs either while the
 # agent is away, or whose agent fails mid-stream, ends, which the log says;
-# the next session tries the agent again. With hardware_h264 off the table is
-# not used.
+# the next session tries the agent again. With enabled = false the table is
+# not used and its key not read, and the encoder is this host's as
+# video_encoder says.
 #
 # An agent codes for one wlshare at a time: while this one has a stream open
 # there, the agent lets nobody in from any other address, and a second
@@ -265,6 +284,7 @@ name = "wlshare"
 # ones. docs/enc-agent.md, "Shared memory with the guest",
 # says how to set it up.
 # [enc_agent]
+# enabled = true
 # address = "192.168.1.20:5990"
 # key_file = "/home/me/.config/wlshare/enc_agent.key"   # default: beside this file
 # shared_memory = "/sys/bus/pci/devices/0000:00:14.0/resource2_wc"   # default: none
