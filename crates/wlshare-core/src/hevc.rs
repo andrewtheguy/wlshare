@@ -95,7 +95,8 @@ impl Frame {
     }
 
     /// A mock's frame read: an error for bytes that are none, which a
-    /// stream of HEVC's is.
+    /// stream of HEVC's is, and for a quantizer or a picture's size no
+    /// mock takes.
     pub fn read(bytes: &[u8]) -> anyhow::Result<Self> {
         let bytes: &[u8; FRAME] = bytes
             .try_into()
@@ -117,12 +118,24 @@ impl Frame {
         let u32_at = |at: usize| {
             u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
         };
+        anyhow::ensure!(
+            bytes[8] <= COARSEST,
+            "a mock frame at {}, which is no HEVC quantizer",
+            bytes[8]
+        );
+        let size = (u16_at(13), u16_at(15));
+        anyhow::ensure!(
+            size.0 > 0 && size.1 > 0,
+            "a mock frame of a {}x{} picture, which is none HEVC codes",
+            size.0,
+            size.1
+        );
         Ok(Self {
             keyframe: bytes[7] & KEYFRAME != 0,
             refine: bytes[7] & REFINE != 0,
             quantizer: bytes[8],
             number: u32_at(9),
-            size: (u16_at(13), u16_at(15)),
+            size,
             changed: u32_at(17),
             digest: u64::from(u32_at(21)) << 32 | u64::from(u32_at(25)),
         })
@@ -218,7 +231,8 @@ mod tests {
 
     /// A frame's bytes are the layout's, field by field, and read back as
     /// they were written; bytes that are no mock's, an HEVC stream's among
-    /// them, are refused.
+    /// them, are refused, as a quantizer past HEVC's and a picture with no
+    /// width or no height are, which a mock takes none of.
     #[test]
     fn a_frame_is_its_layouts_bytes() {
         let frame = Frame {
@@ -252,10 +266,18 @@ mod tests {
         let mut stream = bytes;
         stream[..6].copy_from_slice(&[0, 0, 0, 1, 0x40, 1]);
         assert!(Frame::read(&stream).is_err());
-        for (at, value) in [(4, 1), (5, 1), (6, 10), (7, 4)] {
+        for (at, value) in [(4, 1), (5, 1), (6, 10), (7, 4), (8, COARSEST + 1)] {
             let mut other = bytes;
             other[at] = value;
             assert!(Frame::read(&other).is_err(), "byte {at} at {value}");
+        }
+        let mut coarsest = bytes;
+        coarsest[8] = COARSEST;
+        assert_eq!(Frame::read(&coarsest).unwrap().quantizer, COARSEST);
+        for side in [13, 15] {
+            let mut flat = bytes;
+            flat[side..side + 2].copy_from_slice(&[0, 0]);
+            assert!(Frame::read(&flat).is_err(), "no side at byte {side}");
         }
     }
 

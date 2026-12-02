@@ -2823,6 +2823,68 @@ mod pacing_tests {
         }
     }
 
+    /// A client that lists `WLS9` beside the video, on a daemon set to an
+    /// encoding agent that is away: its stream is libvpx's on this machine,
+    /// which asks the agent nothing, and its first frame a keyframe of VP9
+    /// at 4:4:4 that libavcodec decodes. The same session's H.264 has no
+    /// encoder while the agent is away.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn vp9_is_coded_here_with_the_agent_away() {
+        let mut session = ticking_with(Arc::new(crate::h264::tests::agent_away()));
+        session.use_tiles = false;
+        session.tiles = None;
+        let (w, h) = (256u16, 128u16);
+        assert!(
+            session.restart_video(w, h).is_err(),
+            "H.264 of an agent that is away"
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (_, inner) = socket.into_split();
+        let mut writer = Writer {
+            inner,
+            sealer: None,
+        };
+        let mut encodings = vec![ENCODING_CURSOR, version::encoding(PROTOCOL_VERSION)];
+        encodings.extend(VideoCodec::Vp9.encodings());
+        session
+            .handle(ClientMsg::SetEncodings(encodings), &mut writer)
+            .await
+            .unwrap();
+        assert!(session.use_video);
+        assert_eq!(session.video_codec, VideoCodec::Vp9);
+
+        session.restart_video(w, h).unwrap();
+        let video = session.video.as_mut().unwrap();
+        assert_eq!(video.size(), (w, h));
+        let pixels: Vec<u8> = (0..usize::from(w) * usize::from(h) * 4)
+            .map(|i| (i * 7 % 251) as u8)
+            .collect();
+        video.read(&pixels, usize::from(w) * 4, None).unwrap();
+        let mut out = Vec::new();
+        assert!(video.encode(false, 100, &mut out).unwrap());
+        // The body is the length word and the frame.
+        let unit = &out[4..];
+        assert_eq!(
+            u32::from_be_bytes(out[..4].try_into().unwrap()) as usize,
+            unit.len()
+        );
+        let mut planes = Vec::new();
+        let decoded = crate::decode::Decoder::vp9()
+            .unwrap()
+            .decode(unit, &mut planes)
+            .unwrap()
+            .expect("a picture of the stream's first frame");
+        assert_eq!(
+            (decoded.width, decoded.height),
+            (usize::from(w), usize::from(h))
+        );
+        assert!(decoded.full_chroma, "a picture at 4:4:4");
+    }
+
     /// A client that says its cache of tiles is empty is sent the picture
     /// whole next, not damage: the request for it may come in a later read,
     /// and an update between would be drawn on nothing the client holds.

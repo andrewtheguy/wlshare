@@ -7,7 +7,7 @@ repository.workspace = true
 description = "libvpx's encoder API as wlshare's VP9 encoder calls it, generated from the system's headers"
 links = "vpx"
 
-# libvpx's bindings for the daemon's VP9 at 4:4:4 (`src/vp9.rs` at the root),
+# libvpx's bindings for the daemon's VP9 at 4:4:4 (`src/vp9/` at the root),
 # the video of a client that asks for it in that codec. Generated when it is
 # built (build.rs), from the headers of the libvpx
 # it links, the system's, dynamically: libvpx names the encoder's ABI by a

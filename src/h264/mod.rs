@@ -1010,6 +1010,12 @@ pub(crate) mod tests {
         )
     }
 
+    /// The encoder of a daemon set to an agent that is away: nothing
+    /// listens where it is said to be.
+    pub(crate) fn agent_away() -> Encoder {
+        Encoder::Remote(remote::Agent::new("127.0.0.1:1".to_owned(), KEY.to_vec()))
+    }
+
     /// The encoder of a daemon set to an agent that codes by `encoder`.
     pub(crate) fn agent(encoder: Encoder) -> Encoder {
         Encoder::Remote(remote::Agent::new(agent_at(encoder), KEY.to_vec()))

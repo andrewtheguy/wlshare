@@ -537,7 +537,7 @@ that keeps text's colour as it does, and not against the H.264 video, whose
 then costs and sends beside the tiles, and whether it follows the walk.
 Over the twelve samples it takes 3.1 times the tiles' processor for 28%
 fewer bytes, and shows a desktop that moves 3 to 13 dB finer. The encoder
-is `src/vp9.rs`, the video of a client that lists `WLS9` beside the video
+is `src/vp9/`, the video of a client that lists `WLS9` beside the video
 encoding ([As VP9 at 4:4:4](architecture.md#as-vp9-at-444)), and
 `walk-sim --vp9` is what plays it here.
 
