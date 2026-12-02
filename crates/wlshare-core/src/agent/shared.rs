@@ -365,6 +365,16 @@ impl Places {
         &self.region
     }
 
+    /// The places the agent's streams hold in the region, in no order.
+    pub fn held(&self) -> Vec<Range<u64>> {
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|range| range.start as u64..range.end as u64)
+            .collect()
+    }
+
     /// A place for a `width`×`height` picture in `format`, the first free one that fits
     /// clear of the places the daemon says it holds (`theirs`) and the
     /// agent's own; none while the region has no room for one. Where it

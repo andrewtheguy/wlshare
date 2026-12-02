@@ -360,16 +360,39 @@ mod tests {
     /// same of it. A picture of odd sides, damage in two places a frame down
     /// the dial, a frame of none at a finer dial, one of none at the same,
     /// one that refines, and a keyframe. Over the connection, packed and as
-    /// they are, and through memory the two share, which the stream itself
-    /// says it is in.
+    /// they are, and through memory the two share. The coder opens the
+    /// stream as a session does, and the agent is asked for VP9 and, where
+    /// the two share memory, places its picture there.
     #[test]
     fn an_agent_codes_what_libvpx_codes_at_home() {
-        use crate::h264::Encoder;
-        use crate::h264::tests::{agent, copying_agent, sharing_agent};
-        for (daemon, sharing) in [
-            (agent(Encoder::X264), false),
-            (copying_agent(Encoder::X264), false),
-            (sharing_agent(Encoder::X264), true),
+        use crate::h264::tests::{KEY, agent_sharing_of, shared_memory};
+        use std::sync::{Arc, Mutex};
+        use wlshare_core::agent::serve;
+        use wlshare_core::agent::shared::picture_bytes;
+        use wlshare_core::h264::Format;
+        // An agent of libvpx, as the agent's binary is, that notes the
+        // codec of every stream it is asked for.
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let open = {
+            let asked = asked.clone();
+            Arc::new(move || {
+                let asked = asked.clone();
+                Ok(Arc::new(move |codec, coded| {
+                    asked.lock().unwrap().push(codec);
+                    Ok(Box::new(wlshare_core::vp9::Stream::open(coded, threads())?)
+                        as Box<dyn Backend>)
+                }) as Arc<serve::Streams>)
+            }) as Arc<serve::Open>
+        };
+        let (region, places) = shared_memory(16 << 20);
+        let at = |places| agent_sharing_of(places, open.clone());
+        for (lent, places) in [
+            (remote::Agent::new(at(None), KEY.to_vec()), None),
+            (remote::Agent::new(at(None), KEY.to_vec()).copying(), None),
+            (
+                remote::Agent::new(at(Some(places.clone())), KEY.to_vec()).sharing(region.clone()),
+                Some(places.clone()),
+            ),
         ] {
             let (w, h) = (W + 1, H + 1);
             let mut pixels = Vec::with_capacity(w * h * 4);
@@ -379,25 +402,20 @@ mod tests {
                     pixels.extend_from_slice(&[b, g, r, 0]);
                 }
             }
-            let lent = daemon.agent().expect("an agent").clone();
-            assert_eq!(
-                Coder::new(Some(lent.clone())).name(),
-                "libvpx on the encoding agent"
-            );
-            // The agent's stream as the coder opens it, opened here so that
-            // where its pictures go can be asked of it.
-            let remote = remote::Stream::open(&lent, Codec::Vp9, (w, h)).unwrap();
-            assert_eq!(
-                remote.shares(),
-                sharing,
-                "the VP9 stream's pictures are not where the agent was set up to take them"
-            );
-            let away: Box<dyn VideoStream> = Box::new(picture::Stream::new(
-                w as u16,
-                h as u16,
-                Box::new(remote),
-                quantizer,
-            ));
+            let mut away = Coder::new(Some(lent));
+            assert_eq!(away.name(), "libvpx on the encoding agent");
+            asked.lock().unwrap().clear();
+            let away = away.open(w as u16, h as u16).unwrap();
+            assert_eq!(*asked.lock().unwrap(), [Codec::Vp9]);
+            if let Some(places) = &places {
+                let held = places.held();
+                assert!(
+                    held.len() == 1
+                        && held[0].end - held[0].start
+                            >= picture_bytes(Format::I444, (w, h)) as u64,
+                    "the agent placed no picture at 4:4:4 in the memory the two share: {held:?}"
+                );
+            }
             let mut streams = [Coder::new(None).open(w as u16, h as u16).unwrap(), away];
             let mut frame = |pixels: &[u8], changed: Option<&[Rect]>, refine, keyframe, quality| {
                 let [home, away] = streams.each_mut().map(|stream| {

@@ -201,8 +201,10 @@ with:
 
 | The video measured, filling the screen, 30 frames a second | as it is | packed |
 | --- | --- | --- |
-| 1920×1080 | 750 Mbit/s | about 360 |
-| 3840×2160 | 3 Gbit/s | about 1120 |
+| 1920×1080, H.264 | 750 Mbit/s | about 360 |
+| 3840×2160, H.264 | 3 Gbit/s | about 1120 |
+| 1920×1080, VP9 at 4:4:4 | 1.5 Gbit/s | about 520 |
+| 3840×2160, VP9 at 4:4:4 | 6 Gbit/s | about 1590 |
 
 How far a picture packs is the picture's. Each sample is predicted from its
 neighbours, and what is written is its error, the sample less the
@@ -235,8 +237,17 @@ measured video is 38% and 1120 Mbit/s, more than the link carries. The
 wire alone has time for 25 of its 30 frames a second, and each frame is
 packed before it is sent and coded after it is read, in the same time, so
 fewer than that are made, and fewer still of a video with more in it. So
-a gigabit link has room for any video at 1920×1080 and not for one that
-fills a 3840×2160 screen at 30 frames a second, which wants a faster link. What is past a link is a video whose packed megabits a second are
+a gigabit link has room for any video at 1920×1080 in H.264 and not for one
+that fills a 3840×2160 screen at 30 frames a second, which wants a faster
+link.
+
+That is H.264's picture. A client's VP9 at 4:4:4 sends its colour whole,
+twice the samples: a 1920×1080 picture is 6.2 MB, and 6.4 MB packed at its
+worst, more than the 3.9 MB a gigabit link carries a frame. One that packs
+to 62% of its bytes or less fits, as the measured video does at 35%, 2.2 MB
+and about 520 Mbit/s, and one past that has its frame rate fall. At
+3840×2160 the measured video packs to 6.6 MB, 1.6 Gbit/s, which wants a
+faster link still. What is past a link is a video whose packed megabits a second are
 over what it carries, whatever its share of its bytes and its frames a
 second, and that one's frame rate falls as it would with nothing
 packed. The agent's log, below, says what a stream's pictures packed
@@ -282,8 +293,8 @@ about four fifths of packing's cost and three quarters, its frames 0.0.138's
 within 1%
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
 Sent as they are, a video filling a 1920×1080 screen is 750 Mbit/s at 30
-frames a second and one filling a 3840×2160 screen 3 Gbit/s, every second
-it plays: a link that cannot keep that up has the frame rate fall, so where
+frames a second and one filling a 3840×2160 screen 3 Gbit/s in H.264, and
+twice that in VP9 at 4:4:4, 1.5 and 6 Gbit/s, every second it plays: a link that cannot keep that up has the frame rate fall, so where
 in doubt leave it on. The agent takes either without being told. With
 `shared_memory` set the pictures do not cross the connection, only each
 frame's rectangles and the coded frame back, and `compress` does

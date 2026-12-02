@@ -947,7 +947,7 @@ pub(crate) mod tests {
     use wlshare_core::agent::{link::MIN_KEY, serve, shared};
 
     /// The key the tests' agents and their daemons share.
-    const KEY: [u8; MIN_KEY] = [0x5a; MIN_KEY];
+    pub(crate) const KEY: [u8; MIN_KEY] = [0x5a; MIN_KEY];
 
     /// An agent on loopback whose streams are what `open` makes its daemon,
     /// for as long as the tests run; where it listens.
@@ -956,7 +956,10 @@ pub(crate) mod tests {
     }
 
     /// [`agent_of`], sharing the memory `places` are in.
-    fn agent_sharing_of(places: Option<Arc<shared::Places>>, open: Arc<serve::Open>) -> String {
+    pub(crate) fn agent_sharing_of(
+        places: Option<Arc<shared::Places>>,
+        open: Arc<serve::Open>,
+    ) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();
         std::thread::spawn(move || {
@@ -974,7 +977,7 @@ pub(crate) mod tests {
     /// Memory a daemon and its agent share, a file of `bytes` mapped twice,
     /// as two machines map it: the daemon's region and the agent's places.
     /// The file goes once both are mapped.
-    fn shared_memory(bytes: u64) -> (Arc<shared::Region>, Arc<shared::Places>) {
+    pub(crate) fn shared_memory(bytes: u64) -> (Arc<shared::Region>, Arc<shared::Places>) {
         static FILES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
             "wlshare-h264-shared-{}-{}",
