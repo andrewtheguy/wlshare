@@ -312,8 +312,8 @@ fn main() -> Result<(), Error> {
             "--encode" => encode_ms = Some(millis(&arg, value()?)?),
             "--paint" => paint = millis(&arg, value()?)?,
             "--jitter" => jitter = millis(&arg, value()?)?,
-            "--timeline" => timeline = Some(std::io::BufWriter::new(File::create(value()?)?)),
-            "--stream" => stream = Some(std::io::BufWriter::new(File::create(value()?)?)),
+            "--timeline" => timeline = Some(value()?),
+            "--stream" => stream = Some(value()?),
             "--shot" => shots.add(&value()?)?,
             _ if arg.starts_with("--") => return Err(format!("unknown flag {arg}").into()),
             _ => paths.push(arg),
@@ -339,6 +339,14 @@ fn main() -> Result<(), Error> {
     } else {
         Some(h264::Encoder::find(!libx264, None).map_err(|e| format!("{e:#}"))?)
     };
+    // Opened once nothing is left to refuse, so a refused run truncates no file.
+    let create = |path: Option<String>| -> Result<_, Error> {
+        Ok(match path {
+            Some(path) => Some(std::io::BufWriter::new(File::create(path)?)),
+            None => None,
+        })
+    };
+    let (mut timeline, mut stream) = (create(timeline)?, create(stream)?);
     let mut source = Source::new(paths);
     let mut gateway = Gateway::new(
         rates,
