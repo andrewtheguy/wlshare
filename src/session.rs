@@ -721,9 +721,9 @@ impl Session {
                         h264.name()
                     )
                 })?),
-                // libvpx's, on any machine, or the agent's where the daemon
-                // is set to one: nothing to open but the stream.
-                VideoCodec::Vp9 => Box::new(crate::vp9::Coder::new(h264.agent().cloned())),
+                // libvpx's, on this machine whatever codes its H.264:
+                // nothing to open but the stream.
+                VideoCodec::Vp9 => Box::new(crate::vp9::Coder),
             };
             VideoEncoder::new(&mut *coder, width, height)
                 .with_context(|| format!("starting the video stream of a {width}x{height} desktop"))
@@ -1063,9 +1063,8 @@ impl Session {
                             crate::rfb::QUALITY
                         ),
                         VideoCodec::Vp9 => info!(
-                            "client {}: asked for video, VP9 at 4:4:4 by {} up to quality {}, walked by its lag",
+                            "client {}: asked for video, VP9 at 4:4:4 by libvpx up to quality {}, walked by its lag",
                             self.id.0,
-                            crate::vp9::Coder::new(self.config.h264.agent().cloned()).name(),
                             crate::rfb::QUALITY
                         ),
                     }

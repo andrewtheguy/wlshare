@@ -681,12 +681,12 @@ mod tests {
     /// picture is sent zero-copy where the account may pin it, and copied
     /// from then on, loopback having copied it ([`crate::agent::zerocopy`]).
     /// Its rows cross packed. And each again in memory the two ends share,
-    /// the stream's planes being its picture there; and each in VP9 at
+    /// the stream's planes being its picture there; and each in HEVC at
     /// 4:4:4, its picture three planes coded at the desktop's own size and
     /// its rectangles of any numbers.
     #[test]
     fn the_agents_picture_is_the_daemons() {
-        for codec in [Codec::H264, Codec::Vp9] {
+        for codec in [Codec::H264, Codec::Hevc] {
             for shared in [false, true] {
                 the_agents_picture_is_the_daemons_at(codec, 149, 89, shared);
                 let across = Planes::new(codec.format(), 128, 70);

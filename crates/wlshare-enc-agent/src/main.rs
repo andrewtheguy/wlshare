@@ -3,10 +3,11 @@
 //!
 //! The agent looks for its encoder once, at startup, as a daemon does
 //! ([`vaapi::find`]), and with none does not start: an agent is a GPU, not
-//! another processor to run libx264 on. A stream the daemon asks for in VP9
-//! at 4:4:4, which a client asks for by its codec, it codes by libvpx on its
-//! processor ([`vp9`]), as the daemon would have, there being no hardware
-//! encoder of it to lend yet. Then it listens, for connections
+//! another processor to run libx264 on, and it links no software encoder.
+//! A stream the daemon asks for in HEVC at 4:4:4 gets a mock ([`hevc`]), in
+//! the place of the hardware encoder of it that is not written yet: its
+//! frames are records of what it was handed and no stream, and no session
+//! asks for one. Then it listens, for connections
 //! from where it was told its daemon is and nowhere else (`--allow`, which
 //! has no default), and every one that proves the pre-shared key is one
 //! stream ([`serve`]), for one daemon at a time, whose streams share a VA
@@ -35,19 +36,14 @@ use clap::Parser;
 use log::info;
 use wlshare_core::agent::{allow::Net, link, serve, shared};
 use wlshare_core::h264::{Backend, vaapi};
-use wlshare_core::vp9;
-
-/// The most threads a VP9 stream's libvpx gets, the daemon's own number:
-/// rows of the picture at a time, a third costing a quarter more of the
-/// processor for no time off a frame.
-const VP9_THREADS: usize = 2;
+use wlshare_core::hevc;
 
 #[derive(Parser, Debug)]
 #[command(
     name = "wlshare-enc-agent",
     version,
     about = "Lends this machine's hardware H.264 encoder to a wlshare daemon on another (experimental)",
-    long_about = "Lends this machine's hardware H.264 encoder, through VA-API, to a wlshare daemon on a machine that has none, and codes a client's VP9 at 4:4:4 for it by libvpx. The daemon names this one in its [enc_agent] table and holds a copy of the key file. For two machines with a fast link of their own: a virtual machine or container and its host, or a sibling there, that has the host's GPU, or two wired machines on a LAN, gigabit or faster, the daemon packing its pictures on their way. --allow says where the daemon is, and a connection from anywhere else is closed unanswered, as is one with another key: name the daemon's own address, since an agent that allows a whole network lets every machine on it try the key. One daemon at a time: while one has a stream open, nobody is let in from any other address. Experimental: the pictures cross the network in the clear, so this is for a trusted LAN, or inside a tunnel."
+    long_about = "Lends this machine's hardware H.264 encoder, through VA-API, to a wlshare daemon on a machine that has none. The daemon names this one in its [enc_agent] table and holds a copy of the key file. For two machines with a fast link of their own: a virtual machine or container and its host, or a sibling there, that has the host's GPU, or two wired machines on a LAN, gigabit or faster, the daemon packing its pictures on their way. --allow says where the daemon is, and a connection from anywhere else is closed unanswered, as is one with another key: name the daemon's own address, since an agent that allows a whole network lets every machine on it try the key. One daemon at a time: while one has a stream open, nobody is let in from any other address. Experimental: the pictures cross the network in the clear, so this is for a trusted LAN, or inside a tunnel."
 )]
 struct Args {
     /// The address and port to listen on for daemons.
@@ -110,10 +106,8 @@ fn main() -> anyhow::Result<()> {
     // A display for the daemon the agent is coding for, opened as it takes
     // its first H.264 stream and closed with its last stream: its streams
     // share it, as a session's share theirs, and none waits on the driver
-    // being loaded again. A stream in VP9 needs none, libvpx being on the
-    // processor, and opens none, so a render node gone since the startup's
-    // probe fails the H.264 alone.
-    let vp9_threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(VP9_THREADS));
+    // being loaded again. A stream in HEVC at 4:4:4 opens none, its
+    // encoder being a mock until the hardware's is written.
     serve::serve(
         listener,
         key.into(),
@@ -137,7 +131,7 @@ fn main() -> anyhow::Result<()> {
                         Box::new(vaapi::Stream::open(display, low_power, coded)?)
                             as Box<dyn Backend>
                     }
-                    link::Codec::Vp9 => Box::new(vp9::Stream::open(coded, vp9_threads)?),
+                    link::Codec::Hevc => Box::new(hevc::Mock::open(coded)?),
                 })
             }) as Arc<serve::Streams>)
         }),

@@ -26,29 +26,35 @@ text's colour, which 4:2:0 halves.
   stream for the rest. In software it is not an option: libx265 costs nine
   times the progressive tiles' processor
   ([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)).
-  Behind an encoding agent it takes the link VP9 at 4:4:4 crosses there
-  now, the picture's three planes, the codec named as the stream opens.
+  Behind an encoding agent it takes the stream at 4:4:4 the link already
+  has, a mock its encoder (below): the picture's three planes, the codec
+  named as the stream opens.
 
 ## A hardware encoder at 4:4:4 on the encoding agent
 
-The agent codes a client's VP9 at 4:4:4 by libvpx on its processor
-([The encoding agent](architecture.md#the-encoding-agent)): a proof of the
-path, the picture's three planes across the link, standing in for a
-hardware encoder at 4:4:4 that the agent does not have yet. A daemon with
-the agent enabled has no other encoder, for either codec, so
-`video_encoder = "prefer-software"` with the agent enabled is refused: the
-agent is for its GPU, and its libvpx is there only because the 4:4:4 one
-is not.
+The agent codes by its machine's hardware alone
+([The encoding agent](architecture.md#the-encoding-agent)), and its link
+has a second codec beside H.264 for a picture at 4:4:4, the picture's
+three planes across the link: HEVC's Main 4:4:4 at eight bits. No encoder
+of it is written. A mock stands in its place (`wlshare-core`'s `hevc.rs`),
+its frames records of what it was handed and no stream, and no session
+opens a stream in it, the wire having no codec for HEVC. A client's VP9 at
+4:4:4 is libvpx on the daemon's own processor, with the agent enabled too,
+and `video_encoder = "prefer-software"` with the agent enabled is refused,
+the agent being for its GPU.
 
-- **A hardware encoder at 4:4:4 in the POC's place**, HEVC's (above), on
-  the same link, so that the agent is hardware alone, as it is for H.264.
-  The client's choice of codec stays a choice of codec, with no key of its
-  own.
-- **The conditions redrawn with it.** VP9 at 4:4:4 by libvpx is then
-  software alone, coded on the daemon's own processor and never sent to
-  the agent; the agent codes the hardware's codecs and nothing else, and
-  libvpx comes off its linking. What `prefer-software` beside an enabled
-  agent means is decided then, against what the agent codes.
+- **A hardware encoder at 4:4:4 in the mock's place**, HEVC's (above), on
+  the same link: it opens where the mock does and takes the picture the
+  mock takes, through VA-API where the agent's GPU has
+  `VAProfileHEVCMain444`, and over NVENC where it is NVIDIA's.
+- **A codec on the wire for it.** A client asks for the video in HEVC at
+  4:4:4 as it asks for VP9 by `WLS9`: a codec in `wlshare-proto`, the
+  protocol's version with it, and a coder in the daemon that opens the
+  agent's stream, or its own hardware's. The client's choice of codec
+  stays a choice of codec, with no key of its own. Until then nothing
+  reaches the mock but its tests.
+- **What `prefer-software` beside an enabled agent means** is decided
+  then, against what the agent codes.
 
 ## The encoding agent's rows, uncompressed
 
