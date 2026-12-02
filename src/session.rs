@@ -2824,20 +2824,26 @@ mod pacing_tests {
     }
 
     /// A client that lists `WLS9` beside the video, on a daemon set to an
-    /// encoding agent that is away: its stream is libvpx's on this machine,
-    /// which asks the agent nothing, and its first frame a keyframe of VP9
-    /// at 4:4:4 that libavcodec decodes. The same session's H.264 has no
-    /// encoder while the agent is away.
+    /// encoding agent that opens no stream: its stream is libvpx's on this
+    /// machine, which makes the agent no connection, and its first frame a
+    /// keyframe of VP9 at 4:4:4 that libavcodec decodes. The same session's
+    /// H.264 asks the agent, and has no encoder.
     #[tokio::test(flavor = "multi_thread")]
-    async fn vp9_is_coded_here_with_the_agent_away() {
-        let mut session = ticking_with(Arc::new(crate::h264::tests::agent_away()));
+    async fn vp9_is_coded_here_and_asks_the_agent_nothing() {
+        use std::sync::atomic::Ordering;
+        use wlshare_proto::video::{FRAME_HEADER_LEN, parse_frame_header};
+        let (agent, connections) = crate::h264::tests::agent_hanging_up();
+        let mut session = ticking_with(Arc::new(agent));
         session.use_tiles = false;
         session.tiles = None;
         let (w, h) = (256u16, 128u16);
+        let before = connections.load(Ordering::SeqCst);
         assert!(
             session.restart_video(w, h).is_err(),
-            "H.264 of an agent that is away"
+            "H.264 of an agent that opens no stream"
         );
+        let asked = connections.load(Ordering::SeqCst);
+        assert!(asked > before, "H.264 did not ask the agent");
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let socket = TcpStream::connect(listener.local_addr().unwrap())
@@ -2866,12 +2872,13 @@ mod pacing_tests {
         video.read(&pixels, usize::from(w) * 4, None).unwrap();
         let mut out = Vec::new();
         assert!(video.encode(false, 100, &mut out).unwrap());
-        // The body is the length word and the frame.
-        let unit = &out[4..];
         assert_eq!(
-            u32::from_be_bytes(out[..4].try_into().unwrap()) as usize,
-            unit.len()
+            connections.load(Ordering::SeqCst),
+            asked,
+            "VP9 asked the agent"
         );
+        let (header, unit) = out.split_first_chunk::<FRAME_HEADER_LEN>().unwrap();
+        assert_eq!(parse_frame_header(header).unwrap(), unit.len());
         let mut planes = Vec::new();
         let decoded = crate::decode::Decoder::vp9()
             .unwrap()

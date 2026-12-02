@@ -1010,10 +1010,22 @@ pub(crate) mod tests {
         )
     }
 
-    /// The encoder of a daemon set to an agent that is away: nothing
-    /// listens where it is said to be.
-    pub(crate) fn agent_away() -> Encoder {
-        Encoder::Remote(remote::Agent::new("127.0.0.1:1".to_owned(), KEY.to_vec()))
+    /// The encoder of a daemon set to an agent that opens no stream: a
+    /// listener on loopback that closes every connection it is made, and
+    /// how many it has been made, each counted before it is closed.
+    pub(crate) fn agent_hanging_up() -> (Encoder, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = connections.clone();
+        std::thread::spawn(move || {
+            for connection in listener.incoming() {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(connection);
+            }
+        });
+        let agent = remote::Agent::new(address, KEY.to_vec());
+        (Encoder::Remote(agent), connections)
     }
 
     /// The encoder of a daemon set to an agent that codes by `encoder`.
@@ -1057,8 +1069,11 @@ pub(crate) mod tests {
     /// one it would have.
     #[test]
     fn a_daemon_starts_with_its_agent_away_and_not_with_its_encoder_failing() {
-        // Nothing listens on the port for TCP's multiplexer, 1.
-        let away = remote::Agent::new("127.0.0.1:1".to_owned(), KEY.to_vec());
+        // A port of loopback's that was listened on and is no longer.
+        let was = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = was.local_addr().unwrap().to_string();
+        drop(was);
+        let away = remote::Agent::new(address, KEY.to_vec());
         assert!(matches!(
             Encoder::find(true, Some(away)),
             Ok(Encoder::Remote(_))
