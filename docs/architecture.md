@@ -415,7 +415,9 @@ u8[length]   one H.264 access unit, Annex B, or one VP9 frame, or the
 ```
 
 Successive rectangles are one stream, each frame coded against the ones before it, so a client decodes them
-all with one decoder, in order. The H.264's coding is the daemon's
+all with one decoder, in order; at `WLS4` they are three streams, one a plane,
+and a client decodes each plane's access units with a decoder of its own
+([below](#as-h264-at-444-in-three-planes)). The H.264's coding is the daemon's
 (`src/h264/`), the one the tiles picture's regions are coded by
 ([below](#the-tiles-encoding)): the host's hardware encoder through libva
 where the startup finds one, libx264 at its `superfast` preset, its motion
@@ -617,10 +619,9 @@ A client that lists `WLS4` beside the encoding is sent the picture at 4:4:4
 as three H.264 streams, one a plane: a colour sample for every pixel, as
 VP9's has, from an encoder that codes 4:2:0 and nothing else, which is what
 a GPU's H.264 encoder is, in streams every H.264 decoder takes, a
-browser's hardware one among them. No client lists it yet: zDesk's picker
-has no option for it, and until it has, the stream is reached by
-`video-sink --planes` and the tests
-([roadmap](roadmap.md#h264-at-444-in-three-planes)). A list that names
+browser's hardware one among them. zDesk lists it for its picker's
+*H.264 4:4:4 (alpha)*, and `video-sink --planes` reaches it too; what is
+left of it is on the [roadmap](roadmap.md#h264-at-444-in-three-planes). A list that names
 `WLS4` without the encoding asks for nothing by it, and one that changes
 the codec of a running stream starts it over at a keyframe, on a fresh
 walk, as with VP9.

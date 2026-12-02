@@ -76,9 +76,10 @@ pub(crate) struct Stream {
     rows: [Vec<u8>; PLANES],
     /// The planes hold a picture: one was read whole.
     filled: bool,
-    /// A frame has been made: the stream's first is a keyframe of every
-    /// plane, asked or not.
-    begun: bool,
+    /// The next frame is a keyframe of every plane, asked or not: none has
+    /// been sent yet, or a plane's encoder coded a frame that was not, which
+    /// its next would otherwise refer to.
+    keyframe_owed: bool,
 }
 
 impl Stream {
@@ -105,7 +106,7 @@ impl Stream {
             planes: [plane("Y")?, plane("U")?, plane("V")?],
             rows: Default::default(),
             filled: false,
-            begun: false,
+            keyframe_owed: true,
         })
     }
 
@@ -215,12 +216,14 @@ impl VideoStream for Stream {
         out: &mut Vec<u8>,
     ) -> Result<bool, CoderError> {
         let at = out.len();
+        // Whether a plane's encoder has coded a frame of this one.
+        let mut advanced = false;
         let coded: anyhow::Result<bool> = (|| {
             anyhow::ensure!(
                 self.filled,
                 "a stream was asked for a frame before any picture was read into it"
             );
-            let keyframe = keyframe || !self.begun;
+            let keyframe = keyframe || self.keyframe_owed;
             let quantizer = qp(quality);
             out.extend_from_slice(&planes_header([0; PLANES]));
             let mut lengths = [0; PLANES];
@@ -240,21 +243,25 @@ impl VideoStream for Stream {
                     .frame(keyframe, quantizer, out)
                     .with_context(|| format!("coding {name}"))?
                 {
+                    advanced = true;
                     *length = u32::try_from(out.len() - from)
                         .with_context(|| format!("a frame of {name} past any length"))?;
                 } else if luma || keyframe {
                     // No frame without Y's, and a keyframe is every plane's
                     // or nothing: what was coded of one is not sent, and the
-                    // next frame is asked for a keyframe again.
+                    // next frame is a keyframe again, whether asked or not.
                     return Ok(false);
                 }
             }
             out[at..at + PLANES_HEADER_LEN].copy_from_slice(&planes_header(lengths));
-            self.begun = true;
             Ok(true)
         })();
-        if !matches!(coded, Ok(true)) {
+        if matches!(coded, Ok(true)) {
+            self.keyframe_owed = false;
+        } else {
             out.truncate(at);
+            // A plane's encoder is past a frame the client never has.
+            self.keyframe_owed |= advanced;
         }
         coded.map_err(|e| format!("{e:#}").into())
     }
@@ -578,7 +585,7 @@ mod tests {
             assert_eq!(out, [0xEE]);
             assert!(!stream.encode(true, 90, &mut out).unwrap());
             assert_eq!(out, [0xEE]);
-            // Asked again each time, a keyframe: the stream has not begun.
+            // Asked again each time, a keyframe: none has been sent.
             assert!(asked.lock().unwrap().iter().all(|asked| asked.1));
         }
         let (mut stream, _) = faked(None);
@@ -603,6 +610,48 @@ mod tests {
             assert_eq!(stream.encode(false, 90, &mut out).unwrap(), coded.is_some());
             assert_eq!((!out.is_empty()).then(|| planes_of(&out)), coded);
         }
+    }
+
+    /// A keyframe asked midstream and not sent, its `Y` coded and its `U`
+    /// not, leaves the next frame a keyframe of every plane, though it is
+    /// not asked for one: `Y`'s next would refer to the one never sent.
+    #[test]
+    fn a_keyframe_not_sent_is_owed() {
+        let pixels = picture(pixel);
+        let (mut stream, _) = faked(None);
+        stream.read_bgrx(&pixels, W * 4, None).unwrap();
+        let mut out = Vec::new();
+        assert!(stream.encode(false, 90, &mut out).unwrap());
+        let asked = Asked::default();
+        let fake = |stream, dumb| {
+            Box::new(Fake {
+                stream,
+                asked: asked.clone(),
+                dumb,
+            })
+        };
+        for (n, plane) in stream.planes.iter_mut().enumerate() {
+            plane.backend = fake(n, None);
+        }
+        stream.planes[1].backend = fake(1, Some(1));
+        out.clear();
+        assert!(!stream.encode(true, 90, &mut out).unwrap());
+        assert!(out.is_empty());
+        stream.planes[1].backend = fake(1, None);
+        asked.lock().unwrap().clear();
+        assert!(stream.encode(false, 90, &mut out).unwrap());
+        assert_eq!(planes_of(&out), [true; 3]);
+        assert_eq!(
+            std::mem::take(&mut *asked.lock().unwrap())
+                .iter()
+                .map(|asked| (asked.0, asked.1))
+                .collect::<Vec<_>>(),
+            [(0, true), (1, true), (2, true)]
+        );
+        // Sent, it is owed no more.
+        out.clear();
+        assert!(stream.encode(false, 90, &mut out).unwrap());
+        assert!(asked.lock().unwrap().iter().all(|asked| !asked.1));
     }
 
     /// A frame before any picture is an error, and so is a picture of no
