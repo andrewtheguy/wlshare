@@ -474,9 +474,9 @@ fn connection(
             let theirs = read_places(&mut from, places.region().len() as u64)?;
             let Some(place) = places.take((width, height), &theirs, ENDING) else {
                 let why = format!(
-                    "no room for a {width}x{height} picture in the {} MiB of shared memory, \
+                    "no room for a {width}x{height} picture in the {} of shared memory, \
                      the other streams' pictures holding the rest: give the memory more room",
-                    places.region().len() >> 20
+                    places.region().size()
                 );
                 to.write_all(&failed(&why))?;
                 anyhow::bail!(why);

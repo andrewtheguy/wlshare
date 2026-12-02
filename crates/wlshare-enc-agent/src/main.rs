@@ -79,8 +79,8 @@ fn main() -> anyhow::Result<()> {
         Some(path) => {
             let region = shared::Region::open(path).context("the shared memory")?;
             info!(
-                "the daemon's pictures in {} MiB of memory shared with it, {}",
-                region.len() >> 20,
+                "the daemon's pictures in {} of memory shared with it, {}",
+                region.size(),
                 path.display()
             );
             Some(shared::Places::new(region))

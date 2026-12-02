@@ -520,7 +520,7 @@ fn noise(w: usize, h: usize, seed: u32) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1206,6 +1206,14 @@ mod tests {
     /// [`agent`], sent its pictures as they are, none packed.
     fn copying_agent(encoder: Encoder) -> Encoder {
         Encoder::Remote(remote::Agent::new(agent_at(encoder), KEY.to_vec()).copying())
+    }
+
+    /// The encoder of a daemon set to an agent that codes by libx264, the
+    /// two sharing `bytes` of memory for their pictures.
+    pub(crate) fn sharing_agent_of(bytes: u64) -> Encoder {
+        let (region, places) = shared_memory(bytes);
+        let address = agent_sharing_at(Some(places), Encoder::X264);
+        Encoder::Remote(remote::Agent::new(address, KEY.to_vec()).sharing(region))
     }
 
     /// [`agent`], the two sharing 16 MiB of memory for their pictures: a

@@ -193,8 +193,8 @@ fn enc_agent(
         let region = wlshare_core::agent::shared::Region::open(path)
             .context("the [enc_agent] table's shared memory")?;
         info!(
-            "the encoding agent's pictures in {} MiB of memory shared with it, {}",
-            region.len() >> 20,
+            "the encoding agent's pictures in {} of memory shared with it, {}",
+            region.size(),
             path.display()
         );
         lent = lent.sharing(region);

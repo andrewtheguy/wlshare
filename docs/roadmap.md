@@ -76,9 +76,15 @@ without shared memory alone. What holds it back is what comes back with it:
   picture is not touched.
 - **The row's byte.** Either a frame's flag says its rows are bare, a
   second format and a second reader at the agent, as 0.0.138 had; or each
-  row's byte is a piece of its own before the row, the one format kept, a
-  1920×1080 frame some 3,200 pieces where it is 1,600, which zero-copy
-  sends worse, so the saving is to be measured again before it is taken.
+  row's byte is a slice of its own before the row, the one format kept.
+  That second way trades one copy for another: a whole 1920×1080 frame is
+  then 3,242 slices of about 960 bytes each, where it is 3 today (the
+  frame's header, the rectangle's and the buffer) and was 4 in 0.0.138
+  (each plane whole), and a frame whose slices are under 16 KiB on average
+  is not sent zero-copy (`agent/zerocopy.rs`), so the kernel copies the
+  rows where the daemon no longer does. What that nets is to be measured;
+  zero-copy from the picture, which is what 0.0.138's saving was, means
+  the flag, and both formats.
 
 It is taken up if 3840×2160 over a guest's bridge without shared memory
 turns out to matter.

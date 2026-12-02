@@ -257,10 +257,12 @@ name = "wlshare"
 # ivshmem-plain device, whose memory the daemon maps here and the agent maps
 # as the file on the host behind it (its --shared-memory). The agent places
 # each stream's picture in it, and the daemon writes what changed there. A
-# stream the memory has no room for is refused, and if it is the desktop's
-# video stream its session ends (a tiles session's H.264 region is sent as
-# still tiles instead): give it room for the streams open at once, 64 MiB holding twenty 1920x1080 pictures
-# or five 3840x2160 ones. docs/enc-agent.md, "Shared memory with the guest",
+# stream the memory has no room for is refused, and its session ends where
+# it is the desktop's video stream or a tiles session's region for motion it
+# found (a region for a change all at once is sent as still tiles instead,
+# and one made smaller keeps the one it had): give it room for the streams
+# open at once, 64 MiB holding twenty 1920x1080 pictures or five 3840x2160
+# ones. docs/enc-agent.md, "Shared memory with the guest",
 # says how to set it up.
 # [enc_agent]
 # address = "192.168.1.20:5990"

@@ -130,6 +130,13 @@ impl Region {
         self.map.len()
     }
 
+    /// How large the region is, for a message: in MiB where it is whole
+    /// MiB, as a device's memory is, else in KiB or bytes, so that a file
+    /// short of a MiB is not said to be none.
+    pub fn size(&self) -> String {
+        size(self.len())
+    }
+
     /// Whether the region has no bytes, which an opened one always has.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -144,6 +151,17 @@ impl Region {
         );
         // SAFETY: inside the mapping, just held to it.
         unsafe { self.map.as_mut_ptr().add(at) }
+    }
+}
+
+/// `bytes` for a message: whole MiB, else whole KiB, else bytes.
+fn size(bytes: usize) -> String {
+    if bytes >= 1 << 20 && bytes.is_multiple_of(1 << 20) {
+        format!("{} MiB", bytes >> 20)
+    } else if bytes >= 1 << 10 && bytes.is_multiple_of(1 << 10) {
+        format!("{} KiB", bytes >> 10)
+    } else {
+        format!("{bytes} bytes")
     }
 }
 
@@ -538,6 +556,16 @@ pub(crate) mod tests {
         let place = places.take((64, 64), &[], Duration::from_secs(5)).unwrap();
         assert_eq!(place.at(), 0);
         letting_go.join().unwrap();
+    }
+
+    /// A region's size is said in the largest unit it is whole in, never
+    /// as none.
+    #[test]
+    fn a_size_is_said_in_whole_units() {
+        assert_eq!(size(64 << 20), "64 MiB");
+        assert_eq!(size(48 << 10), "48 KiB");
+        assert_eq!(size((1 << 20) + (4 << 10)), "1028 KiB");
+        assert_eq!(size(1000), "1000 bytes");
     }
 
     /// Places are given first fit, a page apart, none to two streams at

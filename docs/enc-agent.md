@@ -374,8 +374,10 @@ The memory is laid out by the agent, a picture a stream: about 3.1 MB a
 1920×1080 picture and 12.4 MB a 3840×2160 one. A stream it has no room for
 is refused: its pictures are never sent over the network in the memory's
 place. The whole desktop's video stream refused ends its session, as with
-an agent that is away; an H.264 region of a session's tiles refused is
-sent as still tiles instead, or keeps the region it had. A resized
+an agent that is away, and so does a tiles session's H.264 region opened
+for motion it found; a region opened for a change that comes all at once
+is sent as still tiles instead, and one made smaller keeps the region it
+had. A resized
 desktop's stream takes the place its old one lets go. So give it room for
 the streams that are open at once: 64 MiB holds twenty 1920×1080
 pictures or five 3840×2160 ones, plenty for a session or two.
@@ -520,7 +522,7 @@ daemon's:
 | daemon: `the daemon shares memory with this agent and the agent none with it` | wlshare has `shared_memory` and the agent no `SHARED_MEMORY`. |
 | daemon: `the two are not the same memory`, or `the two ends map other memory` | The guest's device and the agent's file are not the same memory: another file, or a guest started before the file was made. |
 | daemon: `Operation not permitted` mapping the device | The guest booted with Secure Boot on. |
-| daemon and agent: `no room for a 1920x1080 picture in the 64 MiB of shared memory` | The memory is full of other streams' pictures. A session whose video stream it is ends; one whose tiles' H.264 region it is sends those tiles as stills instead and goes on. A larger `size` makes room: see [Shared memory with the guest](#shared-memory-with-the-guest) for changing it. |
+| daemon and agent: `no room for a 1920x1080 picture in the 64 MiB of shared memory` | The memory is full of other streams' pictures. A session whose video stream it is ends, and so does one whose tiles' H.264 region for motion it found it is; a region for a change all at once is sent as still tiles instead, and one made smaller keeps the one it had. A larger `size` makes room: see [Shared memory with the guest](#shared-memory-with-the-guest) for changing it. |
 
 The agent's unit does not start again by itself after refusing its command
 line, which is what an unset or mistyped `LISTEN` or `ALLOW` is:

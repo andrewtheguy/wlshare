@@ -997,8 +997,10 @@ quantizer each was asked at.
   and a stream that would fit without such places waits up to a second for
   them. A stream the memory has no room for while they are held is
   refused, the agent saying why: the desktop's video stream ends its
-  session as with an agent away, and a tiles session's H.264 region is
-  sent as still tiles instead or keeps the one it had. Its pictures never cross the connection in the memory's place,
+  session as with an agent away, and so does a tiles session's H.264
+  region opened for motion its retune found; one opened for a change all at
+  once is sent as still tiles instead, and one made smaller keeps the one
+  it had. Its pictures never cross the connection in the memory's place,
   which keeps a daemon that shares memory to the one way of sending them,
   and the remedy is a larger memory, 64 MiB holding twenty 1920×1080
   pictures or five 3840×2160 ones. It is a second transport beside TCP and not one in its place:
