@@ -3,8 +3,8 @@
 Experimental. A wlshare daemon on a machine with no GPU codes its H.264 with
 libx264, on its processor. The encoding agent, `wlshare-enc-agent`, runs on
 another machine that has a hardware H.264 encoder and lends it to that
-daemon: the daemon sends it what changed of each picture, uncompressed
-unless it is [told to pack it](#compressing-the-pictures-on-a-lan), and is
+daemon: the daemon sends it what changed of each picture,
+[packed](#packed-pictures-over-the-network), or writes it into memory the two share, and is
 sent the coded frame back. It is for a wired link that is very fast, as a
 virtual machine has to the host it runs on.
 [`architecture.md`](https://github.com/andrewtheguy/wlshare/blob/main/docs/architecture.md#the-encoding-agent)
@@ -22,24 +22,23 @@ Two machines with a wired link between them that is very fast:
   setup from start to finish. A container is the same as a guest, and a
   guest or container beside it that has the host's GPU passed in does for
   the host. A QEMU guest can also share memory with the agent and not send
-  it the pictures at all:
+  it the pictures at all, which is what this setup is best with:
   [Shared memory with the guest](#shared-memory-with-the-guest).
-- **Two wired machines on a LAN**: faster than gigabit, 2.5 Gbit/s or more,
-  as the pictures are, or a gigabit one with wlshare
-  [compressing them](#compressing-the-pictures-on-a-lan).
+- **Two wired machines on a LAN**: gigabit or faster, the pictures
+  [packed](#packed-pictures-over-the-network) on their way.
 
 How fast depends on what moves. Only what changed of a picture is sent, so a
 still desktop sends nothing and a typed letter a few kilobytes; a video
 filling the screen is the whole picture every frame. At 1920×1080 that is
 3 MB a frame, about 750 Mbit/s at 30 frames a second, and at 3840×2160 four
-times that, 3 Gbit/s; compressed, about half of it at 1920×1080 and under
+times that, 3 Gbit/s; packed, about half of it at 1920×1080 and under
 two fifths at 3840×2160 where it packs as the video measured did. A link that cannot
 carry it has the frame rate fall, and a frame that takes five seconds ends
 the session.
 
 It is not for Wi-Fi, a link between sites, or the internet. The pictures
-cross the link in the clear, compressed or not: the key the two machines
-share proves each to the other and encrypts nothing.
+cross the link in the clear, packed or not: the key the two machines share
+proves each to the other and encrypts nothing.
 
 Two things to know before choosing it:
 
@@ -154,9 +153,9 @@ address = "192.168.1.20:5990"
 ```
 
 `hardware_h264` has to be on, which it is by default: with it off the table
-is not used. On a LAN, `compress = true` in the table sends the pictures
-packed, the video measured in half of the bytes or under:
-[Compressing the pictures on a LAN](#compressing-the-pictures-on-a-lan).
+is not used. The pictures are packed on their way unless `compress = false`
+says otherwise:
+[Packed pictures over the network](#packed-pictures-over-the-network).
 
 `address` is the agent's own address and the port it listens on, what its
 `LISTEN` says: with `LISTEN=0.0.0.0:5990`, an address of the agent's machine
@@ -177,17 +176,18 @@ hardware H.264: the agent at 192.168.1.20:5990, experimental
 or, with the agent not answering, a warning that says why, and that sessions
 needing H.264 fail until it does. The daemon starts either way.
 
-## Compressing the pictures on a LAN
+## Packed pictures over the network
 
-Between two machines on a LAN, the link is what a picture waits on, and
-wlshare can pack each one before it is sent. It is exact: the agent's
+Every picture wlshare sends the agent over the network is packed first,
+unless [turned off](#turning-it-off), since between two machines on a LAN
+the link is what a picture waits on. It is exact: the agent's
 encoder is handed the same picture, sample for sample, and codes the same
 stream. The video measured, a street driven down in daylight, is then
 about half of the bytes at 1920×1080 and under two fifths at 3840×2160, and a
 desktop a tenth to three tenths of what it sent, which was less to begin
 with:
 
-| The video measured, filling the screen, 30 frames a second | as it is | compressed |
+| The video measured, filling the screen, 30 frames a second | as it is | packed |
 | --- | --- | --- |
 | 1920×1080 | 750 Mbit/s | about 360 |
 | 3840×2160 | 3 Gbit/s | about 1120 |
@@ -227,7 +227,7 @@ a gigabit link has room for any video at 1920×1080 and not for one that
 fills a 3840×2160 screen at 30 frames a second, which wants a faster link. What is past a link is a video whose packed megabits a second are
 over what it carries, whatever its share of its bytes and its frames a
 second, and that one's frame rate falls as it would with nothing
-compressed. The agent's log, below, says what a stream's pictures packed
+packed. The agent's log, below, says what a stream's pictures packed
 to and in how many frames: the megabytes a frame, times 8 and the frames a
 second, are its megabits a second.
 
@@ -238,26 +238,44 @@ unpack it, by the processor: 1.7 ms and 2.2 on an Intel i5-8400T, 1.1 and
 of it for a scrolled page
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
 
-Turn it on in the daemon's `[enc_agent]` table, and restart the daemon:
+The agent's log says what a stream came to once it ends:
+
+```
+its stream ended after 510 frames: 1586.3 MB of pictures in, sent as 419.0 MB, and 32.5 MB of stream out, 6.0 ms a frame in the encoder
+```
+
+### Turning it off
+
+Packing is on by default because few links between two machines carry
+whole pictures sustained, and not only in bursts, sooner than they pack.
+Where you are sure yours does, turn it off, and the pictures are sent as
+they are:
 
 ```toml
 [enc_agent]
 address = "192.168.1.20:5990"
-compress = true
+compress = false
 ```
 
-The agent needs nothing set: it reads each picture as it was sent. Its log
-says what a stream came to once it ends:
-
-```
-its stream ended after 510 frames: 1586.3 MB of pictures in, 1586.3 MB of them packed into 419.0 MB, and 32.5 MB of stream out, 6.0 ms a frame in the encoder
-```
-
-Leave it off where the agent is on the host of wlshare's virtual machine,
-or in a container there: a whole picture crosses that link in about a
-millisecond, sooner than it packs, and the packing would only cost. With
-[shared memory](#shared-memory-with-the-guest) the pictures are not sent at
-all, and `compress` then touches only a stream the memory had no room for.
+The one measured is a virtual machine's bridge to the host it runs on, the
+agent there, with no shared memory: a whole picture crosses it in about a
+millisecond, and packing it cost about 3 ms of the host's processor a
+1920×1080 frame, net of what sending under half the bytes saves, and 12 ms
+a 3840×2160 one, where the frames were 7% fewer, on an Intel i5-8400T,
+against 0.0.138 sending the pictures straight from where they lie. Turned
+off, which copies each row once before sending it, it costs 0.6 ms more
+than 0.0.138 a 1920×1080 frame and 2.8 ms a 3840×2160 one, giving back
+about four fifths of packing's cost and three quarters, its frames 0.0.138's
+within 1%
+([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
+Sent as they are, a video filling a 1920×1080 screen is 750 Mbit/s at 30
+frames a second and one filling a 3840×2160 screen 3 Gbit/s, every second
+it plays: a link that cannot keep that up has the frame rate fall, so where
+in doubt leave it on. The agent takes either without being told. With
+`shared_memory` set the pictures do not cross the connection, only each
+frame's rectangles and the coded frame back, and `compress` does
+nothing: [Shared memory](#shared-memory-with-the-guest) is what that bridge
+wants most.
 
 ## A virtual machine and its host
 
@@ -315,6 +333,12 @@ is its `ALLOW`. Here the host is `192.168.1.20` on the bridge and the guest
 
 Both run the same release of wlshare, so upgrade the two together.
 
+The pictures are packed on their way, as everywhere. Where you are sure the
+bridge carries them sooner, add `compress = false` to the table
+([Turning it off](#turning-it-off)); where the guest can share memory with
+the host, the pictures are not sent at all
+([Shared memory with the guest](#shared-memory-with-the-guest)).
+
 If the bridge comes up after the agent starts, the agent cannot listen on
 its address yet and exits. systemd starts it again every five seconds, so
 it is listening shortly after the bridge is up, with nothing to do by hand.
@@ -348,8 +372,15 @@ memory is a file on the host. What it costs:
 
 The memory is laid out by the agent, a picture a stream: about 3.1 MB a
 1920×1080 picture and 12.4 MB a 3840×2160 one. A stream it has no room for
-is sent over the network as before, so 64 MiB is plenty for a session or
-two.
+is refused: its pictures are never sent over the network in the memory's
+place. The whole desktop's video stream refused ends its session, as with
+an agent that is away, and so does a tiles session's H.264 region opened
+for motion it found; a region opened for a change that comes all at once
+is sent as still tiles instead, and one made smaller keeps the region it
+had. A resized
+desktop's stream takes the place its old one lets go. So give it room for
+the streams that are open at once: 64 MiB holds twenty 1920×1080
+pictures or five 3840×2160 ones, plenty for a session or two.
 
 1. **On the host, the file.** It has to be readable and writable by the
    agent's account and no other, and to stay the same file while the agent
@@ -491,7 +522,7 @@ daemon's:
 | daemon: `the daemon shares memory with this agent and the agent none with it` | wlshare has `shared_memory` and the agent no `SHARED_MEMORY`. |
 | daemon: `the two are not the same memory`, or `the two ends map other memory` | The guest's device and the agent's file are not the same memory: another file, or a guest started before the file was made. |
 | daemon: `Operation not permitted` mapping the device | The guest booted with Secure Boot on. |
-| agent: `over the connection: no room for its picture in shared memory` | The memory is full of other streams' pictures: this stream's cross the network, which works, more slowly. A larger `size` makes room: see [Shared memory with the guest](#shared-memory-with-the-guest) for changing it. |
+| daemon and agent: `no room for a 1920x1080 picture in the 64 MiB of shared memory` | The memory is full of other streams' pictures. A session whose video stream it is ends, and so does one whose tiles' H.264 region for motion it found it is; a region for a change all at once is sent as still tiles instead, and one made smaller keeps the one it had. A larger `size` makes room: see [Shared memory with the guest](#shared-memory-with-the-guest) for changing it. |
 
 The agent's unit does not start again by itself after refusing its command
 line, which is what an unset or mistyped `LISTEN` or `ALLOW` is:

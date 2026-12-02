@@ -1106,9 +1106,9 @@ it in `results/shared-memory-direct-20261117/`.
 
 **Packed, for a LAN.** Between two machines on a LAN the link is what a
 frame waits on, a whole 1920×1080 picture being 25 ms of a gigabit link,
-and a daemon set to (`compress` in its `[enc_agent]` table) packs each
-picture's rows before they go
-([Packed, where the daemon is told to](architecture.md#the-encoding-agent)).
+and the daemon packs each picture's rows before they go, as it does
+whatever crosses the connection
+([Packed, whatever crosses the connection](architecture.md#the-encoding-agent)).
 What each sample's frames are as the link carries them, what they pack to,
 and what the daemon's packer and the agent's reader take over them, on one
 thread: 0.0.137's, which wrote 16 differences at a width, and 0.0.138's,
@@ -1219,33 +1219,128 @@ to two fifths more packing, and a scroll 3.8% of its bytes where this
 leaves 9.9%. The tools, the inputs' hashes and every round are the
 artifacts' `bench/agent-pack-20261201/`.
 
-A real stream to a real agent, 0.0.137's, its packages' binaries, and
-0.0.138's, built from its branch, in the same five minutes with the
-Kubernetes guests down: the daemon on testdesktop under a headless sway of
-its own, the video sample at 1920×1080 played full screen and looped, its
-agent on testdesktop2 (the UHD 630, the shader encoder), 20 s each way,
-twice, the versions by turns. The link between them is the guest's to its
-host's container, not a LAN: what the session shows is what crosses and
-what packing costs each side's processor, not what a link gains by it. Each
-run was 500–506 frames, the encoder's own time 8.1–8.2 ms a frame every
-way, and every stream decoded whole:
+A real stream to a real agent over the link where packing costs most: a
+guest's to its host's container, with no shared memory, as a guest or a
+container that cannot share it has, packing being on by default since
+this release. 0.0.138's, its packages' binaries, which sent the pictures as
+they are by default, straight from the picture's planes, and this
+release's, built from its branch, packing them and with `compress = false`
+copying each row once into the buffer it is sent from, a byte before it,
+the agent reading it straight into its picture, in the same six minutes
+with the Kubernetes guests down: the daemon on testdesktop under a headless
+sway of its own, the video sample played full screen and looped at
+1920×1080 and at 3840×2160, its agent on testdesktop2 (the UHD 630, the
+shader encoder), 20 s each, twice, the three by turns. Each process's
+processor is read from `/proc` around the session, and on the Proxmox host
+the guest's `vhost-net` thread, which moves its packets onto the bridge;
+every stream decoded whole:
 
-| | pictures sent, MB | crossed as, MB | daemon's process, s | agent's process, s |
-|---|---|---|---|---|
-| 0.0.137, as they are | 1558–1574 | 1558–1574 | 1.36–1.38 | 1.39–1.40 |
-| 0.0.137, packed | 1568–1571 | 689–691 | 2.34–2.35 | 2.64–2.66 |
-| 0.0.138, as they are | 1571–1577 | 1571–1577 | 1.44–1.45 | 1.40 |
-| 0.0.138, packed | 1568–1571 | 732–734 | 2.24–2.25 | 2.29 |
+| | frames in 20 s | daemon's process, ms a frame | agent's process | host's `vhost-net` | the three |
+|---|---|---|---|---|---|
+| 1920×1080, 0.0.138, as they are | 503–505 | 2.66–2.67 | 2.71–2.74 | 0.93 | 6.32–6.34 |
+| 1920×1080, packed | 503–505 | 4.43–4.44 | 4.41–4.44 | 0.50–0.51 | 9.34–9.39 |
+| 1920×1080, copied | 505–508 | 3.25–3.29 | 2.73–2.74 | 0.91 | 6.89–6.93 |
+| 3840×2160, 0.0.138, as they are | 374–375 | 9.25–9.41 | 11.97–12.06 | 3.56–3.57 | 24.87–24.96 |
+| 3840×2160, packed | 350 | 16.66–16.74 | 18.14 | 1.60–1.63 | 36.40–36.51 |
+| 3840×2160, copied | 369–372 | 11.79–11.99 | 11.49–11.77 | 3.82–4.63 | 27.58–27.91 |
 
-So 47% of the bytes under 0.0.138, 630 Mbit/s down to about 290 at the 25
-frames a second the session ran at, for about 1.6 ms more of the daemon's
-processor a frame and 1.8 ms of the agent's, where 0.0.137 left 44% of them
-for 1.9 ms and 2.5: under a fifth less of the daemon's and three tenths
-less of the agent's, for 6% more bytes. The two daemons are two builds, the
-package's and one made for this, which is the 0.07 s between their
-sessions as they are. Not measured: a LAN itself, and so how much
-sooner a frame is back over one.
+So packing costs that link about 3.0 ms of processor a 1920×1080 frame:
+1.8 more of the daemon's and 1.7 of the agent's, net of what their sockets
+save, of which `vhost-net` gives back 0.4, moving under half the bytes, and
+the frames as many. At 3840×2160 it is 11.6 ms a frame, 7.4 and 6.1 less
+2.0, and 7% fewer frames, 350 against 374–375: testdesktop's four vCPUs
+are short there, about two of them mpv's decoding the sample in software,
+and a frame is packed, sent and coded before the next is begun. Two
+windows the day before, 0.0.138 against packing alone, came to the same
+within 0.7 ms. Copied costs 0.6 ms a 1920×1080 frame more than 0.0.138 and
+2.8 ms a 3840×2160 one, all of it the daemon's copy: it gives back 2.5 of
+packing's 3.0 ms and 8.7 of its 11.6, and its frames are 0.0.138's within
+1%. The video packed to 47% of its bytes at 1920×1080 and 39% at
+3840×2160, and copied rows crossed as their pictures' bytes and 0.03%, by
+the agent's log. The whole host's busy time, read in the earlier windows,
+was within what its other guests move it by, a second a run either way.
+Not measured: a LAN itself, and so how much sooner a frame is back over
+one.
 
-The tools and logs are the artifacts' `bench/agent-pack-20261201/`,
-testdesktop's and the session's in its `results-testdesktop/`, and the
-studies before it `bench/agent-link-20261129/`.
+The session's scripts and figures are the artifacts'
+`bench/agent-copy-20261202/`, the earlier windows'
+`bench/agent-pack-always-20261202/`; the packer's tools and logs are
+`bench/agent-pack-20261201/`, testdesktop's in its `results-testdesktop/`,
+and the studies before it `bench/agent-link-20261129/`.
+
+### Lossless packing for a 4:4:4 agent link
+
+The agent's link carries NV12; a picture at 4:4:4 would carry its chroma
+whole, twice the luma's samples, and this is how they would be packed, no
+encoder behind them yet. Luma stays as it is. Each chroma plane is packed
+apart, predicted from the row above it smoothed: a sample less
+`avg(avg(above-left, above-right), above)`, where `avg` rounds up, which is
+`(UL + 2U + UR + 3) >> 2` and two `pavgb`, a row's ends taking the sample
+above for the neighbour they lack and a rectangle's first row predicted by
+its left as luma's is. A block is still 32 samples and a row still begins
+with its byte, the row above again or packed; but a block's header is a
+byte, not four bits: its width in the high four, and a bit for each of its
+four eights, set where that eight is written a bit narrower than the
+block. The reader adds each difference to what the row above it says, with
+nothing waiting on the sample to its left.
+
+The chroma of a played picture is a smooth surface that rounding dithers
+between two values, 133, 134, 133, 134: from the sample above, the
+differences are -1, 0 and 1 and every block two bits. The smoothed row
+rounded up sits on the upper of the two, leaving 0 and -1, one bit; and an
+eight that holds none of a block's few wider differences is written
+narrower, so that one in 32 no longer widens the other 24.
+
+Measured as 0.0.138's packer was, on lab1, one thread, its processor time,
+four rounds in turned order, without the session: the inputs the daemon's
+own conversion makes (BT.601 at studio swing), the video and window samples
+of DrivingPOV and of the explosions clip whole, the desktop's, and the six
+clips of 0.0.138's benchmark, 120 frames each through H.264 at 8 and 35
+Mbit/s and back and through RGB. U and V together, as a share of their
+bytes, and the milliseconds to pack and to read both planes of the
+DrivingPOV sample, under luma's predictor, the sample above, the row above
+smoothed, it with the narrower eights, and that with a block's choice of
+the gradient where the smoothed block is three bits or wider, said in the
+width's spare codes:
+
+| | DrivingPOV | its 3840×2160 | in a window | six clips | at 3840×2160 | `many` | pack / read, ms | at 3840×2160 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| the gradient | 35.2% | 30.9% | 36.3% | 24.2–29.2% | 25.3–27.9% | 8.8% | 1.48 / 1.94 | 5.92 / 7.75 |
+| the sample above | 33.4% | 27.2% | 35.8% | 22.4–32.0% | 23.7–29.9% | 10.2% | 1.46 / 1.55 | 5.77 / 6.17 |
+| the row above smoothed | 29.9% | 22.6% | 33.2% | 21.1–31.0% | 22.2–29.0% | 10.9% | 1.50 / 1.61 | 6.01 / 6.40 |
+| it, eights narrower | 25.3% | 18.8% | 28.5% | 17.0–26.8% | 18.1–25.0% | 10.9% | 2.03 / 1.51 | 7.84 / 6.02 |
+| and a block's choice | 24.1% | 18.3% | 26.5% | 16.5–23.1% | 17.7–22.0% | 8.6% | 3.20 / 2.37 | 10.51 / 8.70 |
+
+With luma as 0.0.138 packs it, 0.73 and 0.97 ms at 1920×1080 and 2.94 and
+3.89 at 3840×2160, the DrivingPOV sample is 2.16 MB a picture at 1920×1080
+and 6.62 MB at 3840×2160, 519 Mbit/s and 1.59 Gbit/s at 30 frames a
+second, and the clips 427–537 Mbit/s and 1.58–1.88 Gbit/s. The daemon packs
+a frame whole before it sends it (`frame()`), so its packing and its time
+on the wire add up; the agent reads the rows as they arrive, so its reading
+overlaps the wire, and adding all three, as here, is a serialized estimate,
+the most a frame takes, not measured as a stream. So added, at
+940 Mbit/s and at 2.31 Gbit/s, the smoothed row with the narrower eights
+is the quickest on 17 of the 18 video inputs and on 16, the half-black
+explosions at 3840×2160 the exception at both and Park Joy at 3840×2160 at
+the second, the sample above with the narrower eights by under 0.3%; over
+the 18 the sample above takes 7% and 3% longer, the gradient 10% and 7%.
+By the same serialized sum, the block's choice pays for its processor only
+below 114–637 Mbit/s and is left, the desktops it helps, `many` and stripes, ramps and noise at odd
+sizes (31% under the gradient where the smoothed row is 50%), being few
+bytes or none on a desktop. On the desktop's inputs every option is within
+0.2 ms of the others. The same narrower eights take 9–10% off luma under the
+gradient, 53.7% to 48.7% of the DrivingPOV sample's, for a third more
+packing, which is NV12's format as much as this one's and is left to it.
+
+zstd at level 1 behind the packed chroma takes the DrivingPOV sample to
+22.0% and 15.8%, for 1.63 ms more packing and 0.71 more reading at
+1920×1080 (0.79 in ruzstd-decompress, zDesk's decoder) and 5.05 and 2.09 at
+3840×2160: added up as above, serialized, 4% longer at 940 Mbit/s and 13% at 2.31
+Gbit/s. LZ4 behind it took a quarter of a point at most off a video's bytes
+and halved `many`'s chroma, 0.18 ms quicker a frame at 940 Mbit/s and none
+at 2.31 Gbit/s. Neither is taken.
+
+Not measured: the Proxmox guests, and a 4:4:4 stream to an agent, there
+being no encoder at 4:4:4 behind it. The tools, inputs and rounds are the
+artifacts' `bench/agent-pack-444-20261201/bench/`, and the studies it was
+chosen from the rest of that folder.

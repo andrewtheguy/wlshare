@@ -70,7 +70,8 @@
   extension, from `wlshare-proto`; the rest of the daemon writes none itself.
   The encoding agent's link is not RFB and no extension: its bytes are
   `wlshare-core`'s (`agent/link.rs`, and `agent/pack.rs` for a picture's
-  rows packed, where the daemon's `compress` says to), versioned by the
+  rows packed, or copied as they are where the daemon's `compress` is off,
+  wherever they cross the connection), versioned by the
   link's own `VERSION`, which any change to them bumps, both ends being one
   release of wlshare.
   Every encoder gets an independent decoder in its tests. The daemon's

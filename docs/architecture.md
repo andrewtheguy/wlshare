@@ -741,7 +741,7 @@ It is for two machines with a fast link of their own between them, and no
 others: a virtual machine or container with no GPU and the host it runs on,
 or a sibling of it there, that has the host's encoder, the pictures crossing
 a bridge inside one machine; or a machine wired to a LAN and another on it,
-the LAN faster than gigabit, or gigabit with the pictures packed. Everything
+gigabit or faster, the pictures packed. Everything
 below is built for that link and is wrong for any other: whole pictures, in
 the clear, to an agent that is told its daemon's address and serves that one
 daemon.
@@ -782,14 +782,25 @@ quantizer each was asked at.
   frame is the whole picture, a typed letter a few kilobytes, a frame that
   only refines no pixels at all. A video filling a 1920×1080 screen is the
   whole picture every frame, 3 MB, 93 MB a second at 30 frames: three
-  quarters of a gigabit link, so the two machines want a faster link between
-  them, or to be one host, or the pictures packed.
-- **Packed, where the daemon is told to** (`compress` in its `[enc_agent]`
-  table; `agent/pack.rs`). The link a virtual machine has to its host
-  carries a whole picture in a millisecond, and anything done to the
-  picture first costs more than sending it; a LAN is the other way about,
-  the link is what a frame waits on, and there the daemon packs each
-  rectangle's rows before they go. A compressor is the wrong tool for the
+  quarters of a gigabit link, so the rows are packed, or not sent at all
+  where the two share memory.
+- **Packed where it crosses the connection, unless set off**
+  (`agent/pack.rs`). On a LAN the link is what a frame waits on, and the
+  daemon packs each rectangle's rows before they go, by default: few links
+  between two machines are sure to carry whole pictures, sustained and not
+  in bursts, sooner than they pack. Where one is, as a virtual machine's
+  bridge to its own host is, `compress = false` has the daemon copy each
+  row as it is, a byte before it, in the same format, so the agent reads
+  either without being told: packing there costs about 3 ms of the host's
+  processor a 1920×1080 frame and 12 ms a 3840×2160 one, net of what
+  sending under half the bytes saves the two ends and the host's
+  `vhost-net` ([measured](video-performance.md#the-encoding-agents-link)
+  in a session over that link), and copying the rows 0.6 ms and 2.8 ms
+  more than 0.0.138's sending them from the planes. Where the
+  two share memory (below) no rows are sent, packed or not, only the
+  rectangles and the access unit back. Which links
+  carry the pictures sooner is the operator's to know, not the daemon's to
+  guess. A compressor is the wrong tool for the
   pictures that need it: LZ4 and zstd find what repeats, which is a
   desktop, and a desktop's frames are the small ones; a video's samples do
   not repeat, they are near their neighbours, and LZ4 leaves three quarters
@@ -825,10 +836,11 @@ quantizer each was asked at.
   to under 3.9 MB each, 31% of their bytes: the video measured is 38% and
   1120 Mbit/s, where the wire alone has time for 25 of its 30 frames a
   second and each is packed and coded in the same time, so fewer are made,
-  and a 3840×2160 screen a video fills wants a faster link. A frame says
-  whether its rows are packed, and the agent reads either, so nothing is
-  agreed and nothing set at the agent; a picture in shared memory is never
-  packed, not being sent. The coder is one source for every processor,
+  and a 3840×2160 screen a video fills wants a faster link. A stream's
+  rows cross packed or copied where its picture is not in shared memory,
+  and not at all where it is; nothing is agreed, each row saying which it
+  is, and nothing is set at the agent.
+  The coder is one source for every processor,
   compiled a second time for AVX2 and BMI2 on x86-64 and chosen at run
   time, which a test holds to the baseline's bytes, and a reader written
   from the format's words alone holds the packer to them.
@@ -838,12 +850,12 @@ quantizer each was asked at.
   daemon's proof, the coded picture's size and the length of the memory it
   shares with the agent, the agent's status, and where they share memory
   the places the daemon's streams hold there and where in it the agent put
-  the stream's picture, if anywhere, and then the daemon's mark there and
-  the agent's word on it; then for each frame the daemon's flags (a
-  keyframe, a refinement, rows that are packed), quantizer and rectangles,
-  each with its luma and chroma rows where the picture is not in shared
-  memory, as they are or packed (`agent/pack.rs`, which lays those bytes
-  out), and the agent's access unit. The version is the link's own, not the protocol version: both ends
+  the stream's picture, or why it has no room, and then the daemon's mark
+  there and the agent's word on it; then for each frame the daemon's flags
+  (a keyframe, a refinement), quantizer and rectangles, each with its luma
+  and chroma rows packed or copied where the picture is not in shared memory
+  (`agent/pack.rs`, which lays those bytes out), and the agent's access
+  unit. The version is the link's own, not the protocol version: both ends
   are wlshare, built from one release, and an end of another version is
   refused in the hello.
 - **No fallback.** A daemon set to an agent has no other H.264 encoder and
@@ -852,7 +864,8 @@ quantizer each was asked at.
   answer has its encoder tried as a local one is, and with an encoder that
   fails the trial the daemon does not start, as it does not on a host where
   nothing works. A stream that cannot be opened — the agent away, a key that
-  is not its own — or that fails a frame fails its encode as any coder's
+  is not its own, no room in the memory the two share — or that fails a
+  frame fails its encode as any coder's
   failure does, and the session with it, the log saying why; the next
   session tries the agent again. With `hardware_h264` off the table is not
   used, and its key not read; its address is held to a host and a port
@@ -907,20 +920,20 @@ quantizer each was asked at.
   this is for a name has one address, and an agent whose name has more —
   an IPv6 one, say, beside the IPv4 its allowlist was written for — is
   named by its address.
-- **From where they lie, zero-copy.** The daemon sends a picture's rows from
-  where they lie, with no copy of the picture gathered first, and a frame
-  whose slices are large (the whole picture, or rows the planes' whole
-  width) goes by `MSG_ZEROCOPY` (`agent/zerocopy.rs`): the kernel sends the
-  planes' own pages, pinned, rather than copying them into the socket, and
+- **Zero-copy.** The daemon sends a frame's packed rows from the stream's
+  buffer of them, and a frame whose slices are large (a large rectangle's
+  rows) goes by `MSG_ZEROCOPY` (`agent/zerocopy.rs`): the kernel sends the
+  buffer's own pages, pinned, rather than copying them into the socket, and
   the frame waits, within its time, for the kernel to say it is done with
-  them before the planes are written again, a frame that fails no less
-  ([measured](video-performance.md#the-encoding-agents-link)). A frame
+  them before the buffer is packed into again, a frame that fails no less
+  ([measured](video-performance.md#the-encoding-agents-link) when the rows
+  crossed as they were). A frame
   that fails returns its error in its time all the same: it resets its
   connection, which frees what TCP holds, and keeps the buffers the kernel
-  may still send from, the planes given copies of them, for a thread that
+  may still send from for a thread that
   frees them once the kernel has let go of what a network device still
   has; one the kernel never lets go of is never freed, so nothing of the
-  daemon's memory is sent once the planes are the caller's again. At most
+  daemon's memory is sent once it is the allocator's again. At most
   eight frames, the daemon's streams together, hold pages the kernel may
   still send, in flight or kept after a failure, and a frame past them is
   copied, so what failed frames keep is bounded however often they fail. A call
@@ -948,7 +961,7 @@ quantizer each was asked at.
   with other memory fail the stream with a word rather than code garbage; a
   daemon sharing memory with an agent that shares none fails the same way,
   and one that shares none with an agent that does sends its pictures over
-  the connection. The picture stays where it is from frame to frame, and
+  the connection, packed. The picture stays where it is from frame to frame, and
   the stream's planes at both ends are views of it: the daemon's, black as
   the stream opens as its own would be, are where it converts what changed
   of the desktop, straight from the framebuffer, and it sends the frame's
@@ -979,8 +992,18 @@ quantizer each was asked at.
   holds up no other stream, and the daemon refuses a place over one of its
   own. An agent that restarts holds
   none, its streams having ended with it, and a daemon that restarts none
-  either. A stream the memory has no room for while they are held has its
-  pictures cross the connection, as an agent sharing none has. It is a second transport beside TCP and not one in its place:
+  either. A place the agent holds and the daemon no longer names is a
+  stream ending, as the daemon's old one is when it opens a resized one,
+  and a stream that would fit without such places waits up to a second for
+  them. A stream the memory has no room for while they are held is
+  refused, the agent saying why: the desktop's video stream ends its
+  session as with an agent away, and so does a tiles session's H.264
+  region opened for motion its retune found; one opened for a change all at
+  once is sent as still tiles instead, and one made smaller keeps the one
+  it had. Its pictures never cross the connection in the memory's place,
+  which keeps a daemon that shares memory to the one way of sending them,
+  and the remedy is a larger memory, 64 MiB holding twenty 1920×1080
+  pictures or five 3840×2160 ones. It is a second transport beside TCP and not one in its place:
   the handshake, the frame's header and the access unit stay on the
   connection, and an agent anywhere but the guest's own host has only the
   connection. The pictures in the memory are past the key: whoever can open

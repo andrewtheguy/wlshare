@@ -705,6 +705,33 @@ struct Piece {
 }
 
 impl Session {
+    /// The video stream made again over a `width`×`height` desktop, its
+    /// first frame a keyframe. The old stream is ended before the new one is
+    /// asked for, so that an encoding agent's shared memory need hold only
+    /// the one picture.
+    fn restart_video(&mut self, width: u16, height: u16) -> anyhow::Result<()> {
+        self.video = None;
+        // Opening a VA-API device and an encoder on it blocks, as coding does.
+        let (h264, codec) = (&self.config.h264, self.video_codec);
+        let encoder = tokio::task::block_in_place(|| {
+            let mut coder: Box<dyn VideoCoder> = match codec {
+                VideoCodec::H264 => Box::new(h264.coder().with_context(|| {
+                    format!(
+                        "opening the H.264 encoder ({}) for the video stream",
+                        h264.name()
+                    )
+                })?),
+                // libvpx's, on any machine: nothing to open but the stream.
+                VideoCodec::Vp9 => Box::new(crate::vp9::Coder),
+            };
+            VideoEncoder::new(&mut *coder, width, height)
+                .with_context(|| format!("starting the video stream of a {width}x{height} desktop"))
+        })?;
+        self.video = Some(encoder);
+        self.keyframe_owed = true;
+        Ok(())
+    }
+
     /// A session on `desk` before its first SetEncodings: no encoding listed,
     /// the client holding a desktop of `known_size`.
     fn new(
@@ -1870,25 +1897,7 @@ impl Session {
                     break fb;
                 }
                 drop(fb);
-                // Opening a VA-API device and an encoder on it blocks, as coding does.
-                let (h264, codec) = (&self.config.h264, self.video_codec);
-                let encoder = tokio::task::block_in_place(|| {
-                    let mut coder: Box<dyn VideoCoder> = match codec {
-                        VideoCodec::H264 => Box::new(h264.coder().with_context(|| {
-                            format!(
-                                "opening the H.264 encoder ({}) for the video stream",
-                                h264.name()
-                            )
-                        })?),
-                        // libvpx's, on any machine: nothing to open but the stream.
-                        VideoCodec::Vp9 => Box::new(crate::vp9::Coder),
-                    };
-                    VideoEncoder::new(&mut *coder, width, height).with_context(|| {
-                        format!("starting the video stream of a {width}x{height} desktop")
-                    })
-                })?;
-                self.video = Some(encoder);
-                self.keyframe_owed = true;
+                self.restart_video(width, height)?;
             };
             if !fb.painted {
                 drop(fb);
@@ -2682,6 +2691,11 @@ mod pacing_tests {
     /// for continuous updates, its picture sent and its stills owed their
     /// refinement: a tick owed.
     fn ticking() -> Session {
+        ticking_with(Arc::new(crate::h264::Encoder::find(false, None).unwrap()))
+    }
+
+    /// [`ticking`], its H.264 coded by `h264`.
+    fn ticking_with(h264: Arc<crate::h264::Encoder>) -> Session {
         let (w, h) = (256u16, 128u16);
         let (commands, _rx) = calloop::channel::channel();
         let shared = Arc::new(Shared::new(
@@ -2695,7 +2709,6 @@ mod pacing_tests {
             commands,
             0,
         ));
-        let h264 = Arc::new(crate::h264::Encoder::find(false, None).unwrap());
         let config = SessionConfig {
             security: Security::default(),
             name: "test".into(),
@@ -2779,6 +2792,32 @@ mod pacing_tests {
         assert_eq!(session.settle_at(), Some(sent + SETTLE_AFTER));
         session.video.as_mut().unwrap().settled();
         assert_eq!(session.settle_at(), None);
+    }
+
+    /// A desktop resized back and forth, its H.264 coded by an encoding
+    /// agent whose shared memory has room for either of its pictures and
+    /// not both: the session's video stream is made again at each size, the
+    /// old one ended first, and codes the resized picture.
+    #[test]
+    fn a_resized_desktop_needs_room_in_shared_memory_for_one_picture() {
+        use wlshare_core::agent::shared::picture_bytes;
+        let (large, small) = ((256u16, 128u16), (192u16, 96u16));
+        let bytes = |(w, h): (u16, u16)| picture_bytes((usize::from(w), usize::from(h)));
+        let room = bytes(large);
+        assert!(room >= bytes(small) && room < bytes(large) + bytes(small));
+        let mut session = ticking_with(Arc::new(crate::h264::tests::sharing_agent_of(room as u64)));
+        session.use_tiles = false;
+        session.tiles = None;
+        session.use_video = true;
+        let mut out = Vec::new();
+        for (w, h) in [large, small, large, small] {
+            session.restart_video(w, h).unwrap();
+            let video = session.video.as_mut().unwrap();
+            assert_eq!(video.size(), (w, h));
+            let pixels = vec![0x55u8; usize::from(w) * usize::from(h) * 4];
+            video.read(&pixels, usize::from(w) * 4, None).unwrap();
+            assert!(video.encode(true, 40, &mut out).unwrap(), "{w}x{h}");
+        }
     }
 
     /// A client that says its cache of tiles is empty is sent the picture

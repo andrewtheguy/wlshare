@@ -1,5 +1,5 @@
-//! A picture's rows packed for the link, where the daemon is set to
-//! ([`crate::agent::client::Agent::packing`]): what a frame sends of its
+//! A picture's rows packed for the link, wherever they cross the connection
+//! and are not in memory the two ends share: what a frame sends of its
 //! picture in half of the bytes where it is the video measured at
 //! 1920×1080 and under two fifths at 3840×2160, and a tenth to three
 //! tenths where it is a desktop's, sample for sample as it was, for one to
@@ -21,10 +21,12 @@
 //!
 //! It is for a link the bytes are short on, a LAN: the video measured,
 //! filling a 1920×1080 screen, is 750 Mbit/s as it is and about 360 packed,
-//! and one whose samples are far from their prediction is as it was.
-//! Between a virtual machine and its host a whole picture crosses in a
-//! millisecond, and packing it would cost more than sending it, so it is
-//! off unless the daemon is told.
+//! and one whose samples are far from their prediction is as it was. On by
+//! default; where the link carries the samples sooner than they pack, as a
+//! virtual machine's bridge to its host does, the daemon is set to copy
+//! every row as it is ([`Packed::copying`]), the same format: a byte and
+//! the samples. Where the two share memory ([`crate::agent::shared`]),
+//! nothing is packed or sent.
 //!
 //! **Why this and not a compressor.** LZ4 and zstd find what repeats, which
 //! is most of a desktop and little of a video: a video's samples do not
@@ -41,11 +43,13 @@
 //! what both ends have.
 //!
 //! **The bytes.** A rectangle's rows are packed one at a time, its luma
-//! rows and then its chroma rows, as they cross unpacked. A row that is the
+//! rows and then its chroma rows, half as many. A row that is the
 //! one above it, sample for sample, is one byte, 1, and nothing after: a
 //! page's margins, a window's flat ground and the lines between a
 //! terminal's, which neither end then takes a difference of. A rectangle's
-//! first row is never that. Any other row is a byte of 0 and then is:
+//! first row is never that. A row copied is a byte of 2 and its samples as
+//! they are, which is every row where the daemon is set to copy and none
+//! where it packs. Any other row is a byte of 0 and then is:
 //!
 //! - **Predicted.** Each sample less the one to its left, and, below the
 //!   rectangle's first row, less the one above and plus the one above-left:
@@ -104,6 +108,9 @@ const PACKED: u8 = 0;
 
 /// A row's only byte where it is the row above again.
 const AGAIN: u8 = 1;
+
+/// A row's first byte where its samples follow as they are.
+const COPIED: u8 = 2;
 
 /// How many blocks a row of `width` samples is.
 fn blocks(width: usize) -> usize {
@@ -520,9 +527,20 @@ pub struct Packed {
     len: usize,
     /// A row's differences, in whole blocks.
     scratch: Vec<u8>,
+    /// Whether every row is copied as it is, none packed.
+    copies: bool,
 }
 
 impl Packed {
+    /// A buffer whose rows are all copied as they are, a byte before each:
+    /// for a link that carries the samples sooner than they pack.
+    pub fn copying() -> Self {
+        Self {
+            copies: true,
+            ..Self::default()
+        }
+    }
+
     /// Nothing packed: the next frame's rectangles from the start.
     pub fn clear(&mut self) {
         self.len = 0;
@@ -546,6 +564,17 @@ impl Packed {
                 self.bytes.resize(room, 0);
             }
             let out = &mut self.bytes[self.len..room];
+            if self.copies {
+                let mut at = 0;
+                for row in rows {
+                    out[at] = COPIED;
+                    out[at + 1..][..span.w]
+                        .copy_from_slice(&plane[row * stride + span.x..][..span.w]);
+                    at += 1 + span.w;
+                }
+                self.len += at;
+                continue;
+            }
             #[cfg(target_arch = "x86_64")]
             if wide() {
                 // SAFETY: the processor has AVX2 and BMI2.
@@ -634,6 +663,11 @@ impl Unpacker {
                 let into = &mut at[span.x..span.x + width];
                 match (first[0], up) {
                     (PACKED, _) => {}
+                    (COPIED, _) => {
+                        from.read_exact(into).context("reading a copied row")?;
+                        read += width;
+                        continue;
+                    }
                     (AGAIN, Some(up)) => {
                         into.copy_from_slice(up);
                         continue;
@@ -774,6 +808,12 @@ mod tests {
                     }
                     continue;
                 }
+                if first == 2 {
+                    plane[row * stride + span.x..][..span.w]
+                        .copy_from_slice(&bytes[at..at + span.w]);
+                    at += span.w;
+                    continue;
+                }
                 assert_eq!(first, 0);
                 let count = span.w.div_ceil(32);
                 let widths = &bytes[at..at + count.div_ceil(2)];
@@ -870,12 +910,21 @@ mod tests {
     /// even and odd sides, as wide as their planes' stride and not, and
     /// rectangles that are the whole of one, its short last column and row,
     /// and two samples a side; and a rectangle packed after another starts
-    /// where that one ended.
+    /// where that one ended. So do rows copied as they are, a byte and the
+    /// samples each.
     #[test]
     fn what_is_packed_comes_back() {
-        for (width, height) in [(149, 89), (128, 70), (16, 2), (2, 2), (1920, 64), (333, 35)] {
+        for ((width, height), copying) in
+            [(149, 89), (128, 70), (16, 2), (2, 2), (1920, 64), (333, 35)]
+                .into_iter()
+                .flat_map(|size| [(size, false), (size, true)])
+        {
             let planes = picture(width, height, u32::from(width) * 31 + u32::from(height));
-            let mut packed = Packed::default();
+            let mut packed = if copying {
+                Packed::copying()
+            } else {
+                Packed::default()
+            };
             let mut unpacker = Unpacker::default();
             for span in spans(planes.coded) {
                 let before = packed.bytes().len();
@@ -883,6 +932,11 @@ mod tests {
                 assert_eq!(range.start, before);
                 assert_eq!(range.end, packed.bytes().len());
                 let bytes = &packed.bytes()[range];
+                if copying {
+                    let rows: usize = span.plane_rows().iter().map(Range::len).sum();
+                    assert_eq!(bytes.len(), rows * (1 + span.w));
+                    assert!(bytes.iter().step_by(1 + span.w).all(|&b| b == COPIED));
+                }
                 for naive in [false, true] {
                     // Over a picture that is another everywhere.
                     let mut back = picture(width, height, 99);
@@ -897,7 +951,7 @@ mod tests {
                     assert_eq!(read, bytes.len());
                     assert!(
                         rows_of(&span, &back) == rows_of(&span, &planes),
-                        "{width}x{height}, {span:?}, naive {naive}: another picture came back"
+                        "{width}x{height}, {span:?}, copying {copying}, naive {naive}: another picture came back"
                     );
                 }
             }
@@ -1025,7 +1079,7 @@ mod tests {
             Unpacker::default().read_rows(&span, &mut from, &mut Planes::new(80, 2))
         };
         assert_eq!(read(&good).unwrap(), good.len());
-        for (first, said) in [(2, "which no row does"), (1, "it has none")] {
+        for (first, said) in [(3, "which no row does"), (1, "it has none")] {
             let mut bad = good.clone();
             bad[0] = first;
             let why = format!("{:#}", read(&bad).unwrap_err());

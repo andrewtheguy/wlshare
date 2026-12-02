@@ -1,28 +1,28 @@
 //! The daemon's pictures sent to its agent by `MSG_ZEROCOPY`: the kernel
-//! sends the planes' own pages, pinned, rather than copying them into the
-//! socket's buffers first, and says on the socket's error queue when it is
-//! done with them. Nothing on the link changes: it is the daemon's way of
-//! handing its bytes to the kernel, and the agent reads them as it reads any.
+//! sends the pages of a stream's packed rows, pinned, rather than copying
+//! them into the socket's buffers first, and says on the socket's error
+//! queue when it is done with them. Nothing on the link changes: it is the
+//! daemon's way of handing its bytes to the kernel, and the agent reads them
+//! as it reads any.
 //!
-//! On the link it is for, a virtual machine to its host's container, it
-//! takes most of the sending processor's time off a picture, and a frame
-//! takes as long as it did: measured in `docs/video-performance.md`, *The
-//! encoding agent's link*.
+//! Measured when the rows crossed as they were, from a virtual machine to
+//! its host's container, it took most of the sending processor's time off a
+//! picture, and a frame took as long as it did: `docs/video-performance.md`,
+//! *The encoding agent's link*.
 //!
 //! What it holds to:
 //!
-//! - **The planes are not written until the kernel is done with them.** A
+//! - **The rows are not packed again until the kernel is done with them.** A
 //!   frame's pages may still be in a queue of the network's when the agent's
 //!   access unit is back, so a frame waits for the kernel's word on every
 //!   call that sent zero-copy ([`ZeroCopy::settle`]) before it returns and
-//!   the planes are read into again, within the frame's time.
+//!   the next frame's rows are packed over them, within the frame's time.
 //! - **A frame that fails leaves its pages to an owner of their own.** A
 //!   frame that fails mid-send, or whose access unit is not back in its
-//!   time, has pages the kernel may still send, and the caller is then free
-//!   to write the planes or let them go, their memory the allocator's to give
-//!   to anything. So the stream resets its connection, which frees every
-//!   packet TCP holds, keeps the buffers those pages are of, the planes given
-//!   copies of them in their place, and hands them to a thread that frees
+//!   time, has pages the kernel may still send, and the stream may then be
+//!   dropped, its buffers the allocator's to give to anything. So
+//!   the stream resets its connection, which frees every packet TCP holds,
+//!   keeps the buffers those pages are of, and hands them to a thread that frees
 //!   them once the kernel says it is done with what the network device has
 //!   yet to send or drop ([`ZeroCopy::abandon`]). The frame returns its error
 //!   in its time, and nothing of the daemon's memory is sent after: a buffer
@@ -35,8 +35,8 @@
 //!   buffers, sockets and threads, is bounded however often they fail.
 //! - **Small writes are copied.** Pinning pages and the kernel's word cost
 //!   more than copying a few kilobytes, so a frame goes zero-copy only where
-//!   its slices are [`LEAST`] long on average: the whole picture, or rows
-//!   the planes' whole width, and not a window's rows one at a time.
+//!   its slices are [`LEAST`] long on average: a large rectangle's packed
+//!   rows, and not a typed letter's.
 //! - **Where the kernel copies anyway, the daemon copies.** On loopback, or
 //!   an interface that cannot gather pages, the kernel copies what it was
 //!   given and says so; the stream then sends by copying from then on, which

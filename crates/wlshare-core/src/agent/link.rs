@@ -39,21 +39,22 @@
 //! ([`crate::agent::shared`]); the agent answers with a status byte, [`OK`]
 //! or [`FAILED`] and why (a `u16` length and that many bytes of UTF-8), its
 //! encoder open after [`OK`]. Where the daemon shares memory, it then sends
-//! the places its streams hold in it ([`places`]), and the agent a `u64`:
-//! where in that memory the stream's picture is, clear of them, or
-//! [`SOCKET`] for none, the pictures then crossing the connection. Where it
-//! is in the memory, the daemon writes [`MARK`] random bytes where the
-//! picture starts and sends the same bytes, and the agent answers [`OK`] if
-//! its memory has them there, or [`FAILED`]: the two ends map other memory.
+//! the places its streams hold in it ([`places`]), and the agent [`OK`] and
+//! a `u64`, where in that memory the stream's picture is, clear of them, or
+//! [`FAILED`] and why where the memory has no room for it: a stream's
+//! pictures are in the memory where the two ends share it and cross the
+//! connection where they share none, never one for the other. The daemon
+//! then writes [`MARK`] random bytes where the picture starts and sends the
+//! same bytes, and the agent answers [`OK`] if its memory has them there, or
+//! [`FAILED`]: the two ends map other memory.
 //!
 //! Then a frame at a time. The daemon: [`FRAME`], a flags byte ([`KEYFRAME`],
-//! [`REFINE`], [`PACKED`]), the quantizer, a `u32` count of rectangles, and
-//! each rectangle as its `x`, `y`, width and height, each `u16` and even,
-//! and, where the picture is not in shared memory, its luma rows and then
-//! its chroma rows, half as many, each row the rectangle's width in bytes,
-//! or, in a frame that is [`PACKED`], each row packed
-//! ([`crate::agent::pack`]); in shared memory the rows are in the picture
-//! already. The agent: [`OK`], a `u32` length and the access unit;
+//! [`REFINE`]), the quantizer, a `u32` count of rectangles, and each
+//! rectangle as its `x`, `y`, width and height, each `u16` and even, and,
+//! where the picture is not in shared memory, its luma rows and then its
+//! chroma rows, half as many, each row packed or, where the daemon is set
+//! to copy them, copied as it is, a byte before it ([`crate::agent::pack`]);
+//! in shared memory the rows are in the picture already. The agent: [`OK`], a `u32` length and the access unit;
 //! [`NONE`] where its encoder made no frame; or [`FAILED`] and why, after
 //! which the connection is closed. The daemon closes the connection to end
 //! the stream.
@@ -63,17 +64,18 @@
 //! down: a stream's first frame is the whole picture, a typed letter a few
 //! kilobytes, and a frame that only refines no pixels at all. A video filling
 //! the screen is the whole picture every frame, 3 MB at 1920×1080: 93 MB a
-//! second at 30 frames, three quarters of a gigabit link. A daemon set to
-//! pack them ([`crate::agent::pack`]) sends the video measured in a quarter
-//! of that, and one of noise over the whole range in no less, the samples
-//! the same, which is for a LAN and not for the link a virtual machine has
-//! to its host, where a picture crosses sooner than it packs. Where the two
-//! ends share memory ([`crate::agent::shared`]), the rows are written there
-//! and the rectangles alone are sent.
+//! second at 30 frames, three quarters of a gigabit link. Over the
+//! connection the rows are packed ([`crate::agent::pack`]), the video
+//! measured in about half of that and one of noise over the whole range in
+//! no less, the samples the same, unless the daemon is set to copy them as
+//! they are for a link that carries them sooner than they pack. Where the two ends share memory
+//! ([`crate::agent::shared`]), as a virtual machine and its host can, the
+//! rows are written there and the rectangles alone are sent.
 //!
-//! **No fallback.** An agent that is away, refuses the key or fails a frame
-//! fails the stream as any coder's failure does, and the session with it: a
-//! daemon set to an agent has no other H.264 encoder.
+//! **No fallback.** An agent that is away, refuses the key, has no room for
+//! the picture in the memory the two share or fails a frame fails the stream
+//! as any coder's failure does, and the session with it: a daemon set to an
+//! agent has no other H.264 encoder.
 //!
 //! **How long.** A handshake is done within [`HANDSHAKE_WITHIN`] and a frame
 //! within [`FRAME_WITHIN`], first byte to last, however the other end spaces
@@ -92,8 +94,6 @@ use hmac::{Hmac, KeyInit as _};
 use rand::Rng as _;
 use sha2::Sha256;
 
-use crate::h264::Planes;
-
 pub use hmac::Mac;
 
 /// What every hello starts with.
@@ -101,7 +101,7 @@ const MAGIC: [u8; 4] = *b"WLEA";
 
 /// The link's version, which both ends must share: any change to its bytes
 /// is another.
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 6;
 
 /// A hello's random.
 pub const NONCE: usize = 32;
@@ -112,10 +112,6 @@ pub const PROOF: usize = 32;
 /// The random the daemon writes where a stream's picture starts in shared
 /// memory, for the agent to look for there.
 pub const MARK: usize = 32;
-
-/// Where a stream's picture is in the memory the agent and the daemon share,
-/// as the agent says it is none: the pictures cross the connection.
-pub const SOCKET: u64 = u64::MAX;
 
 /// A hello: the magic, the version and the random.
 pub const HELLO: usize = MAGIC.len() + 2 + NONCE;
@@ -160,9 +156,6 @@ pub const KEYFRAME: u8 = 1;
 /// A frame's flag: the encoder is to look at every macroblock again
 /// ([`crate::h264::Planes::refine`]).
 pub const REFINE: u8 = 2;
-/// A frame's flag: its rectangles' rows are packed
-/// ([`crate::agent::pack`]).
-pub const PACKED: u8 = 4;
 
 /// The agent's status: done, and for a frame, the access unit follows.
 pub const OK: u8 = 0;
@@ -487,10 +480,13 @@ pub fn failed(why: &str) -> Vec<u8> {
 /// The agent's answer to a stream's request it has opened an encoder for.
 pub const OPENED: [u8; 1] = [OK];
 
-/// The agent's answer to the daemon's places: where in shared memory the
-/// stream's picture is, or none.
-pub fn placed(at: Option<u64>) -> [u8; 8] {
-    at.unwrap_or(SOCKET).to_be_bytes()
+/// The agent's answer to the daemon's places, where it has room: where in
+/// shared memory the stream's picture is. Where it has none it answers
+/// [`failed`].
+pub fn placed(at: u64) -> [u8; 9] {
+    let mut placed = [OK; 9];
+    placed[1..].copy_from_slice(&at.to_be_bytes());
+    placed
 }
 
 /// The agent's answer to the daemon's mark, found where the stream's picture
@@ -512,12 +508,17 @@ pub fn read_opened(from: &mut impl Read) -> anyhow::Result<()> {
 }
 
 /// Read the agent's answer to the daemon's places: where in shared memory
-/// the stream's picture is, or `None`.
-pub fn read_placed(from: &mut impl Read) -> anyhow::Result<Option<u64>> {
+/// the stream's picture is, and its reason as the error where it has no
+/// room for it.
+pub fn read_placed(from: &mut impl Read) -> anyhow::Result<u64> {
+    anyhow::ensure!(
+        read_status(from)?,
+        "it answered {NONE}, a frame's status and none of a place's"
+    );
     let mut at = [0; 8];
     from.read_exact(&mut at)
         .context("reading where its picture is")?;
-    Ok(Some(u64::from_be_bytes(at)).filter(|at| *at != SOCKET))
+    Ok(u64::from_be_bytes(at))
 }
 
 /// Read the agent's answer to the daemon's mark: its reason as the error
@@ -561,8 +562,6 @@ pub struct Frame {
     pub keyframe: bool,
     /// The encoder is to look at every macroblock again.
     pub refine: bool,
-    /// The rectangles' rows are packed.
-    pub packed: bool,
     /// The quantizer, H.264's 0 to 51.
     pub qp: u8,
     /// How many rectangles follow.
@@ -572,9 +571,7 @@ pub struct Frame {
 impl Frame {
     /// The frame's head.
     pub fn header(&self) -> [u8; FRAME_HEAD] {
-        let flags = if self.keyframe { KEYFRAME } else { 0 }
-            | if self.refine { REFINE } else { 0 }
-            | if self.packed { PACKED } else { 0 };
+        let flags = if self.keyframe { KEYFRAME } else { 0 } | if self.refine { REFINE } else { 0 };
         let [a, b, c, d] = self.spans.to_be_bytes();
         [FRAME, flags, self.qp, a, b, c, d]
     }
@@ -590,7 +587,6 @@ impl Frame {
         Ok(Self {
             keyframe: flags & KEYFRAME != 0,
             refine: flags & REFINE != 0,
-            packed: flags & PACKED != 0,
             qp,
             spans: u32::from_be_bytes(spans),
         })
@@ -663,36 +659,6 @@ impl Span {
     /// link after its header: the luma's, then the chroma's, half as many.
     pub(crate) fn plane_rows(&self) -> [Range<usize>; 2] {
         [self.y..self.y + self.h, self.y / 2..(self.y + self.h) / 2]
-    }
-
-    /// The rectangle's rows as the daemon sends them, each the rectangle's
-    /// width of bytes, added to `to` from where they lie in `planes`. A
-    /// rectangle the planes' whole stride across is one run of each plane.
-    pub fn rows<'a>(&self, planes: &'a Planes, to: &mut Vec<IoSlice<'a>>) {
-        let stride = planes.stride;
-        for (plane, rows) in [&planes.y, &planes.uv].into_iter().zip(self.plane_rows()) {
-            if self.w == stride {
-                to.push(IoSlice::new(&plane[rows.start * stride..rows.end * stride]));
-            } else {
-                to.extend(rows.map(|row| IoSlice::new(&plane[row * stride + self.x..][..self.w])));
-            }
-        }
-    }
-
-    /// Read the rectangle's rows into where they lie in `planes`, whose
-    /// picture the rectangle was held to ([`Self::read`]).
-    pub fn read_rows(&self, from: &mut impl Read, planes: &mut Planes) -> anyhow::Result<()> {
-        let stride = planes.stride;
-        for (plane, rows) in [&mut planes.y, &mut planes.uv]
-            .into_iter()
-            .zip(self.plane_rows())
-        {
-            for row in rows {
-                from.read_exact(&mut plane[row * stride + self.x..][..self.w])
-                    .context("reading a rectangle's rows")?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -771,7 +737,6 @@ mod tests {
         let frame = Frame {
             keyframe: true,
             refine: false,
-            packed: false,
             qp: 28,
             spans: 0x0102_0304,
         };
@@ -779,20 +744,18 @@ mod tests {
         let refining = Frame {
             keyframe: false,
             refine: true,
-            packed: false,
             qp: 51,
             spans: 0,
         };
         assert_eq!(refining.header(), [FRAME, REFINE, 51, 0, 0, 0, 0]);
-        let packed = Frame {
+        let both = Frame {
             keyframe: true,
-            refine: false,
-            packed: true,
+            refine: true,
             qp: 0,
             spans: 1,
         };
-        assert_eq!(packed.header(), [FRAME, KEYFRAME | PACKED, 0, 0, 0, 0, 1]);
-        for frame in [frame, refining, packed] {
+        assert_eq!(both.header(), [FRAME, KEYFRAME | REFINE, 0, 0, 0, 0, 1]);
+        for frame in [frame, refining, both] {
             let header = frame.header();
             assert_eq!(Frame::read(header[0], &mut &header[1..]).unwrap(), frame);
         }
@@ -812,13 +775,19 @@ mod tests {
         assert!(coded(&[OK, 0, 0]).is_err());
 
         assert_eq!((OPENED, SEEN, NO_FRAME), ([OK], [OK], [NONE]));
-        assert_eq!(placed(Some(0x1000)), [0, 0, 0, 0, 0, 0, 0x10, 0]);
-        assert_eq!(placed(None), [0xff; 8]);
+        assert_eq!(placed(0x1000), [OK, 0, 0, 0, 0, 0, 0, 0x10, 0]);
         let at = |answer: &[u8]| read_placed(&mut &answer[..]);
-        assert_eq!(at(&placed(Some(0x1000))).unwrap(), Some(0x1000));
-        assert_eq!(at(&placed(Some(0))).unwrap(), Some(0));
-        assert_eq!(at(&placed(None)).unwrap(), None);
-        assert!(at(&[0, 0]).is_err());
+        assert_eq!(at(&placed(0x1000)).unwrap(), 0x1000);
+        assert_eq!(at(&placed(0)).unwrap(), 0);
+        let why = at(&failed("no room")).unwrap_err().to_string();
+        assert_eq!(why, "no room");
+        assert!(
+            at(&NO_FRAME)
+                .unwrap_err()
+                .to_string()
+                .contains("a frame's status")
+        );
+        assert!(at(&[OK, 0, 0]).is_err());
         let read = |answer: &[u8]| read_opened(&mut &answer[..]);
         read(&OPENED).unwrap();
         let why = read(&failed("no encoder")).unwrap_err().to_string();
@@ -828,75 +797,6 @@ mod tests {
         read_seen(&mut &SEEN[..]).unwrap();
         let why = read_seen(&mut &failed("not this memory")[..]).unwrap_err();
         assert_eq!(why.to_string(), "not this memory");
-    }
-
-    /// A rectangle's rows cross the link as its luma rows and then its
-    /// chroma rows, half as many, each its own width of the plane's row, and
-    /// are read into the same samples of another picture's planes and no
-    /// others.
-    #[test]
-    fn a_rectangles_rows_are_its_luma_and_then_its_chroma() {
-        let mut planes = Planes::new(100, 70);
-        let stride = planes.stride;
-        for (at, sample) in planes.y.iter_mut().enumerate() {
-            *sample = (at % 251) as u8;
-        }
-        for (at, sample) in planes.uv.iter_mut().enumerate() {
-            *sample = (at % 241) as u8;
-        }
-        let span = Span {
-            x: 16,
-            y: 32,
-            w: 36,
-            h: 4,
-        };
-        let mut slices = Vec::new();
-        span.rows(&planes, &mut slices);
-        let sent = slices.iter().flat_map(|s| s.iter().copied());
-        let sent: Vec<u8> = sent.collect();
-        let row = |plane: &[u8], row: usize| plane[row * stride + 16..][..36].to_vec();
-        let by_hand = [
-            row(&planes.y, 32),
-            row(&planes.y, 33),
-            row(&planes.y, 34),
-            row(&planes.y, 35),
-            row(&planes.uv, 16),
-            row(&planes.uv, 17),
-        ]
-        .concat();
-        assert_eq!(sent, by_hand);
-
-        let mut read = Planes::new(100, 70);
-        let mut expected = Planes::new(100, 70);
-        for at in 32..36 {
-            expected.y[at * stride + 16..][..36].copy_from_slice(&row(&planes.y, at));
-        }
-        for at in 16..18 {
-            expected.uv[at * stride + 16..][..36].copy_from_slice(&row(&planes.uv, at));
-        }
-        span.read_rows(&mut &sent[..], &mut read).unwrap();
-        assert!(read.y == expected.y && read.uv == expected.uv);
-        let short = &sent[..sent.len() - 1];
-        assert!(span.read_rows(&mut &short[..], &mut read).is_err());
-
-        // A rectangle the whole stride across is one run of each plane, of
-        // the same bytes.
-        let mut wide = Planes::new(64, 32);
-        wide.y
-            .iter_mut()
-            .enumerate()
-            .for_each(|(at, s)| *s = at as u8);
-        let span = Span {
-            x: 0,
-            y: 16,
-            w: 64,
-            h: 16,
-        };
-        let mut slices = Vec::new();
-        span.rows(&wide, &mut slices);
-        assert_eq!(slices.len(), 2);
-        assert_eq!(&*slices[0], &wide.y[16 * 64..32 * 64]);
-        assert_eq!(&*slices[1], &wide.uv[8 * 64..16 * 64]);
     }
 
     /// A proof is its key's, its role's and its connection's: none passes

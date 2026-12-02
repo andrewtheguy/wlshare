@@ -40,8 +40,12 @@
 //! the region's, and a stream is placed where neither holds one, the daemon
 //! naming its own as it asks ([`Region::held`]). An agent that restarts
 //! holds none, its streams having ended with it, and a daemon that restarts
-//! none either. A stream the region has no room for, while the places are
-//! held, has its pictures cross the socket.
+//! none either. A place the agent holds and the daemon no longer names is
+//! a stream ending, its connection closed and its thread not yet done, as
+//! the daemon's old stream is when it opens a resized one: a stream that
+//! would fit without such places waits a moment for them ([`Places::take`]).
+//! A stream the region has no room for, while the places are held, is
+//! refused.
 //!
 //! **The file's permissions are its access control.** Whoever can open the
 //! file in the agent's machine, or the device's resource in the guest, reads
@@ -50,7 +54,8 @@
 
 use std::ops::Range;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 
@@ -125,6 +130,13 @@ impl Region {
         self.map.len()
     }
 
+    /// How large the region is, for a message: in MiB where it is whole
+    /// MiB, as a device's memory is, else in KiB or bytes, so that a file
+    /// short of a MiB is not said to be none.
+    pub fn size(&self) -> String {
+        size(self.len())
+    }
+
     /// Whether the region has no bytes, which an opened one always has.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -139,6 +151,17 @@ impl Region {
         );
         // SAFETY: inside the mapping, just held to it.
         unsafe { self.map.as_mut_ptr().add(at) }
+    }
+}
+
+/// `bytes` for a message: whole MiB, else whole KiB, else bytes.
+fn size(bytes: usize) -> String {
+    if bytes >= 1 << 20 && bytes.is_multiple_of(1 << 20) {
+        format!("{} MiB", bytes >> 20)
+    } else if bytes >= 1 << 10 && bytes.is_multiple_of(1 << 10) {
+        format!("{} KiB", bytes >> 10)
+    } else {
+        format!("{bytes} bytes")
     }
 }
 
@@ -305,6 +328,21 @@ pub struct Places {
     region: Arc<Region>,
     /// The bytes of the region held, in no order.
     held: Mutex<Vec<Range<usize>>>,
+    /// Told whenever a place is let go.
+    released: Condvar,
+}
+
+/// Where `bytes` fit first in a region of `len` bytes clear of `taken`.
+fn first_fit(bytes: usize, mut taken: Vec<Range<usize>>, len: usize) -> Option<usize> {
+    taken.sort_by_key(|range| range.start);
+    let mut at: usize = 0;
+    for range in &taken {
+        if range.start >= at.saturating_add(bytes) {
+            break;
+        }
+        at = at.max(range.end);
+    }
+    (at.saturating_add(bytes) <= len).then_some(at)
 }
 
 impl Places {
@@ -313,6 +351,7 @@ impl Places {
         Arc::new(Self {
             region,
             held: Mutex::default(),
+            released: Condvar::new(),
         })
     }
 
@@ -322,30 +361,43 @@ impl Places {
     }
 
     /// A place for a `width`×`height` picture, the first free one that fits
-    /// clear of the places the daemon says it holds (`theirs`); none while
-    /// the region has no room for one.
-    pub fn take(self: &Arc<Self>, size: (usize, usize), theirs: &[Range<u64>]) -> Option<Place> {
+    /// clear of the places the daemon says it holds (`theirs`) and the
+    /// agent's own; none while the region has no room for one. Where it
+    /// would fit clear of the daemon's alone, the agent's others being
+    /// streams the daemon has let go and that are ending, it waits for them
+    /// up to `within`.
+    pub fn take(
+        self: &Arc<Self>,
+        size: (usize, usize),
+        theirs: &[Range<u64>],
+        within: Duration,
+    ) -> Option<Place> {
         let bytes = picture_bytes(size);
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut taken: Vec<Range<usize>> = theirs
+        let theirs: Vec<Range<usize>> = theirs
             .iter()
             .map(|range| {
                 let clamp = |at: u64| usize::try_from(at).unwrap_or(usize::MAX);
                 clamp(range.start)..clamp(range.end)
             })
-            .chain(held.iter().cloned())
             .collect();
-        taken.sort_by_key(|range| range.start);
-        let mut at: usize = 0;
-        for range in &taken {
-            if range.start >= at.saturating_add(bytes) {
-                break;
+        let len = self.region.len();
+        let until = Instant::now() + within;
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = loop {
+            let taken = theirs.iter().chain(held.iter()).cloned().collect();
+            if let Some(at) = first_fit(bytes, taken, len) {
+                break at;
             }
-            at = at.max(range.end);
-        }
-        if at.saturating_add(bytes) > self.region.len() {
-            return None;
-        }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() || first_fit(bytes, theirs.clone(), len).is_none() {
+                return None;
+            }
+            held = self
+                .released
+                .wait_timeout(held, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        };
         held.push(at..at + bytes);
         Some(Place {
             places: self.clone(),
@@ -370,6 +422,7 @@ impl Drop for Place {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|range| *range != self.range);
+        self.places.released.notify_all();
     }
 }
 
@@ -475,6 +528,46 @@ pub(crate) mod tests {
         }
     }
 
+    /// A place the agent holds and the daemon does not name is waited for,
+    /// as a stream's ending is, and is taken once let go; one the daemon
+    /// names is not, and the region with it full is no room at once.
+    #[test]
+    fn an_ending_streams_place_is_waited_for() {
+        let bytes = picture_bytes((64, 64));
+        let file = Scratch::new("ending", bytes as u64);
+        let places = Places::new(Region::open(&file.0).unwrap());
+        let ending = places.take((64, 64), &[], Duration::ZERO).unwrap();
+        let whole = 0..bytes as u64;
+        let named = std::slice::from_ref(&whole);
+        let began = Instant::now();
+        assert!(
+            places
+                .take((64, 64), named, Duration::from_secs(5))
+                .is_none()
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "a held place was waited for"
+        );
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(ending);
+        });
+        let place = places.take((64, 64), &[], Duration::from_secs(5)).unwrap();
+        assert_eq!(place.at(), 0);
+        letting_go.join().unwrap();
+    }
+
+    /// A region's size is said in the largest unit it is whole in, never
+    /// as none.
+    #[test]
+    fn a_size_is_said_in_whole_units() {
+        assert_eq!(size(64 << 20), "64 MiB");
+        assert_eq!(size(48 << 10), "48 KiB");
+        assert_eq!(size((1 << 20) + (4 << 10)), "1028 KiB");
+        assert_eq!(size(1000), "1000 bytes");
+    }
+
     /// Places are given first fit, a page apart, none to two streams at
     /// once, and every one again once its stream lets it go.
     #[test]
@@ -483,25 +576,31 @@ pub(crate) mod tests {
         assert_eq!(bytes % ALIGN, 0);
         let file = Scratch::new("places", (bytes * 3) as u64);
         let places = Places::new(Region::open(&file.0).unwrap());
-        let first = places.take((1920, 1080), &[]).unwrap();
-        let second = places.take((1920, 1080), &[]).unwrap();
-        let third = places.take((1920, 1080), &[]).unwrap();
+        let first = places.take((1920, 1080), &[], Duration::ZERO).unwrap();
+        let second = places.take((1920, 1080), &[], Duration::ZERO).unwrap();
+        let third = places.take((1920, 1080), &[], Duration::ZERO).unwrap();
         assert_eq!(
             [first.at(), second.at(), third.at()],
             [0, bytes as u64, 2 * bytes as u64]
         );
-        assert!(places.take((64, 64), &[]).is_none(), "the region is full");
+        assert!(
+            places.take((64, 64), &[], Duration::ZERO).is_none(),
+            "the region is full"
+        );
         drop(second);
         // A small one where the middle one was, and no large one beside it.
-        let small = places.take((64, 64), &[]).unwrap();
+        let small = places.take((64, 64), &[], Duration::ZERO).unwrap();
         assert_eq!(small.at(), bytes as u64);
-        assert!(places.take((1920, 1080), &[]).is_none());
+        assert!(places.take((1920, 1080), &[], Duration::ZERO).is_none());
         // Held for as long as its planes are.
         let planes = third.planes();
-        assert!(places.take((1920, 1080), &[]).is_none());
+        assert!(places.take((1920, 1080), &[], Duration::ZERO).is_none());
         drop(planes);
-        assert!(places.take((1920, 1080), &[]).is_some());
-        assert!(places.take((3840, 2160), &[]).is_none(), "past the region");
+        assert!(places.take((1920, 1080), &[], Duration::ZERO).is_some());
+        assert!(
+            places.take((3840, 2160), &[], Duration::ZERO).is_none(),
+            "past the region"
+        );
         drop(first);
     }
 
@@ -517,8 +616,8 @@ pub(crate) mod tests {
             Region::open(&file.0).unwrap(),
             Places::new(Region::open(&file.0).unwrap()),
         );
-        let first = agent.take(size, &[]).unwrap();
-        let place = agent.take(size, &[]).unwrap();
+        let first = agent.take(size, &[], Duration::ZERO).unwrap();
+        let place = agent.take(size, &[], Duration::ZERO).unwrap();
         let mut picture = Picture::new(daemon, place.at(), size).unwrap();
         let mark = [0xC3; MARK];
         assert!(!place.holds(&mark));
@@ -552,7 +651,7 @@ pub(crate) mod tests {
         );
         drop(seen);
         assert!(
-            agent.take(size, &[]).is_some(),
+            agent.take(size, &[], Duration::ZERO).is_some(),
             "the daemon's planes hold the place"
         );
         drop(written);
@@ -571,17 +670,17 @@ pub(crate) mod tests {
             Places::new(Region::open(&file.0).unwrap()),
         );
         let theirs = [0..bytes as u64, 2 * bytes as u64..3 * bytes as u64];
-        let place = agent.take(size, &theirs).unwrap();
+        let place = agent.take(size, &theirs, Duration::ZERO).unwrap();
         assert_eq!(place.at(), bytes as u64);
         assert!(
             agent
-                .take(size, &theirs[..1])
+                .take(size, &theirs[..1], Duration::ZERO)
                 .is_some_and(|other| other.at() == 2 * bytes as u64)
         );
-        assert!(agent.take(size, &theirs).is_none());
+        assert!(agent.take(size, &theirs, Duration::ZERO).is_none());
         // Past the region, or bigger than it: clear of it all the same.
         let everything = 0..u64::MAX;
-        assert!(agent.take(size, &[everything]).is_none());
+        assert!(agent.take(size, &[everything], Duration::ZERO).is_none());
 
         assert!(daemon.held().is_empty());
         let first = 0..bytes as u64;

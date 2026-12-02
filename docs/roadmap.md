@@ -24,6 +24,71 @@ text's colour, which 4:2:0 halves.
   progressive tiles' processor
   ([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)).
 
+## 4:4:4 through the encoding agent
+
+The encoding agent codes H.264 at 4:2:0 alone, and its link carries NV12
+([The encoding agent](architecture.md#the-encoding-agent)); a client that asks
+for VP9 at 4:4:4 (zDesk's *VP9 4:4:4 (alpha)*, `WLS9`) is coded by libvpx in
+the daemon, the agent or none. The path is decided and measured, not built:
+
+- **The client's choice, no key of its own.** Where an agent is configured, a
+  stream at 4:4:4 is opened on it as one at 4:2:0 is, at the codec the client
+  asked for; no setting says which, and the agent is then its only encoder,
+  with no fallback, as it is for H.264.
+- **The picture at 4:4:4 on the link.** Three whole planes, in shared memory
+  where the two share it and over the connection where they do not; a change
+  to the link's bytes, `VERSION` with it.
+- **Packed as measured** where it crosses the connection, as a picture not
+  in shared memory is unless `compress` is off, which copies its rows as
+  they are: luma as NV12's is, each
+  chroma plane predicted from the row above it smoothed, a block's header a
+  byte with a bit for each eight written a bit narrower; no LZ4 or zstd
+  behind it ([Lossless packing for a 4:4:4 agent link](video-performance.md#lossless-packing-for-a-444-agent-link)).
+- **VP9 by libvpx on the agent first**, as a proof of the path: the agent then
+  links libvpx beside libva, which is more than it links now, and is said so
+  where its linking is. A hardware encoder at 4:4:4 takes its place in a
+  release after (HEVC 4:4:4, above, being the one there is), on the same link.
+
+## The encoding agent's rows, uncompressed
+
+With `compress = false` and no shared memory, the daemon copies each row of
+what changed into the stream's buffer, a byte before it, and sends it from
+there, the same format and the same buffer as packed rows
+([The encoding agent](architecture.md#the-encoding-agent)). Over a guest's
+bridge to its host that copy costs 0.6 ms of processor a 1920×1080 frame
+more than 0.0.138's sending the rows from the picture itself, and 2.8 ms a
+3840×2160 one, all of it the daemon's
+([measured](video-performance.md#the-encoding-agents-link)).
+
+### Under consideration
+
+#### Rows sent from the picture
+
+The rows handed to the kernel where they lie in the picture, zero-copy, as
+0.0.138 sent them: the 0.6 ms and the 2.8 ms back, about 2% of a core at
+1920×1080 and 30 frames a second and 8% at 3840×2160, for `compress = false`
+without shared memory alone. What holds it back is what comes back with it:
+
+- **A failed frame's picture.** The kernel may still be reading the rows
+  when a frame fails by its time or its connection, so the stream's planes
+  go to a release thread until the kernel says it is done and the stream
+  is given fresh ones, black, where today the buffer is handed over and the
+  picture is not touched.
+- **The row's byte.** Either a frame's flag says its rows are bare, a
+  second format and a second reader at the agent, as 0.0.138 had; or each
+  row's byte is a slice of its own before the row, the one format kept.
+  That second way trades one copy for another: a whole 1920×1080 frame is
+  then 3,242 slices of about 960 bytes each, where it is 3 today (the
+  frame's header, the rectangle's and the buffer) and was 4 in 0.0.138
+  (each plane whole), and a frame whose slices are under 16 KiB on average
+  is not sent zero-copy (`agent/zerocopy.rs`), so the kernel copies the
+  rows where the daemon no longer does. What that nets is to be measured;
+  zero-copy from the picture, which is what 0.0.138's saving was, means
+  the flag, and both formats.
+
+It is taken up if 3840×2160 over a guest's bridge without shared memory
+turns out to matter.
+
 ## A drag from one display onto the other
 
 On *All Displays* each display is a connection of its own, with a pointer of

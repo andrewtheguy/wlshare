@@ -140,14 +140,13 @@ pub struct EncAgent {
     /// the pictures cross the connection.
     pub shared_memory: Option<PathBuf>,
     /// Whether the pictures that cross the connection are packed first
-    /// (`wlshare_core::agent::pack`): a quarter of the bytes of the video
-    /// measured, and how far another packs is its own, sample for sample,
-    /// for a millisecond and a half of this end's processor a
-    /// 1920×1080 picture and two of the agent's. For a LAN, where the link
-    /// is what holds a picture up; off, as it is unless set, between a
-    /// virtual machine and its host, where the packing would take longer
-    /// than the link does.
-    #[serde(default)]
+    /// (`wlshare_core::agent::pack`), exactly: the video measured in half
+    /// of its bytes at 1920×1080, for one to two milliseconds of this
+    /// end's processor a picture and a little more of the agent's. On
+    /// unless set off; off copies them as they are, for a link that is
+    /// sure to carry them, sustained, sooner than they pack. Nothing with
+    /// `shared_memory`, whose pictures do not cross.
+    #[serde(default = "default_true")]
     pub compress: bool,
 }
 
@@ -346,10 +345,10 @@ mod tests {
         c.validate().unwrap();
         let agent = c.enc_agent.as_ref().unwrap();
         assert_eq!(agent.address, "gpu.lan:5990");
-        assert!(!agent.compress, "pictures are packed only where it is said");
-        let packing: Config =
-            toml::from_str("[enc_agent]\naddress = \"gpu.lan:5990\"\ncompress = true").unwrap();
-        assert!(packing.enc_agent.unwrap().compress);
+        assert!(agent.compress, "pictures are packed unless it is said");
+        let copying: Config =
+            toml::from_str("[enc_agent]\naddress = \"gpu.lan:5990\"\ncompress = false").unwrap();
+        assert!(!copying.enc_agent.unwrap().compress);
         assert_eq!(
             agent.key_file(Path::new("/etc/x/config.toml")),
             PathBuf::from("/etc/x/enc_agent.key")
