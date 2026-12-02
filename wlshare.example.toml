@@ -227,10 +227,12 @@ name = "wlshare"
 # 1920x1080 video and 3 Gbit/s at 3840x2160, every second it plays. Turn it
 # off only where you are sure the link keeps that up, not just in bursts, and
 # sooner than the pictures pack: a virtual machine's bridge to the host it
-# runs on, the agent there, saves about 3 ms of the host's processor a
-# 1920x1080 frame so. Where in doubt leave it on. Better still there, share
-# memory with the agent, below, and nothing is packed or sent; compress then
-# does nothing.
+# runs on, the agent there, where packing cost about 3 ms of the host's
+# processor a 1920x1080 frame against 0.0.138 sending the pictures as they
+# are (off, this release copies each row once first, which was not
+# measured). Where in doubt leave it on. Better still there, share memory with
+# the agent, below, and the pictures are not sent, only the frames' rectangles
+# and the coded frames back; compress then does nothing.
 #
 # The agent is then the only H.264 encoder: there is no fallback. wlshare
 # starts without it and says so, and a session that needs H.264 while the
@@ -256,8 +258,9 @@ name = "wlshare"
 # ivshmem-plain device, whose memory the daemon maps here and the agent maps
 # as the file on the host behind it (its --shared-memory). The agent places
 # each stream's picture in it, and the daemon writes what changed there. A
-# stream the memory has no room for is refused, and its session ends: give it
-# room for the streams open at once, 64 MiB holding twenty 1920x1080 pictures
+# stream the memory has no room for is refused, and if it is the desktop's
+# video stream its session ends (a tiles session's H.264 region is sent as
+# still tiles instead): give it room for the streams open at once, 64 MiB holding twenty 1920x1080 pictures
 # or five 3840x2160 ones. docs/enc-agent.md, "Shared memory with the guest",
 # says how to set it up.
 # [enc_agent]

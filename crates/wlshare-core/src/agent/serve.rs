@@ -67,6 +67,12 @@ const UNPROVED: usize = 32;
 /// which stands for a while and is not to be spun on or fill the log.
 const ACCEPT_AGAIN: Duration = Duration::from_secs(1);
 
+/// How long a stream waits for the places of streams the daemon has let go
+/// and whose threads are ending, as its old one is when it opens a resized
+/// one ([`crate::agent::shared::Places::take`]): such a thread is done once
+/// it reads its connection's end, well inside this.
+const ENDING: Duration = Duration::from_secs(1);
+
 /// How much of a picture is read from the connection at a time.
 const READ_AHEAD: usize = 256 * 1024;
 
@@ -466,7 +472,7 @@ fn connection(
         None => None,
         Some(places) => {
             let theirs = read_places(&mut from, places.region().len() as u64)?;
-            let Some(place) = places.take((width, height), &theirs) else {
+            let Some(place) = places.take((width, height), &theirs, ENDING) else {
                 let why = format!(
                     "no room for a {width}x{height} picture in the {} MiB of shared memory, \
                      the other streams' pictures holding the rest: give the memory more room",
@@ -1407,7 +1413,7 @@ mod tests {
     /// A stream the shared memory has no room for, its places held, is
     /// refused, told why, and its pictures never cross the connection in
     /// place of the memory; and the place a stream held is another's once it
-    /// ends.
+    /// ends, the next stream opened right after waiting for its thread.
     #[test]
     fn a_stream_with_no_room_is_refused() {
         let size = (64, 64);
@@ -1415,18 +1421,37 @@ mod tests {
         let agent = Agent::new(agent_sharing(Some(places)), KEY.to_vec()).sharing(region);
         let first = Stream::open(&agent, size).unwrap();
         assert!(first.shares());
+        let began = std::time::Instant::now();
         let why = format!("{:#}", Stream::open(&agent, size).err().unwrap());
         assert!(why.contains("no room for a 64x64 picture"), "{why}");
         assert!(why.contains("give the memory more room"), "{why}");
+        assert!(
+            began.elapsed() < ENDING,
+            "a stream the daemon still holds was waited for"
+        );
         drop(first);
-        // Its thread ends as the connection does, a moment after.
-        let began = std::time::Instant::now();
-        while Stream::open(&agent, size).is_err() {
+        assert!(Stream::open(&agent, size).unwrap().shares());
+    }
+
+    /// A desktop resized back and forth, in memory with room for either of
+    /// its pictures and not both: each stream opened as the one before it
+    /// is dropped, a frame coded on each.
+    #[test]
+    fn a_resized_stream_takes_the_place_its_old_one_let_go() {
+        let (large, small) = ((1920, 1080), (1280, 720));
+        let bytes = picture_bytes(large);
+        assert!(bytes < picture_bytes(large) + picture_bytes(small));
+        let (_file, region, places) = shared("resize", bytes);
+        let agent = Agent::new(agent_sharing(Some(places)), KEY.to_vec()).sharing(region);
+        for size in [large, small, large, small] {
+            let mut stream = Stream::open(&agent, size).unwrap();
+            assert!(stream.shares());
+            let mut planes = stream.planes(size.0 as u16, size.1 as u16);
             assert!(
-                began.elapsed() < Duration::from_secs(5),
-                "the place is still held"
+                stream
+                    .frame(&mut planes, true, 30, &mut Vec::new())
+                    .unwrap()
             );
-            std::thread::sleep(Duration::from_millis(10));
         }
     }
 

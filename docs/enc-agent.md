@@ -261,13 +261,17 @@ The one measured is a virtual machine's bridge to the host it runs on, the
 agent there, with no shared memory: a whole picture crosses it in about a
 millisecond, and packing it cost about 3 ms of the host's processor a
 1920×1080 frame, net of what sending under half the bytes saves, and 12 ms
-a 3840×2160 one, where the frames were 8% fewer, on an Intel i5-8400T
+a 3840×2160 one, where the frames were 8% fewer, on an Intel i5-8400T,
+against 0.0.138 sending the pictures straight from where they lie
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
+Turned off, this release copies each row once before sending it, which
+was not measured: it saves most of that, not all.
 Sent as they are, a video filling a 1920×1080 screen is 750 Mbit/s at 30
 frames a second and one filling a 3840×2160 screen 3 Gbit/s, every second
 it plays: a link that cannot keep that up has the frame rate fall, so where
 in doubt leave it on. The agent takes either without being told. With
-`shared_memory` set nothing crosses the connection, and `compress` does
+`shared_memory` set the pictures do not cross the connection, only each
+frame's rectangles and the coded frame back, and `compress` does
 nothing: [Shared memory](#shared-memory-with-the-guest) is what that bridge
 wants most.
 
@@ -330,7 +334,7 @@ Both run the same release of wlshare, so upgrade the two together.
 The pictures are packed on their way, as everywhere. Where you are sure the
 bridge carries them sooner, add `compress = false` to the table
 ([Turning it off](#turning-it-off)); where the guest can share memory with
-the host, nothing is sent at all
+the host, the pictures are not sent at all
 ([Shared memory with the guest](#shared-memory-with-the-guest)).
 
 If the bridge comes up after the agent starts, the agent cannot listen on
@@ -366,9 +370,12 @@ memory is a file on the host. What it costs:
 
 The memory is laid out by the agent, a picture a stream: about 3.1 MB a
 1920×1080 picture and 12.4 MB a 3840×2160 one. A stream it has no room for
-is refused and its session ends, as with an agent that is away: its
-pictures are never sent over the network in the memory's place. So give it
-room for the streams that are open at once: 64 MiB holds twenty 1920×1080
+is refused: its pictures are never sent over the network in the memory's
+place. The whole desktop's video stream refused ends its session, as with
+an agent that is away; an H.264 region of a session's tiles refused is
+sent as still tiles instead, or keeps the region it had. A resized
+desktop's stream takes the place its old one lets go. So give it room for
+the streams that are open at once: 64 MiB holds twenty 1920×1080
 pictures or five 3840×2160 ones, plenty for a session or two.
 
 1. **On the host, the file.** It has to be readable and writable by the
@@ -511,7 +518,7 @@ daemon's:
 | daemon: `the daemon shares memory with this agent and the agent none with it` | wlshare has `shared_memory` and the agent no `SHARED_MEMORY`. |
 | daemon: `the two are not the same memory`, or `the two ends map other memory` | The guest's device and the agent's file are not the same memory: another file, or a guest started before the file was made. |
 | daemon: `Operation not permitted` mapping the device | The guest booted with Secure Boot on. |
-| daemon and agent: `no room for a 1920x1080 picture in the 64 MiB of shared memory` | The memory is full of other streams' pictures, and the session that asked for one more ends. A larger `size` makes room: see [Shared memory with the guest](#shared-memory-with-the-guest) for changing it. |
+| daemon and agent: `no room for a 1920x1080 picture in the 64 MiB of shared memory` | The memory is full of other streams' pictures. A session whose video stream it is ends; one whose tiles' H.264 region it is sends those tiles as stills instead and goes on. A larger `size` makes room: see [Shared memory with the guest](#shared-memory-with-the-guest) for changing it. |
 
 The agent's unit does not start again by itself after refusing its command
 line, which is what an unset or mistyped `LISTEN` or `ALLOW` is:

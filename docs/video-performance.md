@@ -1305,16 +1305,18 @@ width's spare codes:
 With luma as 0.0.138 packs it, 0.73 and 0.97 ms at 1920×1080 and 2.94 and
 3.89 at 3840×2160, the DrivingPOV sample is 2.16 MB a picture at 1920×1080
 and 6.62 MB at 3840×2160, 519 Mbit/s and 1.59 Gbit/s at 30 frames a
-second, and the clips 427–537 Mbit/s and 1.58–1.88 Gbit/s. The daemon packs,
-sends and reads back a frame one step after another (`frame()`), so a
-frame's packing, its time on the wire and its reading add up: so added, at
+second, and the clips 427–537 Mbit/s and 1.58–1.88 Gbit/s. The daemon packs
+a frame whole before it sends it (`frame()`), so its packing and its time
+on the wire add up; the agent reads the rows as they arrive, so its reading
+overlaps the wire, and adding all three, as here, is a serialized estimate,
+the most a frame takes, not measured as a stream. So added, at
 940 Mbit/s and at 2.31 Gbit/s, the smoothed row with the narrower eights
 is the quickest on 17 of the 18 video inputs and on 16, the half-black
 explosions at 3840×2160 the exception at both and Park Joy at 3840×2160 at
 the second, the sample above with the narrower eights by under 0.3%; over
 the 18 the sample above takes 7% and 3% longer, the gradient 10% and 7%.
-The block's choice pays for its processor only below 114–637 Mbit/s and is
-left, the desktops it helps, `many` and stripes, ramps and noise at odd
+By the same serialized sum, the block's choice pays for its processor only
+below 114–637 Mbit/s and is left, the desktops it helps, `many` and stripes, ramps and noise at odd
 sizes (31% under the gradient where the smoothed row is 50%), being few
 bytes or none on a desktop. On the desktop's inputs every option is within
 0.2 ms of the others. The same narrower eights take 9–10% off luma under the
@@ -1324,7 +1326,7 @@ packing, which is NV12's format as much as this one's and is left to it.
 zstd at level 1 behind the packed chroma takes the DrivingPOV sample to
 22.0% and 15.8%, for 1.63 ms more packing and 0.71 more reading at
 1920×1080 (0.79 in ruzstd-decompress, zDesk's decoder) and 5.05 and 2.09 at
-3840×2160: added up as above, 4% longer at 940 Mbit/s and 13% at 2.31
+3840×2160: added up as above, serialized, 4% longer at 940 Mbit/s and 13% at 2.31
 Gbit/s. LZ4 behind it took a quarter of a point at most off a video's bytes
 and halved `many`'s chroma, 0.18 ms quicker a frame at 940 Mbit/s and none
 at 2.31 Gbit/s. Neither is taken.

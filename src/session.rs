@@ -1870,6 +1870,9 @@ impl Session {
                     break fb;
                 }
                 drop(fb);
+                // The old stream ended before its replacement is asked for,
+                // so that an agent's shared memory need hold only the one.
+                self.video = None;
                 // Opening a VA-API device and an encoder on it blocks, as coding does.
                 let (h264, codec) = (&self.config.h264, self.video_codec);
                 let encoder = tokio::task::block_in_place(|| {

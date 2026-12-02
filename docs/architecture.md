@@ -796,7 +796,8 @@ quantizer each was asked at.
   sending under half the bytes saves the two ends and the host's
   `vhost-net` ([measured](video-performance.md#the-encoding-agents-link)
   in a session over that link), and a copied row costs a copy. Where the
-  two share memory (below) nothing is sent, packed or not. Which links
+  two share memory (below) no rows are sent, packed or not, only the
+  rectangles and the access unit back. Which links
   carry the pictures sooner is the operator's to know, not the daemon's to
   guess. A compressor is the wrong tool for the
   pictures that need it: LZ4 and zstd find what repeats, which is a
@@ -990,9 +991,13 @@ quantizer each was asked at.
   holds up no other stream, and the daemon refuses a place over one of its
   own. An agent that restarts holds
   none, its streams having ended with it, and a daemon that restarts none
-  either. A stream the memory has no room for while they are held is
-  refused, the agent saying why, and its session ends as with an agent
-  away: its pictures never cross the connection in the memory's place,
+  either. A place the agent holds and the daemon no longer names is a
+  stream ending, as the daemon's old one is when it opens a resized one,
+  and a stream that would fit without such places waits up to a second for
+  them. A stream the memory has no room for while they are held is
+  refused, the agent saying why: the desktop's video stream ends its
+  session as with an agent away, and a tiles session's H.264 region is
+  sent as still tiles instead or keeps the one it had. Its pictures never cross the connection in the memory's place,
   which keeps a daemon that shares memory to the one way of sending them,
   and the remedy is a larger memory, 64 MiB holding twenty 1920×1080
   pictures or five 3840×2160 ones. It is a second transport beside TCP and not one in its place:
