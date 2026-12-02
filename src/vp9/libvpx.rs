@@ -1,7 +1,6 @@
 //! VP9 at 4:4:4 by libvpx, on the processor: the encoder of a stream a
 //! client asked for in VP9, over its picture at 4:4:4 ([`Format::I444`]),
-//! for the daemon on its own machine and for an encoding agent on another,
-//! the one code at both. Profile 1, eight bits, BT.601 at studio swing, said
+//! on the daemon's own machine. Profile 1, eight bits, BT.601 at studio swing, said
 //! in the stream; the picture is coded at its own size, 4:4:4 having no side
 //! to round up to even.
 //!
@@ -32,15 +31,15 @@
 //! keyframe looks at everything, as does a frame that refines
 //! ([`Planes::refine`]).
 //!
-//! Tested in the daemon, against libavcodec's own VP9 decoder, which shares
-//! nothing with libvpx.
+//! Tested with its coder ([`super`]), against libavcodec's own VP9 decoder,
+//! which shares nothing with libvpx.
 
 use std::ffi::{CStr, c_int, c_uint, c_ulong};
 use std::ptr;
 
 use wlshare_vpx_sys as v;
 
-use crate::h264::{Backend, Format, Planes};
+use wlshare_core::h264::{Backend, Format, Planes};
 
 /// libvpx's speed, its fastest at the realtime deadline.
 const SPEED: c_int = 9;

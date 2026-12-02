@@ -537,7 +537,7 @@ that keeps text's colour as it does, and not against the H.264 video, whose
 then costs and sends beside the tiles, and whether it follows the walk.
 Over the twelve samples it takes 3.1 times the tiles' processor for 28%
 fewer bytes, and shows a desktop that moves 3 to 13 dB finer. The encoder
-is `src/vp9.rs`, the video of a client that lists `WLS9` beside the video
+is `src/vp9/`, the video of a client that lists `WLS9` beside the video
 encoding ([As VP9 at 4:4:4](architecture.md#as-vp9-at-444)), and
 `walk-sim --vp9` is what plays it here.
 
@@ -745,7 +745,8 @@ back, the processor's time, the bytes and the picture the session ends at:
 ## HEVC at 4:4:4 in hardware
 
 Measured on 2026-12-02. HEVC at 4:4:4 from a hardware encoder is what the
-roadmap has in the place of the agent's libvpx
+roadmap has for the encoding agent's picture at 4:4:4, where a mock stands
+for it
 ([A hardware encoder at 4:4:4 on the encoding agent](roadmap.md#a-hardware-encoder-at-444-on-the-encoding-agent)),
 libx265 being no option
 ([HEVC at 4:4:4 in software](#hevc-at-444-in-software)). The question was
@@ -1371,8 +1372,10 @@ and the studies before it `bench/agent-link-20261129/`.
 ### Lossless packing for a 4:4:4 agent link
 
 A picture at 4:4:4 carries its chroma whole on the agent's link, twice the
-luma's samples, a client's VP9 at 4:4:4 coded by libvpx on the agent, and
-this is how they are packed (`agent/pack.rs`). Luma stays as it is. Each chroma plane is packed
+luma's samples, and this is how they are packed (`agent/pack.rs`). It was
+measured on 2026-12-01, when the agent coded a client's VP9 at 4:4:4 by
+libvpx; the picture at 4:4:4 is since the hardware's, HEVC's, packed the
+same. Luma stays as it is. Each chroma plane is packed
 apart, predicted from the row above it smoothed: a sample less
 `avg(avg(above-left, above-right), above)`, where `avg` rounds up, which is
 `(UL + 2U + UR + 3) >> 2` and two `pavgb`, a row's ends taking the sample

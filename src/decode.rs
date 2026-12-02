@@ -1,7 +1,7 @@
 //! H.264 into pictures, for the client's camera, and into the quantizers it
 //! was coded at, for the H.264 encoder's trial frames: the system's
 //! libavcodec, linked dynamically, and nothing else of FFmpeg's. VP9 at 4:4:4
-//! too ([`Decoder::vp9`]), for the tests of the VP9 encoder (`src/vp9.rs`)
+//! too ([`Decoder::vp9`]), for the tests of the VP9 encoder (`src/vp9/`)
 //! and the page `walk-sim` draws: the daemon decodes none of what it sends.
 //!
 //! The client encoded the stream — a browser's `VideoEncoder`, Constrained

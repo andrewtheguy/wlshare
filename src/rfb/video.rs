@@ -7,7 +7,7 @@
 //! is one access unit, 8-bit 4:2:0 converted from the framebuffer as BT.601
 //! at studio swing, by its host's hardware encoder, or libx264 where it has
 //! none; VP9's, for a client that asks for it, is one frame at 4:4:4, the
-//! same conversion, by libvpx (`src/vp9.rs`). Each frame is
+//! same conversion, by libvpx (`src/vp9/`). Each frame is
 //! coded at the dial it is handed, the walk's ([`crate::walk`]), from wlshare's
 //! dial ([`crate::rfb::QUALITY`]) down: no bitrate, no dropped frames, so every
 //! frame is sent at exactly the quality it was asked at, and a step of the walk
