@@ -51,6 +51,22 @@
 //! and up to one down the walk, the rest of a desktop as it was. Against
 //! `ultrafast` as it comes, about two fifths of the bytes for about a quarter
 //! more of the processor time.
+//!
+//! **A colour difference's plane is searched to a fraction of a pixel.** At
+//! 4:4:4 in three planes, `U` and `V` are each a stream whose luma is the
+//! plane ([`Samples::ColourDifference`]): low in contrast by nature, a
+//! window's edge often a few levels over the desktop behind it. Below
+//! subpixel refinement 3, x264 tries a macroblock as skipped only beside one
+//! that was, and from QP 20, where its quantizer's step is past such an edge,
+//! that run of skips breaks at a moving one, and every macroblock of it is
+//! coded again each frame: a dragged window's `U` five times the bytes at QP
+//! 20 as at 19, whatever the quantizer above it. At 3 every macroblock is
+//! tried as skipped, and the plane follows the walk as luma does: over the
+//! samples, a tenth fewer bytes of the three planes at wlshare's dial, for
+//! about a fifth more of the processor
+//! ([measured](../../docs/video-performance.md#h264-at-444-in-three-planes)).
+//! Luma, of a desktop and of a plane alike, keeps none: what moves on a
+//! desktop is seldom so faint in it.
 
 use std::ptr;
 
@@ -60,6 +76,19 @@ use super::{Backend, FPS, Planes, encoder_threads};
 
 /// libx264's preset.
 pub const PRESET: &str = "superfast";
+
+/// What a stream's pictures hold as their luma: a desktop's or a plane's luma,
+/// or a plane of colour differences, which is searched to a fraction of a
+/// pixel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Samples {
+    Luma,
+    ColourDifference,
+}
+
+/// The subpixel refinement a colour difference's plane is coded with: the
+/// least at which x264 tries every macroblock as skipped.
+const COLOUR_SUBPEL_REFINE: i32 = 3;
 
 /// How many frames code a macroblock as it stands before it is flagged
 /// constant: the one that carries its change and one that refines it.
@@ -92,8 +121,8 @@ pub struct Stream {
 unsafe impl Send for Stream {}
 
 impl Stream {
-    /// An encoder over a `width`×`height` picture, both even.
-    pub fn open((width, height): (usize, usize)) -> anyhow::Result<Self> {
+    /// An encoder over a `width`×`height` picture, both even, of `samples`.
+    pub fn open((width, height): (usize, usize), samples: Samples) -> anyhow::Result<Self> {
         // SAFETY: the parameters are filled by x264's own default before any
         // field is set, and the encoder it opens is checked and owned by the
         // value returned.
@@ -147,7 +176,10 @@ impl Stream {
             // half-pel planes are made of each picture, and no deblocking
             // filter.
             param.b_cabac = 0;
-            param.analyse.i_subpel_refine = 0;
+            param.analyse.i_subpel_refine = match samples {
+                Samples::Luma => 0,
+                Samples::ColourDifference => COLOUR_SUBPEL_REFINE,
+            };
             param.b_deblocking_filter = 0;
             // Each P frame says which macroblocks did not change.
             param.analyse.b_mb_info = 1;

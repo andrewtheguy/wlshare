@@ -48,15 +48,6 @@ video has, the GPU's where there is one, which zDesk offers as *H.264 4:4:4
   be settled is whether the three are three connections, as three streams
   are today, or one that carries a frame of all three, and the agent's
   hardware coding three sessions at once.
-- **Measured.** Bytes, processor and decibels over the samples, beside the
-  4:2:0 video, the VP9 at 4:4:4 and the progressive tiles: `motion-bench`
-  and `walk-sim` taught the three planes, libx264's on lab1 and the
-  hardware's on testdesktop2. Whether the three planes are coded one after
-  another, as now, or beside each other on three threads is decided by that:
-  a frame with colour in it waits on three encodes.
-- **The quantizer a plane.** All three are asked at the dial's QP. Whether
-  `U` and `V` asked coarser than `Y` are seen to be, an eye taking less of
-  colour's detail than of luma's, is measured with the rest.
 
 ## A hardware encoder at 4:4:4 on the encoding agent
 

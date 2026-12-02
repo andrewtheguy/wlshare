@@ -647,8 +647,14 @@ as they are. Here every sample of the picture is some stream's luma:
 - **Three of the video's streams.** Each plane's stream is opened, coded
   and paced as the H.264 above is, by the encoder the startup found, the
   GPU's through libva or libx264, each frame at the quantizer its dial asks,
-  and nothing of an encoder is this codec's own (`src/h264/three_planes.rs`
-  is the conversion and the three streams). A frame is the planes' access
+  all three at the same, and of an encoder nothing is this codec's own but
+  libx264's subpixel refinement of `U` and `V`, 3 where luma's is 0: below
+  3 a faint colour edge that moves is coded again every frame from QP 20,
+  five times the bytes
+  ([measured](video-performance.md#h264-at-444-in-three-planes)).
+  The three are coded one after another: on three threads they took more
+  of the processor by either encoder and gained no frame.
+  `src/h264/three_planes.rs` is the conversion and the three streams. A frame is the planes' access
   units behind three lengths, `Y`'s always and `U`'s and `V`'s where the
   frame has them; a keyframe is an IDR of all three, or no frame.
 - **A plane is coded where it changed.** The desktop is converted where it
@@ -672,9 +678,9 @@ as they are. Here every sample of the picture is some stream's luma:
   own processor, as it does VP9 by libvpx
   ([The encoding agent](#the-encoding-agent)).
 
-What it costs beside the 4:2:0 video and the VP9, in bytes, processor and
-decibels, is not measured yet
-([roadmap](roadmap.md#h264-at-444-in-three-planes)). Its tests read each
+What it costs beside the 4:2:0 video, the VP9 and the progressive tiles,
+in bytes, processor and decibels, is
+[measured](video-performance.md#h264-at-444-in-three-planes). Its tests read each
 plane's stream back with a libavcodec decoder of its own and put the pixels
 together by the protocol's text: libx264's on every machine, and the
 hardware's where there is one, testdesktop2's for real.

@@ -33,6 +33,7 @@ use wlshare_core::h264::{Backend, Format, Planes};
 use wlshare_proto::video::{PLANES, PLANES_HEADER_LEN, plane_samples, planes_header};
 
 use super::qp;
+use super::x264::Samples;
 use crate::rfb::{CoderError, Rect, VideoStream};
 
 /// How many frames `U` or `V` is coded in once it has changed: the one that
@@ -86,16 +87,23 @@ pub(crate) struct Stream {
 
 impl Stream {
     /// A stream over a `width`×`height` desktop, each plane on an encoder
-    /// `open` makes over the size coded.
+    /// `open` makes over the size coded, of luma for `Y` and of colour
+    /// differences for `U` and `V`.
     pub(crate) fn open(
         width: u16,
         height: u16,
-        mut open: impl FnMut((usize, usize)) -> anyhow::Result<Box<dyn Backend>>,
+        mut open: impl FnMut((usize, usize), Samples) -> anyhow::Result<Box<dyn Backend>>,
     ) -> anyhow::Result<Self> {
         let coded = Planes::coded_size(Format::Nv12, width, height);
         let mut plane = |name: &str| -> anyhow::Result<Plane> {
+            let samples = if name == "Y" {
+                Samples::Luma
+            } else {
+                Samples::ColourDifference
+            };
             // The encoder before the planes, as a stream at 4:2:0 has them.
-            let mut backend = open(coded).with_context(|| format!("opening {name}'s encoder"))?;
+            let mut backend =
+                open(coded, samples).with_context(|| format!("opening {name}'s encoder"))?;
             Ok(Plane {
                 picture: backend.planes(width, height),
                 backend,
@@ -378,7 +386,7 @@ mod tests {
     fn faked(dumb: Option<usize>) -> (Stream, Asked) {
         let asked = Asked::default();
         let mut opened = 0;
-        let stream = Stream::open(W as u16, H as u16, |coded| {
+        let stream = Stream::open(W as u16, H as u16, |coded, _| {
             assert_eq!(coded, (W + 1, H + 1), "the size coded is even");
             opened += 1;
             Ok(Box::new(Fake {
@@ -719,6 +727,64 @@ mod tests {
             assert!(stream.encode(false, 60, &mut out).unwrap());
             assert_eq!(planes_of(&out), coded);
         }
+    }
+
+    /// A window dragged over a desktop of a faint colour, its edge strong in
+    /// luma and six levels in `U`, costs `U` about as much at QP 22 as at QP
+    /// 18: libx264 searches a colour difference's plane to a fraction of a
+    /// pixel, short of which, from QP 20, it codes that edge again every frame,
+    /// over twice the bytes.
+    #[test]
+    fn a_faint_edge_in_colour_costs_no_more_down_the_walk() {
+        let (w, h) = (640, 384);
+        // The window, 300×200 at the top 40, moved 3 pixels right a frame.
+        let (width, height, top, step) = (300, 200, 40, 3);
+        // The desktop B 215, G 200, R 200, `U` 134; the window grey with a
+        // dark line every fourth row, `U` 128.
+        let desktop = |left: usize| -> Vec<u8> {
+            let mut pixels = Vec::with_capacity(w * h * 4);
+            for y in 0..h {
+                for x in 0..w {
+                    let window =
+                        (left..left + width).contains(&x) && (top..top + height).contains(&y);
+                    pixels.extend_from_slice(match (window, y % 4) {
+                        (false, _) => &[215, 200, 200, 0],
+                        (true, 0) => &[0, 0, 0, 0],
+                        (true, _) => &[200, 200, 200, 0],
+                    });
+                }
+            }
+            pixels
+        };
+        let colour_bytes = |quality: u8| -> usize {
+            let mut coder = ThreePlanes(Encoder::X264.coder().unwrap());
+            let mut stream = coder.open(w as u16, h as u16).unwrap();
+            let mut out = Vec::new();
+            stream.read_bgrx(&desktop(0), w * 4, None).unwrap();
+            assert!(stream.encode(true, quality, &mut out).unwrap());
+            let mut bytes = 0;
+            for frame in 1..=30 {
+                let moved = Rect {
+                    x: (step * (frame - 1)) as u16,
+                    y: top as u16,
+                    width: (width + step) as u16,
+                    height: height as u16,
+                };
+                stream
+                    .read_bgrx(&desktop(step * frame), w * 4, Some(&[moved]))
+                    .unwrap();
+                out.clear();
+                assert!(stream.encode(false, quality, &mut out).unwrap());
+                bytes += split_planes(&out).unwrap()[1].map_or(0, <[u8]>::len);
+            }
+            bytes
+        };
+        assert_eq!((qp(90), qp(75)), (18, 22));
+        let (fine, coarse) = (colour_bytes(90), colour_bytes(75));
+        assert!(
+            coarse * 2 < fine * 3,
+            "U: {coarse} bytes at QP 22, {fine} at 18"
+        );
     }
 
     /// A frame before any picture is an error, and so is a picture of no

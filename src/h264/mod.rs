@@ -269,13 +269,18 @@ pub enum Coder {
 }
 
 impl Coder {
-    /// An encoder over a `coded` picture, both sides even.
-    fn backend(&mut self, coded: (usize, usize)) -> anyhow::Result<Box<dyn Backend>> {
+    /// An encoder over a `coded` picture, both sides even, of `samples`,
+    /// which libx264 alone follows.
+    fn backend(
+        &mut self,
+        coded: (usize, usize),
+        samples: x264::Samples,
+    ) -> anyhow::Result<Box<dyn Backend>> {
         Ok(match self {
             Self::Vaapi(display, low_power) => {
                 Box::new(vaapi::Stream::open(display.clone(), *low_power, coded)?)
             }
-            Self::X264 => Box::new(x264::Stream::open(coded)?),
+            Self::X264 => Box::new(x264::Stream::open(coded, samples)?),
             Self::Remote(agent) => Box::new(remote::Stream::open(agent, Codec::H264, coded)?),
         })
     }
@@ -291,7 +296,10 @@ impl VideoCoder for Coder {
             // The encoder before the planes, so that a picture no encoder
             // takes, as one past an agent's longest side is, is refused
             // before it is made room for.
-            let backend = self.backend(Planes::coded_size(Format::Nv12, width, height))?;
+            let backend = self.backend(
+                Planes::coded_size(Format::Nv12, width, height),
+                x264::Samples::Luma,
+            )?;
             let stream: Box<dyn VideoStream> =
                 Box::new(picture::Stream::new(width, height, backend, qp));
             Ok(stream)
@@ -313,7 +321,9 @@ impl VideoCoder for ThreePlanes {
                 width > 0 && height > 0,
                 "a {width}x{height} picture has no pixels"
             );
-            let stream = three_planes::Stream::open(width, height, |coded| self.0.backend(coded))?;
+            let stream = three_planes::Stream::open(width, height, |coded, samples| {
+                self.0.backend(coded, samples)
+            })?;
             Ok(Box::new(stream) as Box<dyn VideoStream>)
         })();
         opened.map_err(|e| format!("{e:#}").into())
@@ -1034,7 +1044,7 @@ pub(crate) mod tests {
             Arc::new(move || {
                 let coder = std::sync::Mutex::new(encoder.coder()?);
                 Ok(Arc::new(move |codec, coded| match codec {
-                    Codec::H264 => coder.lock().unwrap().backend(coded),
+                    Codec::H264 => coder.lock().unwrap().backend(coded, x264::Samples::Luma),
                     Codec::Hevc => {
                         Ok(Box::new(wlshare_core::hevc::Mock::open(coded)?) as Box<dyn Backend>)
                     }
@@ -1154,7 +1164,7 @@ pub(crate) mod tests {
 
         let address = agent_of(Arc::new(|| {
             Ok(Arc::new(|_, coded| {
-                let deaf = Deaf(Encoder::X264.coder()?.backend(coded)?);
+                let deaf = Deaf(Encoder::X264.coder()?.backend(coded, x264::Samples::Luma)?);
                 Ok(Box::new(deaf) as Box<dyn Backend>)
             }) as Arc<serve::Streams>)
         }));
