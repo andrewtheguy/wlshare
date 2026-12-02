@@ -2832,7 +2832,7 @@ mod pacing_tests {
     async fn vp9_is_coded_here_and_asks_the_agent_nothing() {
         use std::sync::atomic::Ordering;
         use wlshare_proto::video::{FRAME_HEADER_LEN, parse_frame_header};
-        let (agent, connections) = crate::h264::tests::agent_hanging_up();
+        let (agent, connections) = crate::h264::tests::agent_hanging_up().await;
         let mut session = ticking_with(Arc::new(agent));
         session.use_tiles = false;
         session.tiles = None;

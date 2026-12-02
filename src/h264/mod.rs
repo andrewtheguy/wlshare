@@ -1012,14 +1012,16 @@ pub(crate) mod tests {
 
     /// The encoder of a daemon set to an agent that opens no stream: a
     /// listener on loopback that closes every connection it is made, and
-    /// how many it has been made, each counted before it is closed.
-    pub(crate) fn agent_hanging_up() -> (Encoder, Arc<std::sync::atomic::AtomicUsize>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    /// how many it has been made, each counted before it is closed. The
+    /// listener is a task of the runtime this is called on, a test's, and
+    /// goes with it.
+    pub(crate) async fn agent_hanging_up() -> (Encoder, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = connections.clone();
-        std::thread::spawn(move || {
-            for connection in listener.incoming() {
+        tokio::spawn(async move {
+            while let Ok((connection, _)) = listener.accept().await {
                 counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 drop(connection);
             }
