@@ -13,7 +13,7 @@ A VNC server for wlroots-based Wayland compositors, built for the
 [zDesk](https://github.com/andrewtheguy/zdesk) gateway. It captures one
 output through wlr-screencopy, serves it over RFB 3.8 with Raw or ZRLE — or, to
 a client that asks, as zDesk does for its browsers, as one H.264 stream whose
-quality and frame rate follow the link, or that stream as VP9 at 4:4:4, which keeps the colour of text and is coded by libvpx on the processor (alpha), or for a link with room to spare as lossless WebP
+quality and frame rate follow the link, or that stream as VP9 at 4:4:4, which keeps the colour of text and is coded by libvpx on the processor (alpha), or as H.264 at 4:4:4 in three planes, which keeps it too and is coded by the host's hardware H.264 encoder where it has one (no zDesk release asks for it yet), or for a link with room to spare as lossless WebP
 tiles with a video stream for each region that moves, each H.264 by the host's hardware or libx264,
 or, following the link, as RemoteFX Progressive tiles, still or moving (alpha),
 or for a LAN as lossless tiles, still or moving, planar where the desktop is still and by a median predictor where it moves, with no H.264 stream as a Windows host draws under its Lossless policy (experimental) — injects input through the virtual keyboard and pointer protocols,
@@ -235,7 +235,8 @@ measured in about half of the bytes at 1920×1080 and under two fifths at
 3840×2160).
 That machine runs the encoding agent, `wlshare-enc-agent`, a package of its
 own, which codes by its GPU alone: a client's VP9 at 4:4:4 stays libvpx on
-wlshare's own processor. It is not for Wi-Fi or a link between sites: the
+wlshare's own processor, and its H.264 at 4:4:4 in three planes libx264
+there, for now. It is not for Wi-Fi or a link between sites: the
 pictures cross unencrypted, megabytes each before they are packed.
 [`docs/enc-agent.md`](docs/enc-agent.md) is how to set the two up, with a
 virtual machine and its host from start to finish.

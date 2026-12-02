@@ -93,7 +93,9 @@ handshake_timeout_secs = 120
 #                      wlshare refuses to start with the two together.
 #
 # A client's VP9 at 4:4:4 is libvpx on this host's CPU either way, and with
-# the agent enabled too, which codes by its GPU alone. With nothing working wlshare does not
+# the agent enabled too, which codes by its GPU alone. A client's H.264 at
+# 4:4:4 in three planes is coded as this says, each plane a stream of H.264,
+# and by libx264 on this host's CPU with the agent enabled. With nothing working wlshare does not
 # start, and a session whose coder cannot be opened, or fails a frame, ends,
 # which the log says. The hardware needs a VA-API driver for the GPU
 # (intel-media-va-driver, mesa-va-drivers).
@@ -220,7 +222,8 @@ name = "wlshare"
 # 1920x1080 screen is 3 MB a frame, about 750 Mbit/s at 30 frames a second, as
 # it is. A client's VP9 at 4:4:4 (zDesk's VP9 4:4:4 (alpha)) is not sent
 # there: the agent codes by its GPU alone, and VP9 is libvpx on this host's
-# CPU.
+# CPU. Nor is its H.264 at 4:4:4 in three planes yet, which is libx264 on
+# this host's CPU while the agent is enabled.
 #
 # wlshare packs the pictures before it sends them, exactly, sample for sample,
 # unless compress = false, below. How far one packs is the picture's: the video measured

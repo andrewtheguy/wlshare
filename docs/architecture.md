@@ -390,7 +390,8 @@ not version the extensions is not one it can speak them to.
 ## The video encoding
 
 A private encoding, `WLSV` (`0x574c5356`), for the zDesk gateway: the whole
-desktop as one stream, H.264 or VP9 at 4:4:4, for a client that would rather
+desktop as one stream, H.264, VP9 at 4:4:4 or H.264 at 4:4:4 in three
+planes, for a client that would rather
 have a picture that moves than one that is lossless. While the framebuffer is within its video
 ceiling, zDesk lists it for every browser on a target with
 `subtype = "wlshare"` whose picture is the video, and passes each frame to the
@@ -399,14 +400,18 @@ browser as it came. A client that does not list it is unchanged.
 A client that lists it gets it instead of a standard pixel encoding, wherever
 in the list it is. One thing beside it in the list says what the stream is to
 be: `WLS9` (`0x574c5339`) asks for it as VP9 at 4:4:4
-([below](#as-vp9-at-444)), and without it the stream is H.264. How either is
+([below](#as-vp9-at-444)), `WLS4` (`0x574c5334`) as H.264 at 4:4:4 in three
+planes ([below](#as-h264-at-444-in-three-planes)), and without either the
+stream is H.264; a list that names both asks for two codecs of one stream,
+and ends the session. How any is
 coded is wlshare's, and the gateway has no setting for it. Each pixel update
 is then one rectangle covering the whole framebuffer, whose body is a length
 word and one frame:
 
 ```text
 u32 length   the frame's bytes
-u8[length]   one H.264 access unit, Annex B, or one VP9 frame
+u8[length]   one H.264 access unit, Annex B, or one VP9 frame, or the
+             three planes' access units behind their lengths
 ```
 
 Successive rectangles are one stream, each frame coded against the ones before it, so a client decodes them
@@ -606,6 +611,73 @@ quarter fewer bytes, and shows a desktop that moves 3 to 13 dB finer
 Its tests read every frame back with libavcodec's VP9 decoder, which shares
 nothing with libvpx.
 
+### As H.264 at 4:4:4, in three planes
+
+A client that lists `WLS4` beside the encoding is sent the picture at 4:4:4
+as three H.264 streams, one a plane: a colour sample for every pixel, as
+VP9's has, from an encoder that codes 4:2:0 and nothing else, which is what
+a GPU's H.264 encoder is, in streams every H.264 decoder takes, a
+browser's hardware one among them. No client lists it yet: zDesk's picker
+has no option for it, and until it has, the stream is reached by
+`video-sink --planes` and the tests
+([roadmap](roadmap.md#h264-at-444-in-three-planes)). A list that names
+`WLS4` without the encoding asks for nothing by it, and one that changes
+the codec of a running stream starts it over at a keyframe, on a fresh
+walk, as with VP9.
+
+It is what RDP's AVC444 is for, laid out otherwise. AVC444 sends two
+pictures at 4:2:0, the second's luma and chroma holding the chroma the
+first left out, and a client puts the picture back from both pictures'
+samples, chroma's among them, so it has to be handed each decoder's samples
+as they are. Here every sample of the picture is some stream's luma:
+
+- **A grey picture a plane.** `Y`, `U` and `V` are each the luma of a
+  picture at 4:2:0 whose chroma is 128 throughout and never written, of the
+  framebuffer's size rounded up to even sides, the plane's last column and
+  row again past them. Grey is grey under any matrix and however a decoder
+  fills chroma in, so a client handed its decoder's picture already
+  converted to RGB, as a browser is, reads the sample back off the pixel and
+  puts the three together a pixel at a time, in a shader, with no sample
+  read out of the GPU. For that every sample is within luma's studio swing,
+  16 to 235: `Y` BT.601's luma there, `U` and `V` its colour differences at
+  107 either side of 128, where studio swing's 112 would run past 235. The
+  conversion, and its way back, are `wlshare-proto`'s (`video`,
+  `plane_samples`), since both ends are held to them.
+- **Three of the video's streams.** Each plane's stream is opened, coded
+  and paced as the H.264 above is, by the encoder the startup found, the
+  GPU's through libva or libx264, each frame at the quantizer its dial asks,
+  and nothing of an encoder is this codec's own (`src/h264/three_planes.rs`
+  is the conversion and the three streams). A frame is the planes' access
+  units behind three lengths, `Y`'s always and `U`'s and `V`'s where the
+  frame has them; a keyframe is an IDR of all three, or no frame.
+- **A plane is coded where it changed.** The desktop is converted where it
+  was damaged, a row at a time, and each row written into a plane only where
+  it differs from what the plane holds, so a change with no colour in it,
+  black on white typed or scrolled, a grey window dragged, touches `Y`
+  alone and is a frame of `Y` alone: one stream's work, which is the
+  4:2:0 video's. `U` or `V` is coded in the frame that carries its change
+  and in the one after, which refines it as `Y`'s next frame does its own;
+  in a keyframe; in a settle frame; and in a frame asked finer than the
+  plane's last, so the walk's way back to the fine end brings all three.
+- **A decoded plane is nearly grey.** libx264's planes decode to chroma of
+  128 exactly; testdesktop2's GPU leaves one chroma sample in thirty of the
+  tests' picture a level off and none more than two, the worst at the corner
+  past an odd picture's last pixel. A converted
+  pixel's channels are then not always one value, and its sample is its
+  luma under the matrix the stream declares, BT.601's, which chroma has no
+  part in.
+- **On the daemon's own machine.** The encoding agent codes none of it
+  yet: a daemon set to an agent codes the three planes by libx264 on its
+  own processor, as it does VP9 by libvpx
+  ([The encoding agent](#the-encoding-agent)).
+
+What it costs beside the 4:2:0 video and the VP9, in bytes, processor and
+decibels, is not measured yet
+([roadmap](roadmap.md#h264-at-444-in-three-planes)). Its tests read each
+plane's stream back with a libavcodec decoder of its own and put the pixels
+together by the protocol's text: libx264's on every machine, and the
+hardware's where there is one, testdesktop2's for real.
+
 ### Capturing what the encoder is handed
 
 A daemon started with `--capture-frames DIR` writes, for every session, what
@@ -766,7 +838,12 @@ encoder's, frame for frame at the quantizer each was asked at.
   machine's hardware and by nothing else. It links no software encoder,
   and a client's VP9 at 4:4:4 (`WLS9`,
   [As VP9 at 4:4:4](#as-vp9-at-444)) is coded by libvpx on the daemon's
-  own machine, with an agent or without. The link's second codec is the
+  own machine, with an agent or without. A client's H.264 at 4:4:4 in three
+  planes (`WLS4`,
+  [As H.264 at 4:4:4, in three planes](#as-h264-at-444-in-three-planes)) is
+  three streams the agent could code and does not yet: the daemon codes
+  them by libx264 on its own machine, and asks the agent nothing
+  ([roadmap](roadmap.md#h264-at-444-in-three-planes)). The link's second codec is the
   hardware's at 4:4:4: HEVC's Main 4:4:4 at eight bits, the profile a Mac's
   VideoToolbox and NVIDIA's NVENC both code
   ([HEVC at 4:4:4 in hardware](video-performance.md#hevc-at-444-in-hardware))
@@ -917,7 +994,8 @@ encoder's, frame for frame at the quantizer each was asked at.
   whenever the configuration is read. `video_encoder = "prefer-software"`
   with the agent enabled is refused as the configuration is read: the agent
   codes on its GPU, so the two are two answers for the H.264. VP9 at 4:4:4
-  is libvpx on the daemon's own processor under either.
+  is libvpx on the daemon's own processor under either, and the three
+  planes of H.264 at 4:4:4 libx264 there with an agent enabled.
 - **From where it allows.** The agent is told where its daemon connects
   from, `--allow`, as IPv4 or IPv6 CIDR blocks (`agent/allow.rs`), one
   address a `/32` or a `/128`. There is no default and it does not start

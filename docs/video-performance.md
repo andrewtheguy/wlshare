@@ -213,7 +213,11 @@ tiles' regions. RDP's AVC444, the same chroma as two 4:2:0
 pictures a client puts back together, was weighed first and left: it codes
 on any 4:2:0 encoder and decodes on any decoder, but the page would have to
 copy both pictures' samples out of the decoder to combine them, which costs
-it more than the decode.
+it more than the decode. The three planes of protocol 16 are that idea
+without the copy, every sample of the picture some stream's luma, which a
+page reads off the decoder's own picture
+([As H.264 at 4:4:4, in three planes](architecture.md#as-h264-at-444-in-three-planes));
+they are not measured here yet.
 
 **How.** `walk-sim` and `tiles-walk-sim` over the window captures at
 1920x1080, 2880x1800@2 and 3840x2160@2 and the mixed sessions at 1920x1080

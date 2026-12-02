@@ -8,7 +8,8 @@
 //! video-sink ADDR --size WxH [--seconds N]
 //!            [--frames N] [--resize SECS:WxH] [--slow SECS:SECS:MILLIS]
 //!            [--keyframe SECS] [--keys] [--h264 FILE] [--beside]
-//!            [--vp9 [--ivf FILE]] [--login USER --fingerprint FINGERPRINT]
+//!            [--vp9 [--ivf FILE]] [--planes]
+//!            [--login USER --fingerprint FINGERPRINT]
 //! ```
 //!
 //! The handshake is RFB 3.8 with security None, so the daemon is one started
@@ -48,9 +49,12 @@
 //! another size, which a resize brings, begins another: `FILE.2`, `FILE.3`
 //! and so on. With `--vp9` the list names `WLS9` beside the video, so the
 //! stream is VP9 at 4:4:4, and `--ivf` writes its frames as an IVF file where
-//! `--h264` would write H.264's, begun again at a new size as that is. Every
+//! `--h264` would write H.264's, begun again at a new size as that is. With
+//! `--planes` it names `WLS4`, so the stream is H.264 at 4:4:4 in three
+//! planes, and `--h264` writes each plane's stream to a file of its own,
+//! `FILE.y`, `FILE.u` and `FILE.v`, each a grey picture to a decoder. Every
 //! second a line says how many frames and bytes came, and how many were
-//! keyframes.
+//! keyframes, and of three planes how many frames had `U`'s and `V`'s.
 
 use std::io::Write as _;
 use std::time::{Duration, Instant};
@@ -60,6 +64,7 @@ use tokio::io::{
 };
 use tokio::net::TcpStream;
 use tokio::net::tcp::OwnedWriteHalf;
+use wlshare_proto::video::{Codec, PLANES, split_planes};
 
 use crate::rfb::client::{self, RectBody, ServerMsg};
 use crate::rfb::msg::{FENCE_REQUEST, SECURITY_NONE};
@@ -89,6 +94,7 @@ struct Args {
     h264: Option<String>,
     vp9: bool,
     ivf: Option<String>,
+    planes: bool,
     login: Option<String>,
     fingerprint: Option<String>,
 }
@@ -190,6 +196,15 @@ fn record(
     recording.file.write_all(frame)
 }
 
+/// What a line says of three planes after its frames: how many had `U`'s and
+/// how many `V`'s. Nothing of any other stream.
+fn planes(codec: Codec, coloured: [u64; PLANES - 1]) -> String {
+    match codec {
+        Codec::H264Planes => format!(", {} with U {} with V", coloured[0], coloured[1]),
+        Codec::H264 | Codec::Vp9 => String::new(),
+    }
+}
+
 fn size(s: &str) -> Result<(u16, u16), String> {
     let (w, h) = s.split_once('x').ok_or_else(|| format!("{s}: not WxH"))?;
     Ok((
@@ -224,6 +239,7 @@ fn parse_args() -> Result<Args, String> {
         h264: None,
         vp9: false,
         ivf: None,
+        planes: false,
         login: None,
         fingerprint: None,
     };
@@ -246,6 +262,7 @@ fn parse_args() -> Result<Args, String> {
             "--h264" => parsed.h264 = Some(value()?),
             "--vp9" => parsed.vp9 = true,
             "--ivf" => parsed.ivf = Some(value()?),
+            "--planes" => parsed.planes = true,
             "--login" => parsed.login = Some(value()?),
             "--fingerprint" => parsed.fingerprint = Some(value()?),
             "--keyframe" => parsed.keyframe = Some(value()?.parse().map_err(|_| "seconds")?),
@@ -257,6 +274,9 @@ fn parse_args() -> Result<Args, String> {
     }
     if parsed.vp9 && parsed.h264.is_some() {
         return Err("--h264 writes H.264, which --vp9 asks for none of: --ivf writes VP9".into());
+    }
+    if parsed.vp9 && parsed.planes {
+        return Err("--vp9 and --planes are two codecs for one stream".into());
     }
     if !parsed.vp9 && parsed.ivf.is_some() {
         return Err("--ivf writes VP9, which --vp9 asks for".into());
@@ -366,9 +386,11 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     // Cursor because the daemon requires it of every client; its rectangles
     // are parsed and dropped like everything but the frames.
     let codec = if args.vp9 {
-        wlshare_proto::video::Codec::Vp9
+        Codec::Vp9
+    } else if args.planes {
+        Codec::H264Planes
     } else {
-        wlshare_proto::video::Codec::H264
+        Codec::H264
     };
     let mut encodings = codec.encodings();
     encodings.extend([
@@ -402,7 +424,10 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let last = began + Duration::from_secs(args.seconds * 10);
     let (mut resize, mut keyframe) = (args.resize, args.keyframe);
     let mut slowed = false;
-    let (mut recording, mut streams) = (None, 0);
+    // A file a plane where the stream is three, and the first alone where it
+    // is one.
+    let mut recordings: [(Option<Recording>, u32); PLANES] = Default::default();
+    let mut coloured = [0u64; PLANES - 1];
     let mut keys = args
         .keys
         .then(|| BufReader::new(tokio::io::stdin()).lines());
@@ -476,6 +501,24 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                             RectBody::Video(frame) => {
                                 frames += 1;
                                 bytes += frame.len() as u64;
+                                let size = (rect.width, rect.height);
+                                if codec == Codec::H264Planes {
+                                    let planes = split_planes(&frame)?;
+                                    if planes[0].is_some_and(idr) {
+                                        keyframes += 1;
+                                    }
+                                    for (count, plane) in coloured.iter_mut().zip(&planes[1..]) {
+                                        *count += u64::from(plane.is_some());
+                                    }
+                                    let Some(path) = &args.h264 else { continue };
+                                    for (n, unit) in planes.into_iter().enumerate() {
+                                        let Some(unit) = unit else { continue };
+                                        let (recording, streams) = &mut recordings[n];
+                                        let path = format!("{path}.{}", ["y", "u", "v"][n]);
+                                        record(&path, false, recording, streams, size, unit)?;
+                                    }
+                                    continue;
+                                }
                                 if if args.vp9 {
                                     vp9_keyframe(&frame)
                                 } else {
@@ -484,14 +527,8 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                                     keyframes += 1;
                                 }
                                 if let Some(path) = args.h264.as_ref().or(args.ivf.as_ref()) {
-                                    record(
-                                        path,
-                                        args.vp9,
-                                        &mut recording,
-                                        &mut streams,
-                                        (rect.width, rect.height),
-                                        &frame,
-                                    )?;
+                                    let (recording, streams) = &mut recordings[0];
+                                    record(path, args.vp9, recording, streams, size, &frame)?;
                                 }
                             }
                             RectBody::ExtendedDesktopSize { .. } => {
@@ -524,12 +561,20 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let elapsed = began.elapsed().as_secs();
         if elapsed > second {
             second = elapsed;
-            eprintln!("video-sink: {second}s {frames} frames {bytes} bytes {keyframes} keyframes");
+            eprintln!(
+                "video-sink: {second}s {frames} frames {bytes} bytes {keyframes} keyframes{}",
+                planes(codec, coloured)
+            );
         }
     }
-    if let Some(mut recording) = recording {
-        recording.file.flush()?;
+    for (recording, _) in &mut recordings {
+        if let Some(recording) = recording {
+            recording.file.flush()?;
+        }
     }
-    eprintln!("video-sink: done, {frames} frames {bytes} bytes {keyframes} keyframes");
+    eprintln!(
+        "video-sink: done, {frames} frames {bytes} bytes {keyframes} keyframes{}",
+        planes(codec, coloured)
+    );
     Ok(())
 }

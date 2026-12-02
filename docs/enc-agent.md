@@ -48,7 +48,9 @@ Three things to know before choosing it:
 - **Hardware alone.** The agent codes by its GPU and has no software
   encoder, and none of VP9. A client that asks for VP9 at 4:4:4 (zDesk's
   *VP9 4:4:4 (alpha)*) has it coded by libvpx on the daemon's own
-  processor, with the agent or without.
+  processor, with the agent or without. One that asks for H.264 at 4:4:4 in
+  three planes has them coded by libx264 there, for now
+  ([roadmap](roadmap.md#h264-at-444-in-three-planes)).
 - **One daemon an agent.** An agent codes for one daemon at a time. Give each
   daemon an agent of its own.
 
