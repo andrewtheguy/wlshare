@@ -38,8 +38,9 @@ the daemon, the agent or none. The path is decided and measured, not built:
 - **The picture at 4:4:4 on the link.** Three whole planes, in shared memory
   where the two share it and over the connection where they do not; a change
   to the link's bytes, `VERSION` with it.
-- **Packed as measured** where it crosses the connection, as every picture
-  not in shared memory is packed: luma as NV12's is, each
+- **Packed as measured** where it crosses the connection, as a picture not
+  in shared memory is unless `compress` is off, which copies its rows as
+  they are: luma as NV12's is, each
   chroma plane predicted from the row above it smoothed, a block's header a
   byte with a bit for each eight written a bit narrower; no LZ4 or zstd
   behind it ([Lossless packing for a 4:4:4 agent link](video-performance.md#lossless-packing-for-a-444-agent-link)).

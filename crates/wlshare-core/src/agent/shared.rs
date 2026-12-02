@@ -41,7 +41,7 @@
 //! naming its own as it asks ([`Region::held`]). An agent that restarts
 //! holds none, its streams having ended with it, and a daemon that restarts
 //! none either. A stream the region has no room for, while the places are
-//! held, has its pictures cross the socket.
+//! held, is refused, and its session ends as with an agent away.
 //!
 //! **The file's permissions are its access control.** Whoever can open the
 //! file in the agent's machine, or the device's resource in the guest, reads

@@ -192,8 +192,7 @@ name = "wlshare"
 # two machines are a virtual machine or container, as this host would be, and
 # the host it runs on, or a sibling there, that has the host's GPU, the
 # pictures crossing a bridge inside the one machine; or two wired machines on
-# a LAN, faster than gigabit, or gigabit with compress on, below. It is not
-# for Wi-Fi or a link between sites.
+# a LAN, gigabit or faster. It is not for Wi-Fi or a link between sites.
 #
 # --allow is where this host connects from, as an IPv4 or IPv6 CIDR block,
 # and the agent does not start without one: a single address is a /32 (a
@@ -205,13 +204,12 @@ name = "wlshare"
 #
 # With the table, and hardware_h264 on, every
 # H.264 stream is coded there: wlshare sends the agent what changed of each
-# picture, uncompressed, and is sent the frame back, over TCP. A video that
-# fills a 1920x1080 screen is 3 MB a frame, about 750 Mbit/s at 30 frames a
-# second, so the two machines want a link faster than gigabit between them, or
-# to be on one host.
+# picture and is sent the frame back, over TCP. A video that fills a
+# 1920x1080 screen is 3 MB a frame, about 750 Mbit/s at 30 frames a second, as
+# it is.
 #
-# compress = true has wlshare pack the pictures before it sends them, exactly,
-# sample for sample. How far one packs is the picture's: the video measured
+# wlshare packs the pictures before it sends them, exactly, sample for sample,
+# unless compress = false, below. How far one packs is the picture's: the video measured
 # is then half of the bytes at 1920x1080, about 360 Mbit/s, and under two
 # fifths at 3840x2160, about 1120. The further a picture's samples are from
 # what their neighbours predict, the less it packs, down to nothing saved. A
@@ -223,9 +221,16 @@ name = "wlshare"
 # link carries has its frame rate fall; the agent's log says what a stream's
 # pictures packed to. It costs this host one to two milliseconds of its
 # processor a 1920x1080 picture of a video, by the processor, and the agent
-# a little more. It is for a LAN. Leave it off between a virtual machine and
-# its host: a picture crosses that link sooner than it packs. The agent takes
-# either without being told.
+# a little more.
+#
+# compress = false sends the pictures as they are: 750 Mbit/s for that
+# 1920x1080 video and 3 Gbit/s at 3840x2160, every second it plays. Turn it
+# off only where you are sure the link keeps that up, not just in bursts, and
+# sooner than the pictures pack: a virtual machine's bridge to the host it
+# runs on, the agent there, saves about 3 ms of the host's processor a
+# 1920x1080 frame so. Where in doubt leave it on. Better still there, share
+# memory with the agent, below, and nothing is packed or sent; compress then
+# does nothing.
 #
 # The agent is then the only H.264 encoder: there is no fallback. wlshare
 # starts without it and says so, and a session that needs H.264 while the
@@ -250,13 +255,16 @@ name = "wlshare"
 # there, can share memory with it instead of sending it the pictures: QEMU's
 # ivshmem-plain device, whose memory the daemon maps here and the agent maps
 # as the file on the host behind it (its --shared-memory). The agent places
-# each stream's picture in it, and the daemon writes what changed there.
-# docs/enc-agent.md, "Shared memory with the guest", says how to set it up.
+# each stream's picture in it, and the daemon writes what changed there. A
+# stream the memory has no room for is refused, and its session ends: give it
+# room for the streams open at once, 64 MiB holding twenty 1920x1080 pictures
+# or five 3840x2160 ones. docs/enc-agent.md, "Shared memory with the guest",
+# says how to set it up.
 # [enc_agent]
 # address = "192.168.1.20:5990"
 # key_file = "/home/me/.config/wlshare/enc_agent.key"   # default: beside this file
 # shared_memory = "/sys/bus/pci/devices/0000:00:14.0/resource2_wc"   # default: none
-# compress = true   # default: false
+# compress = false   # default: true
 
 # The keymap the virtual keyboard uploads and keysyms are resolved through, as
 # XKB rules/model/layout/variant/options names. Empty means the library default.

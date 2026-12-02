@@ -1106,9 +1106,9 @@ it in `results/shared-memory-direct-20261117/`.
 
 **Packed, for a LAN.** Between two machines on a LAN the link is what a
 frame waits on, a whole 1920×1080 picture being 25 ms of a gigabit link,
-and a daemon set to (`compress` in its `[enc_agent]` table) packs each
-picture's rows before they go
-([Packed, where the daemon is told to](architecture.md#the-encoding-agent)).
+and the daemon packs each picture's rows before they go, as it does
+whatever crosses the connection
+([Packed, whatever crosses the connection](architecture.md#the-encoding-agent)).
 What each sample's frames are as the link carries them, what they pack to,
 and what the daemon's packer and the agent's reader take over them, on one
 thread: 0.0.137's, which wrote 16 differences at a width, and 0.0.138's,
@@ -1219,36 +1219,45 @@ to two fifths more packing, and a scroll 3.8% of its bytes where this
 leaves 9.9%. The tools, the inputs' hashes and every round are the
 artifacts' `bench/agent-pack-20261201/`.
 
-A real stream to a real agent, 0.0.137's, its packages' binaries, and
-0.0.138's, built from its branch, in the same five minutes with the
-Kubernetes guests down: the daemon on testdesktop under a headless sway of
-its own, the video sample at 1920×1080 played full screen and looped, its
-agent on testdesktop2 (the UHD 630, the shader encoder), 20 s each way,
-twice, the versions by turns. The link between them is the guest's to its
-host's container, not a LAN: what the session shows is what crosses and
-what packing costs each side's processor, not what a link gains by it. Each
-run was 500–506 frames, the encoder's own time 8.1–8.2 ms a frame every
-way, and every stream decoded whole:
+A real stream to a real agent over the link where packing costs most: a
+guest's to its host's container, with no shared memory, as a guest or a
+container that cannot share it has, packing being on by default since
+this release. 0.0.138's, its packages' binaries, which sent the pictures as
+they are by default, and this release's, built from its branch, which packs
+them, in the same five minutes with the Kubernetes guests down: the daemon
+on testdesktop under a headless sway of its own, the video sample played
+full screen and looped at 1920×1080 and at 3840×2160, its agent on
+testdesktop2 (the UHD 630, the shader encoder), 20 s each, twice, the
+versions by turns, and all of it again in a second window. Each process's
+processor is read from `/proc` around the session, and on the Proxmox host
+the guest's `vhost-net` thread, which moves its packets onto the bridge;
+every stream decoded whole:
 
-| | pictures sent, MB | crossed as, MB | daemon's process, s | agent's process, s |
-|---|---|---|---|---|
-| 0.0.137, as they are | 1558–1574 | 1558–1574 | 1.36–1.38 | 1.39–1.40 |
-| 0.0.137, packed | 1568–1571 | 689–691 | 2.34–2.35 | 2.64–2.66 |
-| 0.0.138, as they are | 1571–1577 | 1571–1577 | 1.44–1.45 | 1.40 |
-| 0.0.138, packed | 1568–1571 | 732–734 | 2.24–2.25 | 2.29 |
+| | frames in 20 s | daemon's process, ms a frame | agent's process | host's `vhost-net` | the three |
+|---|---|---|---|---|---|
+| 1920×1080, 0.0.138, as they are | 498–504 | 2.67–2.79 | 2.73–2.77 | 0.92–0.94 | 6.37–6.47 |
+| 1920×1080, packed | 502–503 | 4.50–4.54 | 4.39–4.42 | 0.50 | 9.40–9.44 |
+| 3840×2160, 0.0.138, as they are | 372–376 | 9.22–9.49 | 11.94–12.03 | 3.54–3.60 | 24.71–25.05 |
+| 3840×2160, packed | 345–347 | 16.95–17.23 | 18.23–18.55 | 1.59–1.62 | 36.78–37.33 |
 
-So 47% of the bytes under 0.0.138, 630 Mbit/s down to about 290 at the 25
-frames a second the session ran at, for about 1.6 ms more of the daemon's
-processor a frame and 1.8 ms of the agent's, where 0.0.137 left 44% of them
-for 1.9 ms and 2.5: under a fifth less of the daemon's and three tenths
-less of the agent's, for 6% more bytes. The two daemons are two builds, the
-package's and one made for this, which is the 0.07 s between their
-sessions as they are. Not measured: a LAN itself, and so how much
-sooner a frame is back over one.
+So packing costs that link about 3.0 ms of processor a 1920×1080 frame:
+1.8 more of the daemon's and 1.7 of the agent's, net of what their sockets
+save, of which `vhost-net` gives back 0.4, moving under half the bytes, and
+the frames as many. The whole host's busy time, read too, is within what
+its other guests move it by, a second a run either way. At 3840×2160 it is
+12.3 ms a frame, 7.8 and 6.4 less 2.0, and 8% fewer frames, 345–347
+against 372–376: testdesktop's four vCPUs are short there,
+about two of them mpv's decoding the sample in software, and a frame is
+packed, sent and coded before the next is begun. The video packed to 47% of
+its bytes at 1920×1080 and 39% at 3840×2160, by the agent's log. Not measured: a LAN itself, and so how much sooner a
+frame is back over one; and this release with `compress = false`, which
+sends each row as it is, a byte before it, copied once at the daemon into
+the buffer it is sent from and read straight into the picture at the agent.
 
-The tools and logs are the artifacts' `bench/agent-pack-20261201/`,
-testdesktop's and the session's in its `results-testdesktop/`, and the
-studies before it `bench/agent-link-20261129/`.
+The session's scripts and figures are the artifacts'
+`bench/agent-pack-always-20261202/`; the packer's tools and logs are
+`bench/agent-pack-20261201/`, testdesktop's in its `results-testdesktop/`,
+and the studies before it `bench/agent-link-20261129/`.
 
 ### Lossless packing for a 4:4:4 agent link
 

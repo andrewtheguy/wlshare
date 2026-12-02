@@ -345,15 +345,15 @@ fn accept(
 }
 
 /// What a stream came to, for the log: the frames coded, the bytes of
-/// picture they were sent as over the connection (none in shared memory),
-/// what of those crossed it packed and in how many bytes, the bytes of
-/// stream they were coded into, and how long the encoder took over them.
+/// picture they were sent as over the connection (none in shared memory)
+/// and the bytes those crossed as, packed or copied, the bytes of stream they were
+/// coded into, and how long the encoder took over them.
 #[derive(Default)]
 struct Served {
     frames: u64,
     pictures: u64,
-    /// The bytes of picture that crossed packed, and what they crossed as.
-    packed: (u64, u64),
+    /// What the bytes of picture crossed as, packed or copied.
+    crossed: u64,
     stream: u64,
     coding: Duration,
 }
@@ -367,13 +367,8 @@ impl std::fmt::Display for Served {
             self.frames,
             self.pictures as f64 / 1e6
         )?;
-        if self.packed.0 > 0 {
-            write!(
-                f,
-                ", {:.1} MB of them packed into {:.1} MB,",
-                self.packed.0 as f64 / 1e6,
-                self.packed.1 as f64 / 1e6
-            )?;
+        if self.pictures > 0 {
+            write!(f, ", sent as {:.1} MB,", self.crossed as f64 / 1e6)?;
         }
         write!(
             f,
@@ -462,18 +457,26 @@ fn connection(
         }
     };
     to.write_all(&OPENED)?;
-    // Where the daemon shares memory, a place while there is room clear of
-    // the daemon's own, which its streams may still be writing, the
-    // stream's pictures over the connection while there is none: the
-    // daemon's places read once its key is proved, as many as the agent's
-    // own memory has pages.
+    // Where the daemon shares memory, a place clear of the daemon's own,
+    // which its streams may still be writing, or the stream refused where
+    // there is none: a stream's pictures are in the memory the two share,
+    // never over the connection in its place. The daemon's places are read
+    // once its key is proved, as many as the agent's own memory has pages.
     let place = match places {
         None => None,
         Some(places) => {
             let theirs = read_places(&mut from, places.region().len() as u64)?;
-            let place = places.take((width, height), &theirs);
-            to.write_all(&placed(place.as_ref().map(|place| place.at())))?;
-            place
+            let Some(place) = places.take((width, height), &theirs) else {
+                let why = format!(
+                    "no room for a {width}x{height} picture in the {} MiB of shared memory, \
+                     the other streams' pictures holding the rest: give the memory more room",
+                    places.region().len() >> 20
+                );
+                to.write_all(&failed(&why))?;
+                anyhow::bail!(why);
+            };
+            to.write_all(&placed(place.at()))?;
+            Some(place)
         }
     };
     let (mut planes, shares) = match place {
@@ -496,13 +499,7 @@ fn connection(
             (place.planes(), true)
         }
         None => {
-            match shared {
-                0 => info!("{peer}: a {width}x{height} stream"),
-                _ => info!(
-                    "{peer}: a {width}x{height} stream, over the connection: no room for its \
-                     picture in shared memory"
-                ),
-            }
+            info!("{peer}: a {width}x{height} stream");
             (Planes::new(width as u16, height as u16), false)
         }
     };
@@ -530,23 +527,13 @@ fn connection(
         reply.extend_from_slice(&coded_head(0));
         let coded: anyhow::Result<bool> = (|| {
             let frame = Frame::read(tag[0], &mut from)?;
-            anyhow::ensure!(
-                !(shares && frame.packed),
-                "a frame of packed rows, on a stream whose picture is in shared memory"
-            );
             for _ in 0..frame.spans {
                 let span = Span::read(&mut from, (width, height))?;
                 // In shared memory the rows are where the daemon wrote them.
                 if !shares {
-                    let rows = (span.w * span.h * 3 / 2) as u64;
-                    if frame.packed {
-                        let read = unpacker.read_rows(&span, &mut from, &mut planes)?;
-                        served.packed.0 += rows;
-                        served.packed.1 += read as u64;
-                    } else {
-                        span.read_rows(&mut from, &mut planes)?;
-                    }
-                    served.pictures += rows;
+                    let read = unpacker.read_rows(&span, &mut from, &mut planes)?;
+                    served.pictures += (span.w * span.h * 3 / 2) as u64;
+                    served.crossed += read as u64;
                 }
                 planes.touch((span.x, span.y), (span.x + span.w, span.y + span.h));
             }
@@ -676,18 +663,16 @@ mod tests {
     /// rows are sent as one run of each plane; and a screen's, whose first
     /// picture is sent zero-copy where the account may pin it, and copied
     /// from then on, loopback having copied it ([`crate::agent::zerocopy`]).
-    /// And each again in memory the two ends share, the stream's planes
-    /// being its picture there; and each again from a daemon that packs its
-    /// pictures, which packs those that cross the connection and none in
-    /// shared memory.
+    /// Its rows cross packed. And each again in memory the two ends share,
+    /// the stream's planes being its picture there.
     #[test]
     fn the_agents_picture_is_the_daemons() {
-        for (shared, packing) in [(false, false), (true, false), (false, true), (true, true)] {
-            the_agents_picture_is_the_daemons_at(149, 89, shared, packing);
+        for shared in [false, true] {
+            the_agents_picture_is_the_daemons_at(149, 89, shared);
             let across = Planes::new(128, 70);
             assert_eq!(across.stride, across.coded.0);
-            the_agents_picture_is_the_daemons_at(128, 70, shared, packing);
-            the_agents_picture_is_the_daemons_at(1920, 1080, shared, packing);
+            the_agents_picture_is_the_daemons_at(128, 70, shared);
+            the_agents_picture_is_the_daemons_at(1920, 1080, shared);
         }
     }
 
@@ -701,7 +686,7 @@ mod tests {
         (file, daemon, agent)
     }
 
-    fn the_agents_picture_is_the_daemons_at(width: u16, height: u16, sharing: bool, packing: bool) {
+    fn the_agents_picture_is_the_daemons_at(width: u16, height: u16, sharing: bool) {
         let size = Planes::coded_size(width, height);
         let (_file, agent) = if sharing {
             let (file, region, places) = shared("picture", picture_bytes(size));
@@ -710,10 +695,8 @@ mod tests {
         } else {
             (None, Agent::new(agent(), KEY.to_vec()))
         };
-        let agent = if packing { agent.packing() } else { agent };
         let mut stream = Stream::open(&agent, Planes::coded_size(width, height)).unwrap();
         assert_eq!(stream.shares(), sharing);
-        assert_eq!(stream.packs(), packing && !sharing);
         let mut planes = stream.planes(width, height);
         let (w, h) = planes.coded;
         let mut state = 0x2545_F491u32;
@@ -780,19 +763,12 @@ mod tests {
     }
 
     /// A frame the agent never reads fails in its time, and the planes it
-    /// was sent from are the caller's again at once, as they were, while
-    /// the kernel still holds their pages: their buffers are kept until it
-    /// lets go, which it does here only once the agent's end goes, and the
-    /// planes are given copies. Packed, it is the stream's buffer of packed
-    /// rows the kernel holds and that is kept, and the planes stay where
-    /// they are.
+    /// was sent from are the caller's again at once, as they were, and
+    /// where they are: it is the stream's buffer of packed rows the kernel
+    /// holds pages of, which is kept until it lets go, as it does here only
+    /// once the agent's end goes.
     #[test]
     fn a_frame_never_read_fails_in_its_time_and_keeps_its_planes() {
-        a_frame_never_read_fails_in_its_time(false);
-        a_frame_never_read_fails_in_its_time(true);
-    }
-
-    fn a_frame_never_read_fails_in_its_time(packing: bool) {
         let listener =
             socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
         listener.set_recv_buffer_size(64 << 10).unwrap();
@@ -823,7 +799,6 @@ mod tests {
             let _ = ended.recv();
         });
         let agent = Agent::new(address.to_string(), KEY.to_vec());
-        let agent = if packing { agent.packing() } else { agent };
         let mut planes = Planes::new(1920, 1080);
         // Samples no neighbour predicts, so that packed they are megabytes
         // too, which no socket's buffers take whole.
@@ -852,19 +827,14 @@ mod tests {
             planes.y == before.0 && planes.uv == before.1,
             "the planes are not as they were"
         );
-        let handed = planes.y.as_ptr() != at;
-        // Whether buffers were kept for the kernel: the planes, which are
-        // then others, or the packed rows, where the frame went zero-copy.
-        let kept = if packing {
-            assert!(!handed, "the planes were handed over, and were never sent");
-            crate::agent::zerocopy::unlimited()
-        } else {
-            if crate::agent::zerocopy::unlimited() {
-                assert!(handed, "the buffers the kernel holds were not kept");
-            }
-            handed
-        };
-        if kept {
+        assert_eq!(
+            planes.y.as_ptr(),
+            at,
+            "the planes were handed over, and were never sent"
+        );
+        // The packed rows kept for the kernel, where the frame went
+        // zero-copy.
+        if crate::agent::zerocopy::unlimited() {
             // Kept for as long as the kernel holds them, past the frame.
             assert!(was_freed.recv_timeout(Duration::from_millis(200)).is_err());
             drop(over);
@@ -897,7 +867,7 @@ mod tests {
             let (_, _, shared) = read_open_request(&mut from).unwrap();
             to.write_all(&OPENED).unwrap();
             read_places(&mut from, shared).unwrap();
-            to.write_all(&placed(Some(0))).unwrap();
+            to.write_all(&placed(0)).unwrap();
             from.read_exact(&mut [0; MARK]).unwrap();
             to.write_all(&SEEN).unwrap();
             let _ = ended.recv();
@@ -965,7 +935,7 @@ mod tests {
         );
         // No room for a third while the two are held, and room once the old
         // stream and its planes go.
-        assert!(!Stream::open(&after, size).unwrap().shares());
+        assert!(Stream::open(&after, size).is_err());
         drop((old_planes, old));
         assert_eq!(region.held().len(), 1);
         assert!(Stream::open(&after, size).unwrap().shares());
@@ -1434,29 +1404,24 @@ mod tests {
         assert!(why.contains("no part of a 64x48 picture"), "{why}");
     }
 
-    /// A stream the shared memory has no room for, its places held, has its
-    /// pictures over the connection, and the place a stream held is
-    /// another's once it ends.
+    /// A stream the shared memory has no room for, its places held, is
+    /// refused, told why, and its pictures never cross the connection in
+    /// place of the memory; and the place a stream held is another's once it
+    /// ends.
     #[test]
-    fn a_stream_with_no_room_crosses_the_connection() {
+    fn a_stream_with_no_room_is_refused() {
         let size = (64, 64);
         let (_file, region, places) = shared("room", picture_bytes(size));
         let agent = Agent::new(agent_sharing(Some(places)), KEY.to_vec()).sharing(region);
         let first = Stream::open(&agent, size).unwrap();
         assert!(first.shares());
-        let mut second = Stream::open(&agent, size).unwrap();
-        assert!(!second.shares());
-        let mut planes = Planes::new(64, 64);
-        planes.y.fill(77);
-        let mut got = Vec::new();
-        assert!(second.frame(&mut planes, true, 30, &mut got).unwrap());
-        let mut expected = Vec::new();
-        echo(&planes, true, 30, &mut expected);
-        assert!(got == expected);
+        let why = format!("{:#}", Stream::open(&agent, size).err().unwrap());
+        assert!(why.contains("no room for a 64x64 picture"), "{why}");
+        assert!(why.contains("give the memory more room"), "{why}");
         drop(first);
         // Its thread ends as the connection does, a moment after.
         let began = std::time::Instant::now();
-        while !Stream::open(&agent, size).unwrap().shares() {
+        while Stream::open(&agent, size).is_err() {
             assert!(
                 began.elapsed() < Duration::from_secs(5),
                 "the place is still held"
@@ -1483,7 +1448,7 @@ mod tests {
         let other = Agent::new(agent_sharing(Some(agents.clone())), KEY.to_vec()).sharing(region);
         assert!(why(other).contains("other memory"));
         // And a daemon that shares none with an agent that does sends its
-        // pictures over the connection.
+        // pictures over the connection, packed.
         let plain = Agent::new(agent_sharing(Some(agents)), KEY.to_vec());
         assert!(!Stream::open(&plain, size).unwrap().shares());
     }

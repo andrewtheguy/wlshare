@@ -228,13 +228,14 @@ the server resolves the client's keysyms through the same keymap it uploads.
 A host with no GPU codes its H.264 on its processor. Experimentally, it can
 borrow the hardware encoder of another machine over a wired link that is very
 fast: above all a virtual machine borrowing its host's, the pictures crossing
-a bridge inside the one machine, or else a wired machine on a LAN: one faster
-than gigabit, or a gigabit one with wlshare compressing the pictures
-(`compress`, lossless, the video measured in about half of the bytes at
-1920×1080 and under two fifths at 3840×2160).
+a bridge inside the one machine, or else a wired machine on a LAN, gigabit
+or faster, wlshare packing the pictures on their way (`compress`, on by
+default and lossless, the video
+measured in about half of the bytes at 1920×1080 and under two fifths at
+3840×2160).
 That machine runs the encoding agent, `wlshare-enc-agent`, a package of its
 own. It is not for Wi-Fi or a link between sites: the pictures cross
-unencrypted, and uncompressed unless it is set otherwise, megabytes each.
+unencrypted, megabytes each before they are packed.
 [`docs/enc-agent.md`](docs/enc-agent.md) is how to set the two up, with a
 virtual machine and its host from start to finish.
 
