@@ -37,17 +37,9 @@ H.264 in three planes on the hardware H.264 encoder a machine already has
 The daemon codes it for a client that lists `WLS4`
 ([As H.264 at 4:4:4, in three planes](architecture.md#as-h264-at-444-in-three-planes)):
 the picture's three planes, each an H.264 stream at 4:2:0 by the encoder the
-video has, the GPU's where there is one. What is left before a person can
-choose it:
+video has, the GPU's where there is one, which zDesk offers as *H.264 4:4:4
+(alpha)*. What is left:
 
-- **zDesk.** The gateway lists `WLS4` for a session that asks for the
-  picture, on `wlshare-proto` at the tag that has it, and passes each frame
-  on as it came. The page splits a frame (`split_planes`), decodes each
-  plane with a WebCodecs decoder of its own, and puts the three together in
-  a shader from the decoders' own pictures, each sample a converted pixel's
-  luma, by the protocol's text. A picker option beside *VP9 4:4:4 (alpha)*,
-  greyed where a browser will not open three H.264 decoders at the
-  desktop's size; then its page on zdesk.dev.
 - **On the encoding agent.** A daemon set to an agent codes the three
   planes by libx264 on its own processor, which is the opposite of what the
   agent is for. Each plane is a stream at 4:2:0 as the link already
