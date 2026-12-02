@@ -42,8 +42,9 @@
 //! matters less: a desktop's frames are the small ones, and one coder is
 //! what both ends have.
 //!
-//! **The bytes.** A rectangle's rows are packed one at a time, its luma
-//! rows and then its chroma rows, half as many. A row that is the
+//! **The bytes.** A rectangle's rows are packed one at a time, plane by
+//! plane: its luma rows and then, at 4:2:0, its chroma rows, half as many,
+//! or, at 4:4:4, its U rows and then its V rows, as many. A row that is the
 //! one above it, sample for sample, is one byte, 1, and nothing after: a
 //! page's margins, a window's flat ground and the lines between a
 //! terminal's, which neither end then takes a difference of. A rectangle's
@@ -74,6 +75,26 @@
 //! being zero; then the blocks. Nothing says how long a row is: its widths
 //! do, and the rectangle's own.
 //!
+//! **The chroma at 4:4:4** is twice luma's samples, each plane packed apart
+//! and otherwise. A sample is less the row above it smoothed,
+//! `avg(avg(above_left, above_right), above)`, where `avg` rounds up: a
+//! played picture's chroma is a smooth surface that rounding dithers
+//! between two values, and the smoothed row rounded up sits on the upper,
+//! leaving differences of 0 and -1. A row's ends take the sample above for
+//! the neighbour they lack, one sample wide is less the one above alone,
+//! and a rectangle's first row is predicted by its left, as luma's is.
+//! Each block's header is then a byte before it rather than half of one
+//! ahead of the row: its width in the high four bits, and in the low four a
+//! bit for each of its eights, set where that eight is written a bit
+//! narrower than the block, so that one wide difference no longer widens
+//! the other 24; an eight the row does not reach has its bit clear. The
+//! reader adds each difference to what the row above says, nothing waiting
+//! on the sample to its left. Measured as luma's was
+//! (`docs/video-performance.md`, *Lossless packing for a 4:4:4 agent
+//! link*): a quarter of the DrivingPOV sample's chroma bytes at 1920×1080,
+//! and of the ways measured the quickest, packed, sent and read, on 17 of
+//! the 18 videos at 940 Mbit/s.
+//!
 //! **Why 32 at a width.** A block's width is its largest difference's, so
 //! a larger block writes more of its differences wider than they need and
 //! has fewer widths to work out and to read. At 16 a video that fills the
@@ -95,7 +116,7 @@ use std::ops::Range;
 use anyhow::Context as _;
 
 use crate::agent::link::Span;
-use crate::h264::Planes;
+use crate::h264::{Format, Planes};
 
 /// How many differences are written at one width.
 pub const BLOCK: usize = 32;
@@ -129,9 +150,35 @@ fn groups(width: usize) -> usize {
 }
 
 /// The most bytes a row of `width` samples packs to: its first byte, its
-/// widths, and every group at eight bits.
+/// widths or its blocks' bytes, whichever are more, and every group at
+/// eight bits.
 fn most(width: usize) -> usize {
-    1 + widths(width) + groups(width) * GROUP
+    1 + blocks(width) + groups(width) * GROUP
+}
+
+/// How a plane's rows are predicted and their blocks said.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Predictor {
+    /// From the samples to the left, above and above-left, the left one
+    /// `step` back, and a block's width four bits: luma's, and 4:2:0
+    /// chroma's, whose samples are U and V by turns.
+    Gradient(usize),
+    /// From the row above smoothed, and a block's width and its narrower
+    /// eights a byte: a 4:4:4 chroma plane's.
+    Smoothed,
+}
+
+/// How each plane of a picture in `format` is packed, in
+/// [`Planes::split`]'s order.
+fn predictors(format: Format) -> &'static [Predictor] {
+    match format {
+        Format::Nv12 => &[Predictor::Gradient(1), Predictor::Gradient(2)],
+        Format::I444 => &[
+            Predictor::Gradient(1),
+            Predictor::Smoothed,
+            Predictor::Smoothed,
+        ],
+    }
 }
 
 /// A row's differences from what its neighbours predict, into as much of
@@ -227,6 +274,76 @@ fn sums<const S: usize>(row: &mut [u8]) {
             *sample = *before;
         }
     }
+}
+
+/// The mean of two samples, rounded up: `pavgb`'s.
+#[inline(always)]
+fn avg(a: u8, b: u8) -> u8 {
+    ((u16::from(a) + u16::from(b) + 1) >> 1) as u8
+}
+
+/// What the row above says of a sample: the sample above and the mean of
+/// its two neighbours, meaned, each mean rounded up; the sample above twice
+/// over, as `(left + 2 above + right + 3) >> 2` all but always is.
+#[inline(always)]
+fn smoothed(left: u8, above: u8, right: u8) -> u8 {
+    avg(avg(left, right), above)
+}
+
+/// A 4:4:4 chroma row's differences into as much of `out`: from the row
+/// `up` smoothed, a row's ends taking the sample above for the neighbour
+/// they lack; or for a rectangle's first row, which has none, from the
+/// sample to the left, its first sample as it is.
+#[inline(always)]
+fn smooth_differences(row: &[u8], up: Option<&[u8]>, out: &mut [u8]) {
+    let Some(up) = up else {
+        differences(row, None, 1, out);
+        return;
+    };
+    let width = row.len();
+    if width == 1 {
+        out[0] = row[0].wrapping_sub(up[0]);
+        return;
+    }
+    out[0] = row[0].wrapping_sub(smoothed(up[0], up[0], up[1]));
+    for ((((d, &x), &left), &right), &above) in out[1..width - 1]
+        .iter_mut()
+        .zip(&row[1..width - 1])
+        .zip(&up[..width - 2])
+        .zip(&up[2..])
+        .zip(&up[1..width - 1])
+    {
+        *d = x.wrapping_sub(smoothed(left, above, right));
+    }
+    out[width - 1] =
+        row[width - 1].wrapping_sub(smoothed(up[width - 2], up[width - 1], up[width - 1]));
+}
+
+/// A 4:4:4 chroma row's samples back from its differences, where they lie:
+/// each added to what the row above says of it, none waiting on the sample
+/// to its left; or a first row's running sum.
+#[inline(always)]
+fn smooth_samples(row: &mut [u8], up: Option<&[u8]>) {
+    let Some(up) = up else {
+        sums::<1>(row);
+        return;
+    };
+    let width = row.len();
+    if width == 1 {
+        row[0] = row[0].wrapping_add(up[0]);
+        return;
+    }
+    row[0] = row[0].wrapping_add(smoothed(up[0], up[0], up[1]));
+    for (((d, &left), &right), &above) in row[1..width - 1]
+        .iter_mut()
+        .zip(&up[..width - 2])
+        .zip(&up[2..])
+        .zip(&up[1..width - 1])
+    {
+        *d = d.wrapping_add(smoothed(left, above, right));
+    }
+    row[width - 1] =
+        row[width - 1].wrapping_add(smoothed(up[width - 2], up[width - 1], up[width - 1]));
 }
 
 /// Eight numbers of `bits` bits, a byte each in `x`, as one number of eight
@@ -328,6 +445,140 @@ fn pack(differences: &[u8], groups: usize, widths: &mut [u8], out: &mut [u8]) ->
     at
 }
 
+/// The bits at and above the `n`th of every byte, for `n` up to seven.
+const HIGH: [u64; 8] = {
+    let mut high = [0; 8];
+    let mut n = 0;
+    while n < 8 {
+        high[n] = ((0xFFu64 << n) & 0xFF) * 0x0101_0101_0101_0101;
+        n += 1;
+    }
+    high
+};
+
+/// Which of a block's four eights of folded differences fit in a bit fewer
+/// than the block's `bits`, which are some: a bit each, the first eight's
+/// the lowest.
+#[inline(always)]
+fn narrower(folded: &[u8; BLOCK], bits: u32) -> u32 {
+    let high = HIGH[(bits - 1) as usize];
+    let mut flags = 0;
+    for (n, group) in folded.as_chunks::<GROUP>().0.iter().enumerate() {
+        flags |= u32::from(u64::from_le_bytes(*group) & high == 0) << n;
+    }
+    flags
+}
+
+/// A block's byte: its width in the high four bits and, in the low four, a
+/// bit for each eight written a bit narrower; none past the row's `eights`.
+#[inline(always)]
+fn narrow_block(block: &[u8; BLOCK], folded: &mut [u8; BLOCK], eights: usize) -> (u32, u32) {
+    let bits = fold(block, folded);
+    let flags = if bits == 0 {
+        0
+    } else {
+        narrower(folded, bits) & ((1 << eights) - 1)
+    };
+    (bits, flags)
+}
+
+/// A 4:4:4 chroma row's differences, whole blocks of them and zero past the
+/// row's `groups`, packed: a byte a block into `header` and its eights into
+/// `out`, which has room for eight bytes a group. How many bytes the eights
+/// took.
+#[inline(always)]
+fn pack_narrow(differences: &[u8], groups: usize, header: &mut [u8], out: &mut [u8]) -> usize {
+    let blocks = differences.as_chunks::<BLOCK>().0;
+    let whole = groups / (BLOCK / GROUP);
+    let mut at = 0;
+    let mut folded = [0u8; BLOCK];
+    for (block, head) in blocks[..whole].iter().zip(&mut *header) {
+        let (bits, flags) = narrow_block(block, &mut folded, BLOCK / GROUP);
+        *head = (bits << 4 | flags) as u8;
+        if bits == 0 {
+            continue;
+        }
+        for (n, group) in folded.as_chunks::<GROUP>().0.iter().enumerate() {
+            at = write(group, bits - (flags >> n & 1), out, at);
+        }
+    }
+    if let Some(block) = blocks.get(whole) {
+        let eights = groups % (BLOCK / GROUP);
+        let (bits, flags) = narrow_block(block, &mut folded, eights);
+        header[whole] = (bits << 4 | flags) as u8;
+        if bits > 0 {
+            for (n, group) in folded.as_chunks::<GROUP>().0[..eights].iter().enumerate() {
+                at = write(group, bits - (flags >> n & 1), out, at);
+            }
+        }
+    }
+    at
+}
+
+/// How many bytes the eights of a 4:4:4 chroma row of `groups` groups are,
+/// by its blocks' bytes: an error for a width past eight bits, an eight
+/// narrower than none, or one past the row.
+fn packed_narrow(header: &[u8], groups: usize) -> anyhow::Result<usize> {
+    let short = groups % (BLOCK / GROUP);
+    let mut bytes = 0;
+    let mut bad = false;
+    for (n, &head) in header.iter().enumerate() {
+        let (bits, flags) = (u32::from(head >> 4), u32::from(head & 15));
+        // Every eight of a whole block, or as many as the row reaches into.
+        let eights = if n + 1 == header.len() && short > 0 {
+            short
+        } else {
+            BLOCK / GROUP
+        };
+        if bits > 8 || (bits == 0 && flags != 0) || flags >> eights != 0 {
+            bad = true;
+            continue;
+        }
+        bytes += bits as usize * eights - flags.count_ones() as usize;
+    }
+    anyhow::ensure!(!bad, "a packed row's blocks say widths none has");
+    Ok(bytes)
+}
+
+/// A 4:4:4 chroma row's differences from its blocks' bytes, which
+/// [`packed_narrow`] took, and its eights at the start of `from`, which has
+/// a word to read past them: into whole blocks of `differences`, the row's
+/// `groups` and no more, what is past them in a short last block left as
+/// it was.
+#[inline(always)]
+fn unpack_narrow(header: &[u8], from: &[u8], groups: usize, differences: &mut [u8]) {
+    let (whole, last) = differences
+        .as_chunks_mut::<BLOCK>()
+        .0
+        .split_at_mut(groups / (BLOCK / GROUP));
+    let mut at = 0;
+    for (block, &head) in whole.iter_mut().zip(header) {
+        let (bits, flags) = (u32::from(head >> 4), u32::from(head & 15));
+        if bits == 0 {
+            block.fill(0);
+            continue;
+        }
+        for (n, group) in block.as_chunks_mut::<GROUP>().0.iter_mut().enumerate() {
+            at = read(group, bits - (flags >> n & 1), from, at);
+        }
+    }
+    if let Some(block) = last.first_mut() {
+        let head = header[whole.len()];
+        let (bits, flags) = (u32::from(head >> 4), u32::from(head & 15));
+        let short = groups % (BLOCK / GROUP);
+        if bits == 0 {
+            block[..short * GROUP].fill(0);
+            return;
+        }
+        for (n, group) in block.as_chunks_mut::<GROUP>().0[..short]
+            .iter_mut()
+            .enumerate()
+        {
+            at = read(group, bits - (flags >> n & 1), from, at);
+        }
+    }
+}
+
 /// How many bytes the blocks of a row of `groups` groups are, by its
 /// `widths`: an error for a width past eight bits, or a last half that is
 /// not zero.
@@ -423,9 +674,9 @@ fn unpack_short(widths: &[u8], from: &[u8], groups: usize, differences: &mut [u8
     }
 }
 
-/// The rows `rows` of `plane`, `width` samples of each from `x`, packed into
-/// `out`, which has room for the most they pack to: how many bytes they
-/// took. `scratch` is a row's blocks, zero past its `width`.
+/// The rows `rows` of `plane`, `width` samples of each from `x`, packed by
+/// `predictor` into `out`, which has room for the most they pack to: how
+/// many bytes they took. `scratch` is a row's blocks, zero past its `width`.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn pack_rows_in(
@@ -434,11 +685,15 @@ fn pack_rows_in(
     x: usize,
     width: usize,
     rows: Range<usize>,
-    step: usize,
+    predictor: Predictor,
     scratch: &mut [u8],
     out: &mut [u8],
 ) -> usize {
-    let (widths, groups) = (widths(width), groups(width));
+    let groups = groups(width);
+    let head = match predictor {
+        Predictor::Gradient(_) => widths(width),
+        Predictor::Smoothed => blocks(width),
+    };
     let mut at = 0;
     for row in rows.clone() {
         let samples = &plane[row * stride + x..][..width];
@@ -451,10 +706,19 @@ fn pack_rows_in(
             continue;
         }
         out[at] = PACKED;
-        let (row_widths, blocks) = out[at + 1..][..widths + groups * GROUP].split_at_mut(widths);
-        row_widths.fill(0);
-        differences(samples, up, step, scratch);
-        at += 1 + widths + pack(scratch, groups, row_widths, blocks);
+        let (header, blocks) = out[at + 1..][..head + groups * GROUP].split_at_mut(head);
+        at += 1 + head;
+        at += match predictor {
+            Predictor::Gradient(step) => {
+                header.fill(0);
+                differences(samples, up, step, scratch);
+                pack(scratch, groups, header, blocks)
+            }
+            Predictor::Smoothed => {
+                smooth_differences(samples, up, scratch);
+                pack_narrow(scratch, groups, header, blocks)
+            }
+        };
     }
     at
 }
@@ -469,46 +733,62 @@ fn pack_rows_wide(
     x: usize,
     width: usize,
     rows: Range<usize>,
-    step: usize,
+    predictor: Predictor,
     scratch: &mut [u8],
     out: &mut [u8],
 ) -> usize {
-    pack_rows_in(plane, stride, x, width, rows, step, scratch, out)
+    pack_rows_in(plane, stride, x, width, rows, predictor, scratch, out)
 }
 
-/// A row unpacked into `row`, where it lies in its plane below `up`:
-/// straight into it where it is whole blocks, and by way of `scratch`, its
-/// blocks, where its last is short.
+/// A row unpacked by `predictor` into `row`, where it lies in its plane
+/// below `up`, from its `header`, its widths or its blocks' bytes, and its
+/// blocks at the start of `from`: straight into it where it is whole
+/// blocks of the gradient's, and by way of `scratch`, its blocks,
+/// otherwise.
 #[inline(always)]
 fn unpack_row_in(
-    widths: &[u8],
+    header: &[u8],
     from: &[u8],
     scratch: &mut [u8],
     row: &mut [u8],
     up: Option<&[u8]>,
-    step: usize,
+    predictor: Predictor,
 ) {
-    if row.len().is_multiple_of(BLOCK) {
-        unpack(widths, from, row);
-    } else {
-        unpack_short(widths, from, groups(row.len()), scratch);
-        row.copy_from_slice(&scratch[..row.len()]);
+    let width = row.len();
+    match predictor {
+        Predictor::Gradient(step) => {
+            if width.is_multiple_of(BLOCK) {
+                unpack(header, from, row);
+            } else {
+                unpack_short(header, from, groups(width), scratch);
+                row.copy_from_slice(&scratch[..width]);
+            }
+            samples(row, up, step);
+        }
+        Predictor::Smoothed => {
+            if width.is_multiple_of(BLOCK) {
+                unpack_narrow(header, from, groups(width), row);
+            } else {
+                unpack_narrow(header, from, groups(width), scratch);
+                row.copy_from_slice(&scratch[..width]);
+            }
+            smooth_samples(row, up);
+        }
     }
-    samples(row, up, step);
 }
 
 /// [`unpack_row_in`] for a processor with AVX2 and BMI2.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi2")]
 fn unpack_row_wide(
-    widths: &[u8],
+    header: &[u8],
     from: &[u8],
     scratch: &mut [u8],
     row: &mut [u8],
     up: Option<&[u8]>,
-    step: usize,
+    predictor: Predictor,
 ) {
-    unpack_row_in(widths, from, scratch, row, up, step);
+    unpack_row_in(header, from, scratch, row, up, predictor);
 }
 
 /// Whether the processor has what the second copy is compiled for.
@@ -547,17 +827,18 @@ impl Packed {
     }
 
     /// `span`'s rows of `planes` packed after what is packed already, its
-    /// luma rows and then its chroma rows: where they are in
+    /// luma rows and then its chroma rows, each plane's: where they are in
     /// [`Self::bytes`].
     pub fn rows(&mut self, span: &Span, planes: &Planes) -> Range<usize> {
         let start = self.len;
         let stride = planes.stride;
         self.scratch.clear();
         self.scratch.resize(blocks(span.w) * BLOCK, 0);
-        for ((plane, rows), step) in [&planes.y, &planes.uv]
+        for ((plane, rows), &predictor) in planes
+            .split()
             .into_iter()
-            .zip(span.plane_rows())
-            .zip([1, 2])
+            .zip(span.plane_rows(planes.format))
+            .zip(predictors(planes.format))
         {
             let room = self.len + rows.len() * most(span.w);
             if self.bytes.len() < room {
@@ -585,7 +866,7 @@ impl Packed {
                         span.x,
                         span.w,
                         rows,
-                        step,
+                        predictor,
                         &mut self.scratch,
                         out,
                     )
@@ -598,7 +879,7 @@ impl Packed {
                 span.x,
                 span.w,
                 rows,
-                step,
+                predictor,
                 &mut self.scratch,
                 out,
             );
@@ -639,20 +920,27 @@ impl Unpacker {
         from: &mut impl Read,
         planes: &mut Planes,
     ) -> anyhow::Result<usize> {
-        let stride = planes.stride;
+        let (stride, format) = (planes.stride, planes.format);
         let (count, width, groups) = (blocks(span.w), span.w, groups(span.w));
-        self.widths.resize(widths(width), 0);
         self.scratch.resize(count * BLOCK, 0);
         // A word past the most a row's blocks are, for the last half's read.
         self.blocks.resize(count * BLOCK + 8, 0);
         #[cfg(target_arch = "x86_64")]
         let wide = wide();
         let mut read = 0;
-        for ((plane, rows), step) in [&mut planes.y, &mut planes.uv]
+        for ((plane, rows), &predictor) in planes
+            .split_mut()
             .into_iter()
-            .zip(span.plane_rows())
-            .zip([1, 2])
+            .zip(span.plane_rows(format))
+            .zip(predictors(format))
         {
+            self.widths.resize(
+                match predictor {
+                    Predictor::Gradient(_) => widths(width),
+                    Predictor::Smoothed => count,
+                },
+                0,
+            );
             for row in rows.clone() {
                 let mut first = [0];
                 from.read_exact(&mut first)
@@ -681,7 +969,10 @@ impl Unpacker {
                 }
                 from.read_exact(&mut self.widths)
                     .context("reading a packed row's widths")?;
-                let bytes = packed(&self.widths, groups)?;
+                let bytes = match predictor {
+                    Predictor::Gradient(_) => packed(&self.widths, groups)?,
+                    Predictor::Smoothed => packed_narrow(&self.widths, groups)?,
+                };
                 from.read_exact(&mut self.blocks[..bytes])
                     .context("reading a packed row")?;
                 read += self.widths.len() + bytes;
@@ -695,7 +986,7 @@ impl Unpacker {
                             &mut self.scratch,
                             into,
                             up,
-                            step,
+                            predictor,
                         );
                     }
                     continue;
@@ -706,7 +997,7 @@ impl Unpacker {
                     &mut self.scratch,
                     into,
                     up,
-                    step,
+                    predictor,
                 );
             }
         }
@@ -729,38 +1020,73 @@ mod tests {
         }
     }
 
-    /// A picture with something of everything a screen shows: flat, a ramp,
-    /// a ramp with noise on it, and noise, a quarter of its rows each.
-    fn picture(width: u16, height: u16, seed: u32) -> Planes {
-        let mut planes = Planes::new(width, height);
-        let (stride, (w, h)) = (planes.stride, planes.coded);
-        let mut next = noise(seed);
-        for (plane, rows) in [(&mut planes.y, h), (&mut planes.uv, h / 2)] {
-            for row in 0..rows {
+    /// The rectangle that is the whole of `planes`' coded picture.
+    fn whole(planes: &Planes) -> Span {
+        Span {
+            x: 0,
+            y: 0,
+            w: planes.coded.0,
+            h: planes.coded.1,
+        }
+    }
+
+    /// Every plane's rows of `planes` set by `fill`, from a sample's column
+    /// and row and the plane's count of rows.
+    fn fill(planes: &mut Planes, mut fill: impl FnMut(usize, usize, usize) -> u8) {
+        let (stride, w) = (planes.stride, planes.coded.0);
+        let rows = whole(planes).plane_rows(planes.format);
+        for (plane, rows) in planes.split_mut().into_iter().zip(rows) {
+            let count = rows.len();
+            for row in rows {
                 for (x, sample) in plane[row * stride..][..w].iter_mut().enumerate() {
-                    *sample = match row * 4 / rows.max(1) {
-                        0 => 37,
-                        1 => (x + row) as u8,
-                        2 => ((x / 3 + row) as u8).wrapping_add((next() % 5) as u8),
-                        _ => next() as u8,
-                    };
+                    *sample = fill(x, row, count);
                 }
             }
         }
+    }
+
+    /// A picture with something of everything a screen shows: flat, a ramp,
+    /// a ramp with noise on it, and noise, a quarter of each plane's rows
+    /// each.
+    fn picture(format: Format, width: u16, height: u16, seed: u32) -> Planes {
+        let mut planes = Planes::new(format, width, height);
+        let mut next = noise(seed);
+        fill(&mut planes, |x, row, rows| match row * 4 / rows.max(1) {
+            0 => 37,
+            1 => (x + row) as u8,
+            2 => ((x / 3 + row) as u8).wrapping_add((next() % 5) as u8),
+            _ => next() as u8,
+        });
         planes
+    }
+
+    /// The pictures the tests are run on: at 4:2:0 of even sides and odd, as
+    /// wide as their planes' stride and not, and two samples a side; and at
+    /// 4:4:4 the same and one a side.
+    fn pictures() -> Vec<(Format, u16, u16)> {
+        let sizes = [(149, 89), (128, 70), (16, 2), (2, 2), (1920, 64), (333, 35)];
+        let mut all: Vec<_> = sizes.iter().map(|&(w, h)| (Format::Nv12, w, h)).collect();
+        all.extend(sizes.iter().map(|&(w, h)| (Format::I444, w, h)));
+        all.push((Format::I444, 1, 1));
+        all
     }
 
     /// The rectangles a picture is tried on: the whole of it, its last
     /// macroblock column and row, which an odd picture leaves short, a
-    /// rectangle inside, and its smallest.
-    fn spans((w, h): (usize, usize)) -> Vec<Span> {
+    /// rectangle inside, and its smallest; at 4:4:4 a rectangle of odd
+    /// numbers too.
+    fn spans(format: Format, (w, h): (usize, usize)) -> Vec<Span> {
+        let least = match format {
+            Format::Nv12 => 2,
+            Format::I444 => 1,
+        };
         let mut spans = vec![
             Span { x: 0, y: 0, w, h },
             Span {
                 x: 0,
                 y: 0,
-                w: 2,
-                h: 2,
+                w: least,
+                h: least,
             },
         ];
         let (left, top) = ((w - 1) / 16 * 16, (h - 1) / 16 * 16);
@@ -783,6 +1109,14 @@ mod tests {
                 w: 30,
                 h: 22,
             });
+            if format == Format::I444 {
+                spans.push(Span {
+                    x: 3,
+                    y: 5,
+                    w: 41,
+                    h: 33,
+                });
+            }
         }
         spans
     }
@@ -791,12 +1125,19 @@ mod tests {
     /// at a time, which shares nothing with the coder: the independent
     /// decoder the packer is held to.
     fn read_naively(span: &Span, bytes: &[u8], planes: &mut Planes) -> usize {
-        let stride = planes.stride;
+        let (stride, format) = (planes.stride, planes.format);
         let mut at = 0;
-        for ((plane, rows), step) in [&mut planes.y, &mut planes.uv]
+        // Each plane's step to the left, and whether its rows are predicted
+        // from the row above smoothed, each block a byte of its own.
+        let kinds: &[(usize, bool)] = match format {
+            Format::Nv12 => &[(1, false), (2, false)],
+            Format::I444 => &[(1, false), (1, true), (1, true)],
+        };
+        for ((plane, rows), &(step, smooth)) in planes
+            .split_mut()
             .into_iter()
-            .zip(span.plane_rows())
-            .zip([1, 2])
+            .zip(span.plane_rows(format))
+            .zip(kinds)
         {
             for row in rows.clone() {
                 let first = bytes[at];
@@ -816,16 +1157,26 @@ mod tests {
                 }
                 assert_eq!(first, 0);
                 let count = span.w.div_ceil(32);
-                let widths = &bytes[at..at + count.div_ceil(2)];
-                at += widths.len();
+                // A block's width and which of its eights are a bit
+                // narrower: four bits a block, or a byte.
+                let header = &bytes[at..at + if smooth { count } else { count.div_ceil(2) }];
+                at += header.len();
                 let mut differences = Vec::new();
                 for block in 0..count {
-                    let pair = widths[block / 2];
-                    let bits = usize::from(if block % 2 == 0 { pair >> 4 } else { pair & 15 });
+                    let (bits, narrow) = if smooth {
+                        (usize::from(header[block] >> 4), header[block] & 15)
+                    } else {
+                        let pair = header[block / 2];
+                        (
+                            usize::from(if block % 2 == 0 { pair >> 4 } else { pair & 15 }),
+                            0,
+                        )
+                    };
                     // Four numbers of eight differences, or as many as the
                     // row reaches into where the block is its last.
                     let numbers = (span.w - block * 32).min(32).div_ceil(8);
-                    for _number in 0..numbers {
+                    for n in 0..numbers {
+                        let bits = bits - usize::from(narrow >> n & 1);
                         let number = &bytes[at..at + bits];
                         at += bits;
                         for k in 0..8 {
@@ -842,18 +1193,43 @@ mod tests {
                         }
                     }
                 }
+                let sample = |plane: &[u8], row: usize, i: usize| {
+                    i32::from(plane[row * stride + span.x + i])
+                };
                 for i in 0..span.w {
-                    let sample = |row: usize, i: usize| i32::from(plane[row * stride + span.x + i]);
                     let first = row == rows.start;
-                    let left = if i >= step { sample(row, i - step) } else { 0 };
-                    let above = if first { 0 } else { sample(row - 1, i) };
-                    let corner = if first || i < step {
-                        0
+                    let predicted = if smooth && !first {
+                        // The mean, rounded up, of the sample above and of
+                        // its neighbours' mean, rounded up, a row's ends
+                        // taking the sample above for the one they lack.
+                        let above = sample(plane, row - 1, i);
+                        let left = if i > 0 {
+                            sample(plane, row - 1, i - 1)
+                        } else {
+                            above
+                        };
+                        let right = if i + 1 < span.w {
+                            sample(plane, row - 1, i + 1)
+                        } else {
+                            above
+                        };
+                        ((left + right + 1) / 2 + above + 1) / 2
                     } else {
-                        sample(row - 1, i - step)
+                        let left = if i >= step {
+                            sample(plane, row, i - step)
+                        } else {
+                            0
+                        };
+                        let above = if first { 0 } else { sample(plane, row - 1, i) };
+                        let corner = if first || i < step {
+                            0
+                        } else {
+                            sample(plane, row - 1, i - step)
+                        };
+                        left + above - corner
                     };
                     plane[row * stride + span.x + i] =
-                        (differences[i] + left + above - corner).rem_euclid(256) as u8;
+                        (differences[i] + predicted).rem_euclid(256) as u8;
                 }
             }
         }
@@ -863,7 +1239,11 @@ mod tests {
     /// The rows of `span` as they lie in `planes`.
     fn rows_of(span: &Span, planes: &Planes) -> Vec<u8> {
         let mut rows = Vec::new();
-        for (plane, range) in [&planes.y, &planes.uv].into_iter().zip(span.plane_rows()) {
+        for (plane, range) in planes
+            .split()
+            .into_iter()
+            .zip(span.plane_rows(planes.format))
+        {
             for row in range {
                 rows.extend_from_slice(&plane[row * planes.stride + span.x..][..span.w]);
             }
@@ -879,7 +1259,7 @@ mod tests {
     /// so two numbers of its four.
     #[test]
     fn a_rectangle_packs_to_these_bytes() {
-        let mut planes = Planes::new(16, 4);
+        let mut planes = Planes::new(Format::Nv12, 16, 4);
         let stride = planes.stride;
         planes.y[..16].fill(100);
         for row in 1..3 {
@@ -905,41 +1285,93 @@ mod tests {
         assert_eq!(packed.bytes(), expected);
     }
 
+    /// The same at 4:4:4, where each chroma plane is predicted from the row
+    /// above smoothed and a block is a byte: a flat luma, its first sample
+    /// at eight bits and the rows after it the row above; a U plane whose
+    /// first row is dithered between 133 and 134, by its left at eight bits
+    /// and its second eight at seven; below it the dither turned about,
+    /// which the row above smoothed says is 134 throughout, so a bit a
+    /// sample, but for its last, 135, which is one more, so that its first
+    /// eight is written a bit narrower than its block; and a row of 134
+    /// under it, all but its last as predicted, its first eight no bits. A
+    /// grey V plane is its first sample and a row above twice.
+    #[test]
+    fn a_rectangle_at_444_packs_to_these_bytes() {
+        let mut planes = Planes::new(Format::I444, 16, 3);
+        let stride = planes.stride;
+        for row in 0..3 {
+            planes.y[row * stride..][..16].fill(100);
+        }
+        {
+            let mut split = planes.split_mut();
+            let u = &mut split[1];
+            for x in 0..16 {
+                u[x] = if x % 2 == 0 { 133 } else { 134 };
+                u[stride + x] = if x % 2 == 0 { 134 } else { 133 };
+            }
+            u[stride + 15] = 135;
+            u[2 * stride..][..16].fill(134);
+        }
+        let span = Span {
+            x: 0,
+            y: 0,
+            w: 16,
+            h: 3,
+        };
+        let mut packed = Packed::default();
+        let mut expected = vec![0, 0x80, 200];
+        expected.extend_from_slice(&[0; 15]);
+        expected.extend_from_slice(&[1, 1]);
+        expected.extend_from_slice(&[0, 0x82, 0xF5, 2, 1, 2, 1, 2, 1, 2]);
+        expected.extend_from_slice(&[0x01, 0x41, 0x40, 0x10, 0x10, 0x04, 0x04]);
+        expected.extend_from_slice(&[0, 0x21, 0xAA, 0x44, 0x84]);
+        expected.extend_from_slice(&[0, 0x11, 0x80]);
+        expected.extend_from_slice(&[0, 0x82, 0xFF]);
+        expected.extend_from_slice(&[0; 14]);
+        expected.extend_from_slice(&[1, 1]);
+        assert_eq!(packed.rows(&span, &planes), 0..expected.len());
+        assert_eq!(packed.bytes(), expected);
+        let mut back = Planes::new(Format::I444, 16, 3);
+        let mut from = packed.bytes();
+        Unpacker::default()
+            .read_rows(&span, &mut from, &mut back)
+            .unwrap();
+        assert_eq!(rows_of(&span, &back), rows_of(&span, &planes));
+    }
+
     /// What is packed comes back sample for sample, by the agent's reader
-    /// and by one written from the format's words alone, for pictures of
-    /// even and odd sides, as wide as their planes' stride and not, and
-    /// rectangles that are the whole of one, its short last column and row,
-    /// and two samples a side; and a rectangle packed after another starts
-    /// where that one ended. So do rows copied as they are, a byte and the
-    /// samples each.
+    /// and by one written from the format's words alone, for every picture
+    /// and rectangle of [`pictures`] and [`spans`]; and a rectangle packed
+    /// after another starts where that one ended. So do rows copied as they
+    /// are, a byte and the samples each.
     #[test]
     fn what_is_packed_comes_back() {
-        for ((width, height), copying) in
-            [(149, 89), (128, 70), (16, 2), (2, 2), (1920, 64), (333, 35)]
-                .into_iter()
-                .flat_map(|size| [(size, false), (size, true)])
+        for ((format, width, height), copying) in pictures()
+            .into_iter()
+            .flat_map(|picture| [(picture, false), (picture, true)])
         {
-            let planes = picture(width, height, u32::from(width) * 31 + u32::from(height));
+            let seed = u32::from(width) * 31 + u32::from(height);
+            let planes = picture(format, width, height, seed);
             let mut packed = if copying {
                 Packed::copying()
             } else {
                 Packed::default()
             };
             let mut unpacker = Unpacker::default();
-            for span in spans(planes.coded) {
+            for span in spans(format, planes.coded) {
                 let before = packed.bytes().len();
                 let range = packed.rows(&span, &planes);
                 assert_eq!(range.start, before);
                 assert_eq!(range.end, packed.bytes().len());
                 let bytes = &packed.bytes()[range];
                 if copying {
-                    let rows: usize = span.plane_rows().iter().map(Range::len).sum();
+                    let rows: usize = span.plane_rows(format).iter().map(Range::len).sum();
                     assert_eq!(bytes.len(), rows * (1 + span.w));
                     assert!(bytes.iter().step_by(1 + span.w).all(|&b| b == COPIED));
                 }
                 for naive in [false, true] {
                     // Over a picture that is another everywhere.
-                    let mut back = picture(width, height, 99);
+                    let mut back = picture(format, width, height, 99);
                     let read = if naive {
                         read_naively(&span, bytes, &mut back)
                     } else {
@@ -951,7 +1383,7 @@ mod tests {
                     assert_eq!(read, bytes.len());
                     assert!(
                         rows_of(&span, &back) == rows_of(&span, &planes),
-                        "{width}x{height}, {span:?}, copying {copying}, naive {naive}: another picture came back"
+                        "{format:?} {width}x{height}, {span:?}, copying {copying}, naive {naive}: another picture came back"
                     );
                 }
             }
@@ -965,60 +1397,79 @@ mod tests {
     /// is the same.
     #[test]
     fn a_row_that_is_the_one_above_is_one_byte() {
-        for (width, height) in [(149, 89), (128, 70)] {
-            let mut planes = picture(width, height, 5);
-            let (stride, (w, h)) = (planes.stride, planes.coded);
-            for (plane, rows) in [(&mut planes.y, h), (&mut planes.uv, h / 2)] {
-                plane[..4 * stride].fill(0);
-                for row in (4..rows).filter(|row| row % 4 != 0) {
-                    plane.copy_within((row - 1) * stride..(row - 1) * stride + w, row * stride);
+        for format in [Format::Nv12, Format::I444] {
+            for (width, height) in [(149, 89), (128, 70)] {
+                let mut planes = picture(format, width, height, 5);
+                let (stride, (w, h)) = (planes.stride, planes.coded);
+                let rows = whole(&planes).plane_rows(format);
+                for (plane, rows) in planes.split_mut().into_iter().zip(rows) {
+                    plane[..4 * stride].fill(0);
+                    for row in (4..rows.end).filter(|row| row % 4 != 0) {
+                        plane.copy_within((row - 1) * stride..(row - 1) * stride + w, row * stride);
+                    }
                 }
-            }
-            let mut all = spans((w, h));
-            // Its first luma row is the picture's row 17 again, and its
-            // first chroma row the picture's row 8.
-            all.push(Span {
-                x: 16,
-                y: 18,
-                w: 30,
-                h: 20,
-            });
-            let mut packed = Packed::default();
-            let mut unpacker = Unpacker::default();
-            for span in all {
-                let range = packed.rows(&span, &planes);
-                let bytes = &packed.bytes()[range];
-                let (widths, groups) = (widths(span.w), groups(span.w));
-                let mut at = 0;
-                for (plane, rows) in [&planes.y, &planes.uv].into_iter().zip(span.plane_rows()) {
-                    for row in rows.clone() {
-                        let samples = |row: usize| &plane[row * stride + span.x..][..span.w];
-                        let again = row > rows.start && samples(row) == samples(row - 1);
-                        assert_eq!(
-                            bytes[at],
-                            u8::from(again),
-                            "{width}x{height}, {span:?}, row {row}"
-                        );
-                        at += 1;
-                        if !again {
-                            at += widths + super::packed(&bytes[at..at + widths], groups).unwrap();
+                let mut all = spans(format, (w, h));
+                // Its first luma row is the picture's row 17 again, and its
+                // first chroma row the picture's row 8 at 4:2:0 and 17 at
+                // 4:4:4.
+                all.push(Span {
+                    x: 16,
+                    y: 18,
+                    w: 30,
+                    h: 20,
+                });
+                let mut packed = Packed::default();
+                let mut unpacker = Unpacker::default();
+                for span in all {
+                    let range = packed.rows(&span, &planes);
+                    let bytes = &packed.bytes()[range];
+                    let groups = groups(span.w);
+                    let mut at = 0;
+                    for ((plane, rows), &predictor) in planes
+                        .split()
+                        .into_iter()
+                        .zip(span.plane_rows(format))
+                        .zip(predictors(format))
+                    {
+                        for row in rows.clone() {
+                            let samples = |row: usize| &plane[row * stride + span.x..][..span.w];
+                            let again = row > rows.start && samples(row) == samples(row - 1);
+                            assert_eq!(
+                                bytes[at],
+                                u8::from(again),
+                                "{format:?} {width}x{height}, {span:?}, row {row}"
+                            );
+                            at += 1;
+                            if again {
+                                continue;
+                            }
+                            at += match predictor {
+                                Predictor::Gradient(_) => {
+                                    let head = widths(span.w);
+                                    head + super::packed(&bytes[at..at + head], groups).unwrap()
+                                }
+                                Predictor::Smoothed => {
+                                    let head = blocks(span.w);
+                                    head + packed_narrow(&bytes[at..at + head], groups).unwrap()
+                                }
+                            };
                         }
                     }
-                }
-                assert_eq!(at, bytes.len());
-                for naive in [false, true] {
-                    let mut back = picture(width, height, 99);
-                    if naive {
-                        read_naively(&span, bytes, &mut back);
-                    } else {
-                        let mut from = bytes;
-                        unpacker.read_rows(&span, &mut from, &mut back).unwrap();
-                        assert!(from.is_empty());
+                    assert_eq!(at, bytes.len());
+                    for naive in [false, true] {
+                        let mut back = picture(format, width, height, 99);
+                        if naive {
+                            read_naively(&span, bytes, &mut back);
+                        } else {
+                            let mut from = bytes;
+                            unpacker.read_rows(&span, &mut from, &mut back).unwrap();
+                            assert!(from.is_empty());
+                        }
+                        assert!(
+                            rows_of(&span, &back) == rows_of(&span, &planes),
+                            "{format:?} {width}x{height}, {span:?}, naive {naive}: another picture came back"
+                        );
                     }
-                    assert!(
-                        rows_of(&span, &back) == rows_of(&span, &planes),
-                        "{width}x{height}, {span:?}, naive {naive}: another picture came back"
-                    );
                 }
             }
         }
@@ -1037,16 +1488,9 @@ mod tests {
             h: height,
         };
         let raw = width * height * 3 / 2;
-        let packs = |fill: &dyn Fn(usize, usize) -> u8| {
-            let mut planes = Planes::new(width as u16, height as u16);
-            let stride = planes.stride;
-            for (plane, rows) in [(&mut planes.y, height), (&mut planes.uv, height / 2)] {
-                for row in 0..rows {
-                    for (x, sample) in plane[row * stride..][..width].iter_mut().enumerate() {
-                        *sample = fill(x, row);
-                    }
-                }
-            }
+        let packs = |fill_with: &dyn Fn(usize, usize) -> u8| {
+            let mut planes = Planes::new(Format::Nv12, width as u16, height as u16);
+            fill(&mut planes, |x, row, _| fill_with(x, row));
             Packed::default().rows(&span, &planes).len()
         };
         let rows = height * 3 / 2;
@@ -1061,7 +1505,9 @@ mod tests {
 
     /// A first byte no row has is refused, and so is a first row that says
     /// it is the row above, widths no block has, and a row cut short;
-    /// nothing is read past a row's own bytes.
+    /// nothing is read past a row's own bytes. At 4:4:4 a chroma block's
+    /// byte is refused where it says a width past eight, an eight narrower
+    /// than a block of none, or one past the row.
     #[test]
     fn bytes_that_are_no_packed_row_are_refused() {
         let span = Span {
@@ -1070,13 +1516,13 @@ mod tests {
             w: 80,
             h: 2,
         };
-        let planes = picture(80, 2, 3);
+        let planes = picture(Format::Nv12, 80, 2, 3);
         let mut packed = Packed::default();
         let range = packed.rows(&span, &planes);
         let good = packed.bytes()[range].to_vec();
         let read = |bytes: &[u8]| {
             let mut from = bytes;
-            Unpacker::default().read_rows(&span, &mut from, &mut Planes::new(80, 2))
+            Unpacker::default().read_rows(&span, &mut from, &mut Planes::new(Format::Nv12, 80, 2))
         };
         assert_eq!(read(&good).unwrap(), good.len());
         for (first, said) in [(3, "which no row does"), (1, "it has none")] {
@@ -1095,10 +1541,40 @@ mod tests {
         }
         assert!(read(&good[..good.len() - 1]).is_err());
         assert!(read(&[]).is_err());
+
+        // A U row of 80 at 4:4:4, all 40: three blocks, the last of them two
+        // eights, the first its first sample at seven bits and its other
+        // three eights at none.
+        let mut planes = Planes::new(Format::I444, 80, 1);
+        planes.split_mut()[1][..80].fill(40);
+        let span = Span {
+            x: 0,
+            y: 0,
+            w: 80,
+            h: 1,
+        };
+        let mut packed = Packed::default();
+        let range = packed.rows(&span, &planes);
+        let good = packed.bytes()[range].to_vec();
+        // Past the luma row, its first byte, its widths and its blocks, and
+        // the U row's first byte: its three blocks' bytes.
+        let at = 1 + widths(80) + super::packed(&good[1..1 + widths(80)], groups(80)).unwrap() + 1;
+        assert_eq!(good[at..at + 3], [0x7E, 0x00, 0x00]);
+        let read = |bytes: &[u8]| {
+            let mut from = bytes;
+            Unpacker::default().read_rows(&span, &mut from, &mut Planes::new(Format::I444, 80, 1))
+        };
+        assert_eq!(read(&good).unwrap(), good.len());
+        for (block, head) in [(0, 0x90), (1, 0x01), (2, 0x04), (2, 0x14)] {
+            let mut bad = good.clone();
+            bad[at + block] = head;
+            let why = format!("{:#}", read(&bad).unwrap_err());
+            assert!(why.contains("widths none has"), "{head:#x}: {why}");
+        }
     }
 
     /// The copy for AVX2 and BMI2 packs to the baseline's bytes and unpacks
-    /// them to its samples.
+    /// them to its samples, by each predictor.
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn the_wide_copy_codes_the_same() {
@@ -1106,14 +1582,15 @@ mod tests {
             eprintln!("no AVX2 and BMI2 here: the copy is not run");
             return;
         }
-        for (width, height) in [(149, 89), (128, 70), (2, 2), (1920, 64)] {
-            let planes = picture(width, height, 11);
+        for (format, width, height) in pictures() {
+            let planes = picture(format, width, height, 11);
             let stride = planes.stride;
-            for span in spans(planes.coded) {
-                for ((plane, rows), step) in [&planes.y, &planes.uv]
+            for span in spans(format, planes.coded) {
+                for ((plane, rows), &predictor) in planes
+                    .split()
                     .into_iter()
-                    .zip(span.plane_rows())
-                    .zip([1, 2])
+                    .zip(span.plane_rows(format))
+                    .zip(predictors(format))
                 {
                     let mut scratch = vec![0; blocks(span.w) * BLOCK];
                     let room = rows.len() * most(span.w);
@@ -1124,7 +1601,7 @@ mod tests {
                         span.x,
                         span.w,
                         rows.clone(),
-                        step,
+                        predictor,
                         &mut scratch,
                         &mut narrow,
                     );
@@ -1136,23 +1613,32 @@ mod tests {
                             span.x,
                             span.w,
                             rows.clone(),
-                            step,
+                            predictor,
                             &mut scratch,
                             &mut wide,
                         )
                     };
                     assert_eq!(took, took_wide);
-                    assert!(narrow[..took] == wide[..took], "{width}x{height}, {span:?}");
+                    assert!(
+                        narrow[..took] == wide[..took],
+                        "{format:?} {width}x{height}, {span:?}"
+                    );
                     // A row of it back, each way: the first, past its
                     // first byte.
                     assert_eq!(narrow[0], PACKED);
-                    let widths = &narrow[1..1 + widths(span.w)];
-                    let mut from = narrow[1 + widths.len()..].to_vec();
+                    let head = match predictor {
+                        Predictor::Gradient(_) => widths(span.w),
+                        Predictor::Smoothed => blocks(span.w),
+                    };
+                    let header = &narrow[1..1 + head];
+                    let mut from = narrow[1 + head..].to_vec();
                     from.resize(scratch.len() + 8, 0);
                     let (mut a, mut b) = (vec![0; span.w], vec![0; span.w]);
-                    unpack_row_in(widths, &from, &mut scratch, &mut a, None, step);
+                    unpack_row_in(header, &from, &mut scratch, &mut a, None, predictor);
                     // SAFETY: the processor has AVX2 and BMI2.
-                    unsafe { unpack_row_wide(widths, &from, &mut scratch, &mut b, None, step) };
+                    unsafe {
+                        unpack_row_wide(header, &from, &mut scratch, &mut b, None, predictor)
+                    };
                     assert!(a == b && a == plane[rows.start * stride + span.x..][..span.w]);
                 }
             }

@@ -73,17 +73,19 @@
 //! stream with libx264 behind the agent, on loopback, on every machine: held
 //! byte for byte to libx264's own, so the link adds and loses nothing.
 
+pub(crate) mod picture;
 mod x264;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::rfb::{CoderError, Rect, VideoCoder, VideoStream};
+use crate::rfb::{CoderError, VideoCoder, VideoStream};
 use anyhow::Context as _;
 use log::{info, warn};
 use wlshare_core::agent::client as remote;
+use wlshare_core::agent::link::Codec;
 pub use wlshare_core::h264::nal_types;
-use wlshare_core::h264::{Backend, FPS, Planes, vaapi};
+use wlshare_core::h264::{Backend, FPS, Format, Planes, vaapi};
 
 /// The H.264 encoder the startup found, which every session's coder opens.
 #[derive(Debug)]
@@ -166,6 +168,15 @@ impl Encoder {
         };
         vaapi::find(|device, low_power| vaapi(device, low_power).try_frames())
             .map(|(device, low_power)| vaapi(&device, low_power))
+    }
+
+    /// The encoding agent the streams are coded on, where the daemon is set
+    /// to one: its VP9 streams' too.
+    pub fn agent(&self) -> Option<&remote::Agent> {
+        match self {
+            Self::Remote(agent) => Some(agent),
+            _ => None,
+        }
     }
 
     /// What codes the streams, for the log: `H.264 by …`.
@@ -260,7 +271,7 @@ impl Coder {
                 Box::new(vaapi::Stream::open(display.clone(), *low_power, coded)?)
             }
             Self::X264 => Box::new(x264::Stream::open(coded)?),
-            Self::Remote(agent) => Box::new(remote::Stream::open(agent, coded)?),
+            Self::Remote(agent) => Box::new(remote::Stream::open(agent, Codec::H264, coded)?),
         })
     }
 }
@@ -275,61 +286,12 @@ impl VideoCoder for Coder {
             // The encoder before the planes, so that a picture no encoder
             // takes, as one past an agent's longest side is, is refused
             // before it is made room for.
-            let mut backend = self.backend(Planes::coded_size(width, height))?;
-            let planes = backend.planes(width, height);
-            let stream: Box<dyn VideoStream> = Box::new(Stream {
-                backend,
-                picture: Picture::new(width, height, planes),
-            });
+            let backend = self.backend(Planes::coded_size(Format::Nv12, width, height))?;
+            let stream: Box<dyn VideoStream> =
+                Box::new(picture::Stream::new(width, height, backend, qp));
             Ok(stream)
         })();
         opened.map_err(|e| format!("{e:#}").into())
-    }
-}
-
-/// One stream, the desktop's or a region's: the NV12 picture in front of an
-/// encoder, and the encoder.
-struct Stream {
-    picture: Picture,
-    backend: Box<dyn Backend>,
-}
-
-impl VideoStream for Stream {
-    fn read_bgrx(
-        &mut self,
-        pixels: &[u8],
-        stride: usize,
-        changed: Option<&[Rect]>,
-    ) -> Result<(), CoderError> {
-        self.picture
-            .read_bgrx(pixels, stride, changed)
-            .map_err(|e| format!("{e:#}").into())
-    }
-
-    fn refine(&mut self) {
-        self.picture.planes.refine = true;
-    }
-
-    fn encode(
-        &mut self,
-        keyframe: bool,
-        quality: u8,
-        out: &mut Vec<u8>,
-    ) -> Result<bool, CoderError> {
-        let coded: anyhow::Result<bool> = (|| {
-            anyhow::ensure!(
-                self.picture.filled,
-                "a stream was asked for a frame before any picture was read into it"
-            );
-            let made = self
-                .backend
-                .frame(&mut self.picture.planes, keyframe, qp(quality), out)?;
-            if made {
-                self.picture.planes.coded_frame();
-            }
-            Ok(made)
-        })();
-        coded.map_err(|e| format!("{e:#}").into())
     }
 }
 
@@ -355,156 +317,6 @@ pub fn encoder_threads() -> usize {
 /// megapixel, eight for 4K's 8.3, the largest desktop this is tuned for.
 const MAX_ENCODER_THREADS: usize = 8;
 
-/// A stream's picture: the planes its encoder takes ([`Planes`]), NV12, BT.601
-/// at studio swing, converted from the framebuffer where it changed.
-struct Picture {
-    size: (u16, u16),
-    planes: Planes,
-    /// The bottom row pair of a conversion, copied: `B, G, R, X`.
-    pair: Vec<u8>,
-    /// The planes hold a picture: one was read whole.
-    filled: bool,
-}
-
-impl Picture {
-    /// The picture over `planes`, its encoder's.
-    fn new(width: u16, height: u16, planes: Planes) -> Self {
-        Self {
-            size: (width, height),
-            planes,
-            pair: Vec::new(),
-            filled: false,
-        }
-    }
-
-    /// Read `changed` of `pixels` into the planes, or the whole picture where
-    /// it is `None` or none has been read yet.
-    fn read_bgrx(
-        &mut self,
-        pixels: &[u8],
-        stride: usize,
-        changed: Option<&[Rect]>,
-    ) -> anyhow::Result<()> {
-        let (w, h) = self.size;
-        match changed.filter(|_| self.filled) {
-            Some(rects) => {
-                for rect in rects {
-                    self.convert(pixels, stride, *rect)?;
-                }
-            }
-            None => {
-                self.convert(
-                    pixels,
-                    stride,
-                    Rect {
-                        x: 0,
-                        y: 0,
-                        width: w,
-                        height: h,
-                    },
-                )?;
-                self.filled = true;
-            }
-        }
-        Ok(())
-    }
-
-    /// Convert `rect` of `pixels` into the NV12 planes: `B, G, R, X` rows
-    /// `stride` apart, the rectangle widened to whole 2×2 blocks within the
-    /// picture, and on to the coded picture's even height at the bottom.
-    ///
-    /// The converter takes its rows a pair at a time, each pair a whole
-    /// stride of every plane long, and an odd height's last row as the end of
-    /// each plane's slice; so every pair but the last is converted where it
-    /// lies, with slices of exactly its pairs, and the last from a copy of its
-    /// two rows — the picture's last row twice where its height is odd, so
-    /// the row's chroma is its own.
-    fn convert(&mut self, pixels: &[u8], stride: usize, rect: Rect) -> anyhow::Result<()> {
-        let (w, h) = (usize::from(self.size.0), usize::from(self.size.1));
-        let (left, top) = (usize::from(rect.x) & !1, usize::from(rect.y) & !1);
-        let right = (usize::from(rect.x) + usize::from(rect.width))
-            .next_multiple_of(2)
-            .min(w);
-        let bottom = (usize::from(rect.y) + usize::from(rect.height))
-            .next_multiple_of(2)
-            .min(h.next_multiple_of(2));
-        if left >= right || top >= bottom {
-            return Ok(());
-        }
-        let rw = right - left;
-        anyhow::ensure!(
-            stride >= w * 4 && pixels.len() >= (h - 1) * stride + w * 4,
-            "a {w}x{h} picture at a stride of {stride} does not fit in {} bytes",
-            pixels.len()
-        );
-        self.planes.touch((left, top), (right, bottom));
-        let ps = self.planes.stride;
-        let last = bottom - 2;
-        if last > top {
-            let rgba = &pixels[top * stride + left * 4..last * stride + left * 4];
-            nv12(
-                &mut self.planes.y[top * ps + left..last * ps + left],
-                &mut self.planes.uv[top / 2 * ps + left..last / 2 * ps + left],
-                ps,
-                rgba,
-                stride,
-                rw,
-                last - top,
-            )?;
-        }
-        let mut pair = std::mem::take(&mut self.pair);
-        pair.clear();
-        for row in [last, (last + 1).min(h - 1)] {
-            pair.extend_from_slice(&pixels[row * stride + left * 4..row * stride + right * 4]);
-        }
-        let converted = nv12(
-            &mut self.planes.y[last * ps + left..bottom * ps + left],
-            &mut self.planes.uv[last / 2 * ps + left..bottom / 2 * ps + left],
-            ps,
-            &pair,
-            rw * 4,
-            rw,
-            2,
-        );
-        self.pair = pair;
-        converted
-    }
-}
-
-/// Convert `height` rows of `width` pixels, `B, G, R, X` rows `rgba_stride`
-/// apart, into NV12 planes `stride` apart: BT.601 at studio swing. `height` is
-/// even, and each slice is exactly its rows.
-fn nv12(
-    y: &mut [u8],
-    uv: &mut [u8],
-    stride: usize,
-    rgba: &[u8],
-    rgba_stride: usize,
-    width: usize,
-    height: usize,
-) -> anyhow::Result<()> {
-    use yuv::{
-        BufferStoreMut, YuvBiPlanarImageMut, YuvConversionMode, YuvRange, YuvStandardMatrix,
-    };
-    let mut image = YuvBiPlanarImageMut {
-        y_plane: BufferStoreMut::Borrowed(y),
-        y_stride: stride as u32,
-        uv_plane: BufferStoreMut::Borrowed(uv),
-        uv_stride: stride as u32,
-        width: width as u32,
-        height: height as u32,
-    };
-    yuv::bgra_to_yuv_nv12(
-        &mut image,
-        rgba,
-        rgba_stride as u32,
-        YuvRange::Limited,
-        YuvStandardMatrix::Bt601,
-        YuvConversionMode::Professional,
-    )
-    .map_err(|e| anyhow::anyhow!("converting a {width}x{height} rectangle to NV12: {e}"))
-}
-
 /// A picture of noise as `B, G, R, X`, which no prediction codes for free.
 fn noise(w: usize, h: usize, seed: u32) -> Vec<u8> {
     let mut state = seed;
@@ -522,6 +334,7 @@ fn noise(w: usize, h: usize, seed: u32) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::rfb::Rect;
 
     #[test]
     fn the_dial_maps_onto_qp_40_down_to_16() {
@@ -1192,19 +1005,24 @@ pub(crate) mod tests {
             places,
             Arc::new(move || {
                 let coder = std::sync::Mutex::new(encoder.coder()?);
-                Ok(Arc::new(move |coded| coder.lock().unwrap().backend(coded))
-                    as Arc<serve::Streams>)
+                Ok(Arc::new(move |codec, coded| match codec {
+                    Codec::H264 => coder.lock().unwrap().backend(coded),
+                    Codec::Vp9 => Ok(Box::new(wlshare_core::vp9::Stream::open(
+                        coded,
+                        crate::vp9::threads(),
+                    )?) as Box<dyn Backend>),
+                }) as Arc<serve::Streams>)
             }),
         )
     }
 
     /// The encoder of a daemon set to an agent that codes by `encoder`.
-    fn agent(encoder: Encoder) -> Encoder {
+    pub(crate) fn agent(encoder: Encoder) -> Encoder {
         Encoder::Remote(remote::Agent::new(agent_at(encoder), KEY.to_vec()))
     }
 
     /// [`agent`], sent its pictures as they are, none packed.
-    fn copying_agent(encoder: Encoder) -> Encoder {
+    pub(crate) fn copying_agent(encoder: Encoder) -> Encoder {
         Encoder::Remote(remote::Agent::new(agent_at(encoder), KEY.to_vec()).copying())
     }
 
@@ -1219,11 +1037,11 @@ pub(crate) mod tests {
     /// [`agent`], the two sharing 16 MiB of memory for their pictures: a
     /// stream opened on it has its picture there, and does not cross the
     /// connection unseen.
-    fn sharing_agent(encoder: Encoder) -> Encoder {
+    pub(crate) fn sharing_agent(encoder: Encoder) -> Encoder {
         let (region, places) = shared_memory(16 << 20);
         let address = agent_sharing_at(Some(places), encoder);
         let agent = remote::Agent::new(address, KEY.to_vec()).sharing(region);
-        let stream = remote::Stream::open(&agent, (64, 64)).unwrap();
+        let stream = remote::Stream::open(&agent, Codec::H264, (64, 64)).unwrap();
         assert!(
             stream.shares(),
             "the stream's picture is not in shared memory"
@@ -1266,8 +1084,9 @@ pub(crate) mod tests {
             }
         }
         // No encoder for a stream, and nothing for a daemon's streams at all.
-        let no_stream: Arc<serve::Open> =
-            Arc::new(|| Ok(Arc::new(|_| anyhow::bail!("the GPU is busy")) as Arc<serve::Streams>));
+        let no_stream: Arc<serve::Open> = Arc::new(|| {
+            Ok(Arc::new(|_, _| anyhow::bail!("the GPU is busy")) as Arc<serve::Streams>)
+        });
         let no_daemon: Arc<serve::Open> = Arc::new(|| anyhow::bail!("the GPU is gone"));
         for (open, said) in [
             (no_stream, "the GPU is busy"),
@@ -1284,7 +1103,7 @@ pub(crate) mod tests {
         }
 
         let address = agent_of(Arc::new(|| {
-            Ok(Arc::new(|coded| {
+            Ok(Arc::new(|_, coded| {
                 let deaf = Deaf(Encoder::X264.coder()?.backend(coded)?);
                 Ok(Box::new(deaf) as Box<dyn Backend>)
             }) as Arc<serve::Streams>)

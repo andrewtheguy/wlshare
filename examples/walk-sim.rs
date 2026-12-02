@@ -344,7 +344,7 @@ fn main() -> Result<(), Error> {
         if encoder.as_ref().is_none_or(|e| e.size() != d.size) {
             let mut coder: Box<dyn rfb::VideoCoder> = match &h264 {
                 Some(h264) => Box::new(h264.coder().map_err(|e| format!("{e:#}"))?),
-                None => Box::new(vp9::Coder),
+                None => Box::new(vp9::Coder::new(None)),
             };
             encoder = Some(VideoEncoder::new(&mut *coder, w, h)?);
             asked_key = true;

@@ -23,31 +23,8 @@ text's colour, which 4:2:0 halves.
   rest. In software it is not an option: libx265 costs nine times the
   progressive tiles' processor
   ([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)).
-
-## 4:4:4 through the encoding agent
-
-The encoding agent codes H.264 at 4:2:0 alone, and its link carries NV12
-([The encoding agent](architecture.md#the-encoding-agent)); a client that asks
-for VP9 at 4:4:4 (zDesk's *VP9 4:4:4 (alpha)*, `WLS9`) is coded by libvpx in
-the daemon, the agent or none. The path is decided and measured, not built:
-
-- **The client's choice, no key of its own.** Where an agent is configured, a
-  stream at 4:4:4 is opened on it as one at 4:2:0 is, at the codec the client
-  asked for; no setting says which, and the agent is then its only encoder,
-  with no fallback, as it is for H.264.
-- **The picture at 4:4:4 on the link.** Three whole planes, in shared memory
-  where the two share it and over the connection where they do not; a change
-  to the link's bytes, `VERSION` with it.
-- **Packed as measured** where it crosses the connection, as a picture not
-  in shared memory is unless `compress` is off, which copies its rows as
-  they are: luma as NV12's is, each
-  chroma plane predicted from the row above it smoothed, a block's header a
-  byte with a bit for each eight written a bit narrower; no LZ4 or zstd
-  behind it ([Lossless packing for a 4:4:4 agent link](video-performance.md#lossless-packing-for-a-444-agent-link)).
-- **VP9 by libvpx on the agent first**, as a proof of the path: the agent then
-  links libvpx beside libva, which is more than it links now, and is said so
-  where its linking is. A hardware encoder at 4:4:4 takes its place in a
-  release after (HEVC 4:4:4, above, being the one there is), on the same link.
+  Behind an encoding agent it takes the link VP9 at 4:4:4 crosses there
+  now, the picture's three planes, the codec named as the stream opens.
 
 ## The encoding agent's rows, uncompressed
 

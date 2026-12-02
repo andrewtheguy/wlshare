@@ -3,7 +3,8 @@
 Experimental. A wlshare daemon on a machine with no GPU codes its H.264 with
 libx264, on its processor. The encoding agent, `wlshare-enc-agent`, runs on
 another machine that has a hardware H.264 encoder and lends it to that
-daemon: the daemon sends it what changed of each picture,
+daemon, and codes a client's VP9 at 4:4:4 for it too, by libvpx on its
+processor: the daemon sends it what changed of each picture,
 [packed](#packed-pictures-over-the-network), or writes it into memory the two share, and is
 sent the coded frame back. It is for a wired link that is very fast, as a
 virtual machine has to the host it runs on.
@@ -42,9 +43,10 @@ proves each to the other and encrypts nothing.
 
 Two things to know before choosing it:
 
-- **No fallback.** A daemon set to an agent has no other H.264 encoder. With
-  the agent away, a session that needs H.264 ends, and the next one tries
-  the agent again.
+- **No fallback.** A daemon set to an agent has no other H.264 encoder, and
+  no other VP9 encoder for a client that asks for VP9 at 4:4:4 (zDesk's
+  *VP9 4:4:4 (alpha)*). With the agent away, a session that needs either
+  ends, and the next one tries the agent again.
 - **One daemon an agent.** An agent codes for one daemon at a time. Give each
   daemon an agent of its own.
 
@@ -71,7 +73,7 @@ joins.
 Each [release](https://github.com/andrewtheguy/wlshare/releases) has the
 agent's package beside the daemon's, for Debian trixie and Ubuntu 26.04
 (resolute), on amd64 and arm64: `wlshare-enc-agent-<suite>-<arch>.deb`. It
-depends on libva alone and brings nothing of the daemon's.
+depends on libva and libvpx alone and brings nothing of the daemon's.
 
 ```sh
 sudo apt install ./wlshare-enc-agent-trixie-amd64.deb
@@ -117,8 +119,9 @@ If a firewall runs on the machine, open the port to the daemon's address.
 
 ### Without the package
 
-The agent is one binary that links libva and nothing else of wlshare's. On a
-machine with Rust and `libva-dev`:
+The agent is one binary that links libva and libvpx and nothing else of
+wlshare's. On a machine with Rust, `libva-dev`, `libvpx-dev`, `libclang-dev`
+(which builds libvpx's bindings) and `pkg-config`:
 
 ```sh
 cargo build --release -p wlshare-enc-agent
@@ -126,8 +129,8 @@ target/release/wlshare-enc-agent --listen 192.168.1.20:5990 --allow 192.168.1.10
 ```
 
 Run this way it keeps its key in `$XDG_CONFIG_HOME/wlshare/enc_agent.key`,
-or the file `--key-file` names, and needs `libva2`, `libva-drm2` and the
-driver on the machine it runs on. `--allow` is repeated, or given commas, for
+or the file `--key-file` names, and needs `libva2`, `libva-drm2`, libvpx
+and the driver on the machine it runs on. `--allow` is repeated, or given commas, for
 more than one block.
 
 ## The daemon's machine
@@ -371,7 +374,8 @@ memory is a file on the host. What it costs:
   write into them. The key covers the network alone.
 
 The memory is laid out by the agent, a picture a stream: about 3.1 MB a
-1920×1080 picture and 12.4 MB a 3840×2160 one. A stream it has no room for
+1920×1080 picture and 12.4 MB a 3840×2160 one, twice that for a client's
+VP9 at 4:4:4. A stream it has no room for
 is refused: its pictures are never sent over the network in the memory's
 place. The whole desktop's video stream refused ends its session, as with
 an agent that is away, and so does a tiles session's H.264 region opened
@@ -380,7 +384,8 @@ is sent as still tiles instead, and one made smaller keeps the region it
 had. A resized
 desktop's stream takes the place its old one lets go. So give it room for
 the streams that are open at once: 64 MiB holds twenty 1920×1080
-pictures or five 3840×2160 ones, plenty for a session or two.
+pictures or five 3840×2160 ones, half as many at 4:4:4, plenty for a
+session or two.
 
 1. **On the host, the file.** It has to be readable and writable by the
    agent's account and no other, and to stay the same file while the agent

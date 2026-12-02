@@ -38,13 +38,13 @@ use log::{info, warn};
 
 use crate::agent::allow::Net;
 use crate::agent::link::{
-    CODED_HEAD, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MARK, MAX_SIDE, Mac as _, NO_FRAME, OPENED,
-    Role, SEEN, Span, Timed, coded_head, failed, hello, keepalive, nonce, placed, proof,
-    read_hello, read_open_request, read_places,
+    CODED_HEAD, Codec, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MARK, MAX_SIDE, Mac as _, NO_FRAME,
+    OPENED, Request, Role, SEEN, Span, Timed, coded_head, failed, hello, keepalive, nonce, placed,
+    proof, read_hello, read_open_request, read_places,
 };
 use crate::agent::pack::Unpacker;
 use crate::agent::shared::Places;
-use crate::h264::{Backend, Planes};
+use crate::h264::{Backend, Format, Planes};
 
 /// The most streams an agent codes at once for the daemon it has, each a
 /// thread, a socket and an encoder on the GPU: a session's video is one
@@ -80,9 +80,9 @@ const READ_AHEAD: usize = 256 * 1024;
 /// its header and its rectangles'.
 const HEADS_AHEAD: usize = 8 * 1024;
 
-/// What opens an encoder over a coded picture of even sides, for one stream
-/// of the daemon it was made for.
-pub type Streams = dyn Fn((usize, usize)) -> anyhow::Result<Box<dyn Backend>> + Send + Sync;
+/// What opens an encoder in a codec over a coded picture, of even sides for
+/// H.264, for one stream of the daemon it was made for.
+pub type Streams = dyn Fn(Codec, (usize, usize)) -> anyhow::Result<Box<dyn Backend>> + Send + Sync;
 
 /// What makes a daemon its [`Streams`], when it becomes the agent's user:
 /// whatever its streams share, which for the hardware is a VA display on the
@@ -413,7 +413,15 @@ fn connection(
             .into_bytes(),
     )
     .context("sending the proof of the key")?;
-    let (its, (width, height), shared) = read_open_request(&mut from)?;
+    let (
+        its,
+        Request {
+            codec,
+            size: (width, height),
+            shared,
+        },
+    ) = read_open_request(&mut from)?;
+    let format = codec.format();
     proof(key, Role::Daemon, &theirs, &ours)?
         .verify_slice(&its)
         .map_err(|_| anyhow::anyhow!("its key is not this agent's"))?;
@@ -425,14 +433,10 @@ fn connection(
     // long as its encoder is.
     drop(unproved);
     let made = (|| {
+        let even = format == Format::I444 || (width % 2 == 0 && height % 2 == 0);
         anyhow::ensure!(
-            width > 0
-                && height > 0
-                && width % 2 == 0
-                && height % 2 == 0
-                && width <= MAX_SIDE
-                && height <= MAX_SIDE,
-            "a {width}x{height} picture is not one an agent codes"
+            width > 0 && height > 0 && even && width <= MAX_SIDE && height <= MAX_SIDE,
+            "a {width}x{height} picture is not one an agent codes in {codec}"
         );
         let places = match (shared, &door.places) {
             (0, _) => None,
@@ -452,14 +456,14 @@ fn connection(
             }
         };
         let (coding, streams) = door.coding(address)?;
-        let backend = streams((width, height))?;
+        let backend = streams(codec, (width, height))?;
         Ok((coding, backend, places))
     })();
     let (_coding, mut backend, places) = match made {
         Ok(opened) => opened,
         Err(e) => {
             to.write_all(&failed(&format!("{e:#}")))?;
-            return Err(e.context(format!("opening a {width}x{height} stream")));
+            return Err(e.context(format!("opening a {width}x{height} stream in {codec}")));
         }
     };
     to.write_all(&OPENED)?;
@@ -472,7 +476,7 @@ fn connection(
         None => None,
         Some(places) => {
             let theirs = read_places(&mut from, places.region().len() as u64)?;
-            let Some(place) = places.take((width, height), &theirs, ENDING) else {
+            let Some(place) = places.take(format, (width, height), &theirs, ENDING) else {
                 let why = format!(
                     "no room for a {width}x{height} picture in the {} of shared memory, \
                      the other streams' pictures holding the rest: give the memory more room",
@@ -499,14 +503,14 @@ fn connection(
             }
             to.write_all(&SEEN)?;
             info!(
-                "{peer}: a {width}x{height} stream, its picture in shared memory at {}",
+                "{peer}: a {width}x{height} stream in {codec}, its picture in shared memory at {}",
                 place.at()
             );
             (place.planes(), true)
         }
         None => {
-            info!("{peer}: a {width}x{height} stream");
-            (Planes::new(width as u16, height as u16), false)
+            info!("{peer}: a {width}x{height} stream in {codec}");
+            (Planes::new(format, width as u16, height as u16), false)
         }
     };
 
@@ -532,20 +536,22 @@ fn connection(
         // after it.
         reply.extend_from_slice(&coded_head(0));
         let coded: anyhow::Result<bool> = (|| {
-            let frame = Frame::read(tag[0], &mut from)?;
+            let frame = Frame::read(tag[0], &mut from, codec)?;
             for _ in 0..frame.spans {
-                let span = Span::read(&mut from, (width, height))?;
+                let span = Span::read(&mut from, (width, height), format)?;
                 // In shared memory the rows are where the daemon wrote them.
                 if !shares {
                     let read = unpacker.read_rows(&span, &mut from, &mut planes)?;
-                    served.pictures += (span.w * span.h * 3 / 2) as u64;
+                    let samples: usize =
+                        span.plane_rows(format).iter().map(|rows| rows.len()).sum();
+                    served.pictures += (samples * span.w) as u64;
                     served.crossed += read as u64;
                 }
                 planes.touch((span.x, span.y), (span.x + span.w, span.y + span.h));
             }
             planes.refine = frame.refine;
             let began = std::time::Instant::now();
-            let made = backend.frame(&mut planes, frame.keyframe, frame.qp, &mut reply)?;
+            let made = backend.frame(&mut planes, frame.keyframe, frame.quantizer, &mut reply)?;
             served.coding += began.elapsed();
             if made {
                 planes.coded_frame();
@@ -565,7 +571,7 @@ fn connection(
                 // Told why, if it is still there to be told.
                 let _ = to.write_all(&failed(&format!("{e:#}")));
                 return Err(e.context(format!(
-                    "frame {} of a {width}x{height} stream",
+                    "frame {} of a {width}x{height} stream in {codec}",
                     served.frames
                 )));
             }
@@ -594,8 +600,13 @@ mod tests {
     /// then chroma, and what it was asked of them.
     fn echo(planes: &Planes, keyframe: bool, qp: u8, out: &mut Vec<u8>) {
         let (w, h) = planes.coded;
-        for (plane, rows) in [(&planes.y, h), (&planes.uv, h / 2)] {
-            for row in 0..rows {
+        let whole = Span { x: 0, y: 0, w, h };
+        for (plane, rows) in planes
+            .split()
+            .into_iter()
+            .zip(whole.plane_rows(planes.format))
+        {
+            for row in rows {
                 out.extend_from_slice(&plane[row * planes.stride..][..w]);
             }
         }
@@ -650,7 +661,7 @@ mod tests {
                 loopback(),
                 places,
                 Arc::new(|| {
-                    Ok(Arc::new(|(width, _): (usize, usize)| match width {
+                    Ok(Arc::new(|_, (width, _): (usize, usize)| match width {
                         32 => Ok(Box::new(Broken) as Box<dyn Backend>),
                         48 => anyhow::bail!("no encoder takes a picture 48 across"),
                         _ => Ok(Box::new(Echo) as Box<dyn Backend>),
@@ -670,15 +681,19 @@ mod tests {
     /// picture is sent zero-copy where the account may pin it, and copied
     /// from then on, loopback having copied it ([`crate::agent::zerocopy`]).
     /// Its rows cross packed. And each again in memory the two ends share,
-    /// the stream's planes being its picture there.
+    /// the stream's planes being its picture there; and each in VP9 at
+    /// 4:4:4, its picture three planes coded at the desktop's own size and
+    /// its rectangles of any numbers.
     #[test]
     fn the_agents_picture_is_the_daemons() {
-        for shared in [false, true] {
-            the_agents_picture_is_the_daemons_at(149, 89, shared);
-            let across = Planes::new(128, 70);
-            assert_eq!(across.stride, across.coded.0);
-            the_agents_picture_is_the_daemons_at(128, 70, shared);
-            the_agents_picture_is_the_daemons_at(1920, 1080, shared);
+        for codec in [Codec::H264, Codec::Vp9] {
+            for shared in [false, true] {
+                the_agents_picture_is_the_daemons_at(codec, 149, 89, shared);
+                let across = Planes::new(codec.format(), 128, 70);
+                assert_eq!(across.stride, across.coded.0);
+                the_agents_picture_is_the_daemons_at(codec, 128, 70, shared);
+                the_agents_picture_is_the_daemons_at(codec, 1920, 1080, shared);
+            }
         }
     }
 
@@ -692,19 +707,26 @@ mod tests {
         (file, daemon, agent)
     }
 
-    fn the_agents_picture_is_the_daemons_at(width: u16, height: u16, sharing: bool) {
-        let size = Planes::coded_size(width, height);
+    fn the_agents_picture_is_the_daemons_at(codec: Codec, width: u16, height: u16, sharing: bool) {
+        let format = codec.format();
+        let size = Planes::coded_size(format, width, height);
         let (_file, agent) = if sharing {
-            let (file, region, places) = shared("picture", picture_bytes(size));
+            let (file, region, places) = shared("picture", picture_bytes(format, size));
             let agent = Agent::new(agent_sharing(Some(places)), KEY.to_vec()).sharing(region);
             (Some(file), agent)
         } else {
             (None, Agent::new(agent(), KEY.to_vec()))
         };
-        let mut stream = Stream::open(&agent, Planes::coded_size(width, height)).unwrap();
+        let mut stream = Stream::open(&agent, codec, size).unwrap();
         assert_eq!(stream.shares(), sharing);
         let mut planes = stream.planes(width, height);
+        assert_eq!(planes.format, format);
         let (w, h) = planes.coded;
+        // A rectangle's numbers are even at 4:2:0 and any at 4:4:4.
+        let step = match format {
+            Format::Nv12 => 2,
+            Format::I444 => 1,
+        };
         let mut state = 0x2545_F491u32;
         let mut next = move || {
             state ^= state << 13;
@@ -719,8 +741,8 @@ mod tests {
             // Nothing every fourth frame, and up to three rectangles the
             // rest, one in five of them the picture's whole width.
             for _ in 0..(n % 4) {
-                let (x, y) = (next() % (w / 2) * 2, next() % (h / 2) * 2);
-                let (rw, rh) = (2 + next() % 30 * 2, 2 + next() % 20 * 2);
+                let (x, y) = (next() % (w / step) * step, next() % (h / step) * step);
+                let (rw, rh) = (step + next() % 30 * step, step + next() % 20 * step);
                 let (x, rw) = if next() % 5 == 0 { (0, w) } else { (x, rw) };
                 let (right, bottom) = ((x + rw).min(w), (y + rh).min(h));
                 // Noise, a ramp or one colour: what packs to more than it
@@ -731,20 +753,21 @@ mod tests {
                     1 => (at * 3) as u8,
                     _ => 90,
                 };
-                for row in y..bottom {
-                    for (at, sample) in planes.y[row * planes.stride + x..][..right - x]
-                        .iter_mut()
-                        .enumerate()
-                    {
-                        *sample = sample_at(at + row);
-                    }
-                }
-                for row in y / 2..bottom / 2 {
-                    for (at, sample) in planes.uv[row * planes.stride + x..][..right - x]
-                        .iter_mut()
-                        .enumerate()
-                    {
-                        *sample = sample_at(at + row);
+                let span = Span {
+                    x,
+                    y,
+                    w: right - x,
+                    h: bottom - y,
+                };
+                let stride = planes.stride;
+                for (plane, rows) in planes.split_mut().into_iter().zip(span.plane_rows(format)) {
+                    for row in rows {
+                        for (at, sample) in plane[row * stride + x..][..right - x]
+                            .iter_mut()
+                            .enumerate()
+                        {
+                            *sample = sample_at(at + row);
+                        }
                     }
                 }
                 planes.touch((x, y), (right, bottom));
@@ -805,7 +828,7 @@ mod tests {
             let _ = ended.recv();
         });
         let agent = Agent::new(address.to_string(), KEY.to_vec());
-        let mut planes = Planes::new(1920, 1080);
+        let mut planes = Planes::new(Format::Nv12, 1920, 1080);
         // Samples no neighbour predicts, so that packed they are megabytes
         // too, which no socket's buffers take whole.
         for (n, sample) in planes.y.iter_mut().chain(&mut planes.uv).enumerate() {
@@ -813,7 +836,7 @@ mod tests {
         }
         let before = (planes.y.clone(), planes.uv.clone());
         let at = planes.y.as_ptr();
-        let mut stream = Stream::open(&agent, planes.coded).unwrap();
+        let mut stream = Stream::open(&agent, Codec::H264, planes.coded).unwrap();
         stream.frames_within(Duration::from_millis(300));
         let (freed, was_freed) = std::sync::mpsc::channel();
         stream.hold_cleanup(freed);
@@ -858,7 +881,7 @@ mod tests {
     #[test]
     fn a_failed_frame_in_shared_memory_leaves_the_picture() {
         let size = (64, 32);
-        let (file, region, _) = shared("failed", picture_bytes(size));
+        let (file, region, _) = shared("failed", picture_bytes(Format::Nv12, size));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let (over, ended) = std::sync::mpsc::channel::<()>();
@@ -870,7 +893,7 @@ mod tests {
             let theirs = read_hello(&mut from).unwrap();
             let proved = proof(&KEY, Role::Agent, &theirs, &ours).unwrap();
             to.write_all(&proved.finalize().into_bytes()).unwrap();
-            let (_, _, shared) = read_open_request(&mut from).unwrap();
+            let (_, Request { shared, .. }) = read_open_request(&mut from).unwrap();
             to.write_all(&OPENED).unwrap();
             read_places(&mut from, shared).unwrap();
             to.write_all(&placed(0)).unwrap();
@@ -879,12 +902,17 @@ mod tests {
             let _ = ended.recv();
         });
         let agent = Agent::new(address.to_string(), KEY.to_vec()).sharing(region);
-        let mut stream = Stream::open(&agent, size).unwrap();
+        let mut stream = Stream::open(&agent, Codec::H264, size).unwrap();
         assert!(stream.shares());
         let why = format!(
             "{:#}",
             stream
-                .frame(&mut Planes::new(64, 32), true, 28, &mut Vec::new())
+                .frame(
+                    &mut Planes::new(Format::Nv12, 64, 32),
+                    true,
+                    28,
+                    &mut Vec::new()
+                )
                 .err()
                 .unwrap()
         );
@@ -919,13 +947,13 @@ mod tests {
     #[test]
     fn a_place_the_daemon_still_holds_is_given_no_other_stream() {
         let size = (64, 64);
-        let (file, region, places) = shared("restarted", picture_bytes(size) * 2);
+        let (file, region, places) = shared("restarted", picture_bytes(Format::Nv12, size) * 2);
         let before = Agent::new(agent_sharing(Some(places)), KEY.to_vec()).sharing(region.clone());
-        let mut old = Stream::open(&before, size).unwrap();
+        let mut old = Stream::open(&before, Codec::H264, size).unwrap();
         let mut old_planes = old.planes(64, 64);
         let again = Places::new(Region::open(&file.0).unwrap());
         let after = Agent::new(agent_sharing(Some(again)), KEY.to_vec()).sharing(region.clone());
-        let mut new = Stream::open(&after, size).unwrap();
+        let mut new = Stream::open(&after, Codec::H264, size).unwrap();
         assert!(new.shares());
         let held = region.held();
         assert_eq!(held.len(), 2, "{held:?}");
@@ -941,10 +969,10 @@ mod tests {
         );
         // No room for a third while the two are held, and room once the old
         // stream and its planes go.
-        assert!(Stream::open(&after, size).is_err());
+        assert!(Stream::open(&after, Codec::H264, size).is_err());
         drop((old_planes, old));
         assert_eq!(region.held().len(), 1);
-        assert!(Stream::open(&after, size).unwrap().shares());
+        assert!(Stream::open(&after, Codec::H264, size).unwrap().shares());
     }
 
     /// The daemon's streams are placed one at a time and not opened one at
@@ -953,11 +981,11 @@ mod tests {
     #[test]
     fn a_slow_encoder_holds_up_no_other_streams_placing() {
         let size = (64, 64);
-        let (_file, region, places) = shared("slow", picture_bytes(size) * 2);
+        let (_file, region, places) = shared("slow", picture_bytes(Format::Nv12, size) * 2);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let slow: Arc<Open> = Arc::new(|| {
-            Ok(Arc::new(|_| {
+            Ok(Arc::new(|_, _| {
                 std::thread::sleep(HANDSHAKE_WITHIN * 3 / 5);
                 Ok(Box::new(Echo) as Box<dyn Backend>)
             }) as Arc<Streams>)
@@ -967,7 +995,7 @@ mod tests {
         let opening: Vec<_> = (0..2)
             .map(|_| {
                 let agent = agent.clone();
-                std::thread::spawn(move || Stream::open(&agent, size))
+                std::thread::spawn(move || Stream::open(&agent, Codec::H264, size))
             })
             .collect();
         for stream in opening {
@@ -983,9 +1011,14 @@ mod tests {
     fn an_agent_of_another_key_or_none_fails_the_stream() {
         let address = agent();
         let stranger = Agent::new(address.clone(), vec![0x3c; MIN_KEY]);
-        let why = format!("{:#}", Stream::open(&stranger, (64, 64)).err().unwrap());
+        let why = format!(
+            "{:#}",
+            Stream::open(&stranger, Codec::H264, (64, 64))
+                .err()
+                .unwrap()
+        );
         assert!(why.contains(&address) && why.contains("key"), "{why}");
-        Stream::open(&Agent::new(address, KEY.to_vec()), (64, 64)).unwrap();
+        Stream::open(&Agent::new(address, KEY.to_vec()), Codec::H264, (64, 64)).unwrap();
 
         // A port nobody listens on, held for as long as the test looks: one
         // bound and let go could be another test's agent's by then.
@@ -995,7 +1028,10 @@ mod tests {
             .unwrap();
         let gone = held.local_addr().unwrap().as_socket().unwrap().to_string();
         let nobody = Agent::new(gone.clone(), KEY.to_vec());
-        let why = format!("{:#}", Stream::open(&nobody, (64, 64)).err().unwrap());
+        let why = format!(
+            "{:#}",
+            Stream::open(&nobody, Codec::H264, (64, 64)).err().unwrap()
+        );
         assert!(why.contains(&gone), "{why}");
     }
 
@@ -1013,9 +1049,12 @@ mod tests {
             .unwrap();
         let was = held.local_addr().unwrap().as_socket().unwrap();
         let moved = Agent::last_found_at(agent(), was, KEY.to_vec());
-        let why = format!("{:#}", Stream::open(&moved, (64, 64)).err().unwrap());
+        let why = format!(
+            "{:#}",
+            Stream::open(&moved, Codec::H264, (64, 64)).err().unwrap()
+        );
         assert!(why.contains("connecting"), "{why}");
-        Stream::open(&moved, (64, 64)).unwrap();
+        Stream::open(&moved, Codec::H264, (64, 64)).unwrap();
     }
 
     /// An encoder that will not open, or fails a frame, fails the daemon's
@@ -1023,16 +1062,19 @@ mod tests {
     #[test]
     fn the_agents_encoder_failing_fails_the_stream_with_its_reason() {
         let agent = Agent::new(agent(), KEY.to_vec());
-        let why = format!("{:#}", Stream::open(&agent, (48, 32)).err().unwrap());
+        let why = format!(
+            "{:#}",
+            Stream::open(&agent, Codec::H264, (48, 32)).err().unwrap()
+        );
         assert!(
             why.contains("no encoder takes a picture 48 across"),
             "{why}"
         );
 
-        let mut stream = Stream::open(&agent, (32, 32)).unwrap();
+        let mut stream = Stream::open(&agent, Codec::H264, (32, 32)).unwrap();
         let mut out = vec![1, 2, 3];
         let why = stream
-            .frame(&mut Planes::new(32, 32), false, 28, &mut out)
+            .frame(&mut Planes::new(Format::Nv12, 32, 32), false, 28, &mut out)
             .unwrap_err();
         assert!(
             format!("{why:#}").contains("the encoder is unplugged"),
@@ -1041,7 +1083,7 @@ mod tests {
         assert_eq!(out, [1, 2, 3], "nothing of a failed frame is kept");
         // And no frame is sent on the stream after it.
         let why = stream
-            .frame(&mut Planes::new(32, 32), false, 28, &mut out)
+            .frame(&mut Planes::new(Format::Nv12, 32, 32), false, 28, &mut out)
             .unwrap_err();
         assert!(
             format!("{why:#}").contains("failed a frame before"),
@@ -1057,7 +1099,7 @@ mod tests {
             let made = made.clone();
             move || {
                 made.fetch_add(1, Ordering::SeqCst);
-                Ok(Arc::new(|_| Ok(Box::new(Echo) as Box<dyn Backend>)) as Arc<Streams>)
+                Ok(Arc::new(|_, _| Ok(Box::new(Echo) as Box<dyn Backend>)) as Arc<Streams>)
             }
         });
         (open, made)
@@ -1078,7 +1120,7 @@ mod tests {
     fn in_time(agent: &Agent) -> Stream {
         let began = std::time::Instant::now();
         loop {
-            match Stream::open(agent, (64, 64)) {
+            match Stream::open(agent, Codec::H264, (64, 64)) {
                 Ok(stream) => return stream,
                 Err(e) => assert!(began.elapsed() < Duration::from_secs(10), "{e:#}"),
             }
@@ -1104,7 +1146,12 @@ mod tests {
     /// A daemon's handshake on `link`, by hand, asking for a stream over a
     /// `width`×`height` picture: the agent's status, or the error of a
     /// connection the agent closed on it.
-    fn by_hand(mut link: &TcpStream, width: u16, height: u16) -> std::io::Result<u8> {
+    fn by_hand(link: &TcpStream, width: u16, height: u16) -> std::io::Result<u8> {
+        by_hand_in(link, 0, width, height)
+    }
+
+    /// [`by_hand`], asking for the codec `codec` names.
+    fn by_hand_in(mut link: &TcpStream, codec: u8, width: u16, height: u16) -> std::io::Result<u8> {
         let ours = nonce();
         link.write_all(&hello(&ours))?;
         let theirs = read_hello(&mut link).map_err(std::io::Error::other)?;
@@ -1121,7 +1168,15 @@ mod tests {
                 .into_bytes(),
         )?;
         // No memory shared, and so nothing more after the status.
-        link.write_all(&[&width.to_be_bytes()[..], &height.to_be_bytes(), &[0; 8]].concat())?;
+        link.write_all(
+            &[
+                &[codec][..],
+                &width.to_be_bytes(),
+                &height.to_be_bytes(),
+                &[0; 8],
+            ]
+            .concat(),
+        )?;
         let mut status = [0];
         link.read_exact(&mut status)?;
         Ok(status[0])
@@ -1167,7 +1222,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(made.load(Ordering::SeqCst), 2, "and once for the next");
-        assert!(Stream::open(&one, (64, 64)).is_err());
+        assert!(Stream::open(&one, Codec::H264, (64, 64)).is_err());
     }
 
     /// An agent lets a daemon in from where it allows and from nowhere
@@ -1290,7 +1345,10 @@ mod tests {
         });
         let agent = Agent::new(address, KEY.to_vec());
         let (first, _second) = (in_time(&agent), in_time(&agent));
-        let why = format!("{:#}", Stream::open(&agent, (64, 64)).err().unwrap());
+        let why = format!(
+            "{:#}",
+            Stream::open(&agent, Codec::H264, (64, 64)).err().unwrap()
+        );
         assert!(why.contains("coding 2 streams"), "{why}");
         drop(first);
         let _third = in_time(&agent);
@@ -1320,8 +1378,8 @@ mod tests {
         }
         let agent = Agent::new(address, KEY.to_vec());
         let _streams = [
-            Stream::open(&agent, (64, 64)).unwrap(),
-            Stream::open(&agent, (64, 64)).unwrap(),
+            Stream::open(&agent, Codec::H264, (64, 64)).unwrap(),
+            Stream::open(&agent, Codec::H264, (64, 64)).unwrap(),
         ];
         // The first stream's handshake took the third's place and gave it
         // back, which left the second's a place of its own: the last two
@@ -1368,17 +1426,19 @@ mod tests {
     }
 
     /// What a daemon with the key may ask is still held to the picture: a
-    /// picture of no size, odd sides or past the longest side is refused
-    /// with a word, and a rectangle outside the picture fails the stream
-    /// with one.
+    /// picture of no size, odd sides for H.264 or past the longest side is
+    /// refused with a word, and a rectangle outside the picture, or odd for
+    /// H.264, fails the stream with one; a request in no codec is closed
+    /// without one. At 4:4:4 odd sides and odd rectangles are a picture's.
     #[test]
     fn an_agent_refuses_what_is_no_part_of_the_picture() {
         let address = agent();
-        let open = |width: u16, height: u16| {
+        let open_in = |codec: u8, width: u16, height: u16| {
             let link = TcpStream::connect(&address).unwrap();
-            let status = by_hand(&link, width, height).unwrap();
+            let status = by_hand_in(&link, codec, width, height).unwrap();
             (link, status)
         };
+        let open = |width: u16, height: u16| open_in(0, width, height);
         let why = |link: &mut TcpStream| {
             let mut rest = Vec::new();
             link.read_to_end(&mut rest).unwrap();
@@ -1395,19 +1455,40 @@ mod tests {
             assert!(why(&mut link).contains("picture"));
         }
 
-        let (mut link, status) = open(64, 48);
-        assert_eq!(status, OK);
-        // One rectangle, two rows below the picture's last.
-        let mut frame = vec![FRAME, 0, 28, 0, 0, 0, 1];
-        for n in [0u16, 34, 64, 16] {
-            frame.extend_from_slice(&n.to_be_bytes());
+        // A rectangle two rows below the picture's last, and an odd one,
+        // which at 4:4:4 is one, and its rows are read.
+        let frame = |rect: [u16; 4], rows: &[u8]| {
+            let mut frame = vec![FRAME, 0, 28, 0, 0, 0, 1];
+            for n in rect {
+                frame.extend_from_slice(&n.to_be_bytes());
+            }
+            frame.extend_from_slice(rows);
+            frame
+        };
+        for (rect, said) in [
+            ([0, 34, 64, 16], "no part of a 64x48 picture"),
+            ([1, 0, 2, 2], "no part of a 64x48 picture"),
+        ] {
+            let (mut link, status) = open(64, 48);
+            assert_eq!(status, OK);
+            link.write_all(&frame(rect, &[])).unwrap();
+            let mut status = [0];
+            link.read_exact(&mut status).unwrap();
+            assert_eq!(status[0], FAILED);
+            let why = why(&mut link);
+            assert!(why.contains(said), "{why}");
         }
-        link.write_all(&frame).unwrap();
+
+        let (mut link, status) = open_in(1, 63, 47);
+        assert_eq!(status, OK);
+        // Three rows of a sample each, luma, U and V, each copied.
+        link.write_all(&frame([1, 0, 1, 1], &[2, 90, 2, 100, 2, 110]))
+            .unwrap();
         let mut status = [0];
         link.read_exact(&mut status).unwrap();
-        assert_eq!(status[0], FAILED);
-        let why = why(&mut link);
-        assert!(why.contains("no part of a 64x48 picture"), "{why}");
+        assert_eq!(status[0], OK);
+        let link = TcpStream::connect(&address).unwrap();
+        assert!(by_hand_in(&link, 2, 64, 48).is_err(), "no codec, no word");
     }
 
     /// A stream the shared memory has no room for, its places held, is
@@ -1417,12 +1498,15 @@ mod tests {
     #[test]
     fn a_stream_with_no_room_is_refused() {
         let size = (64, 64);
-        let (_file, region, places) = shared("room", picture_bytes(size));
+        let (_file, region, places) = shared("room", picture_bytes(Format::Nv12, size));
         let agent = Agent::new(agent_sharing(Some(places)), KEY.to_vec()).sharing(region);
-        let first = Stream::open(&agent, size).unwrap();
+        let first = Stream::open(&agent, Codec::H264, size).unwrap();
         assert!(first.shares());
         let began = std::time::Instant::now();
-        let why = format!("{:#}", Stream::open(&agent, size).err().unwrap());
+        let why = format!(
+            "{:#}",
+            Stream::open(&agent, Codec::H264, size).err().unwrap()
+        );
         assert!(why.contains("no room for a 64x64 picture"), "{why}");
         assert!(why.contains("give the memory more room"), "{why}");
         assert!(
@@ -1430,7 +1514,7 @@ mod tests {
             "a stream the daemon still holds was waited for"
         );
         drop(first);
-        assert!(Stream::open(&agent, size).unwrap().shares());
+        assert!(Stream::open(&agent, Codec::H264, size).unwrap().shares());
     }
 
     /// A desktop resized back and forth, in memory with room for either of
@@ -1439,12 +1523,12 @@ mod tests {
     #[test]
     fn a_resized_stream_takes_the_place_its_old_one_let_go() {
         let (large, small) = ((1920, 1080), (1280, 720));
-        let bytes = picture_bytes(large);
-        assert!(bytes < picture_bytes(large) + picture_bytes(small));
+        let bytes = picture_bytes(Format::Nv12, large);
+        assert!(bytes < picture_bytes(Format::Nv12, large) + picture_bytes(Format::Nv12, small));
         let (_file, region, places) = shared("resize", bytes);
         let agent = Agent::new(agent_sharing(Some(places)), KEY.to_vec()).sharing(region);
         for size in [large, small, large, small] {
-            let mut stream = Stream::open(&agent, size).unwrap();
+            let mut stream = Stream::open(&agent, Codec::H264, size).unwrap();
             assert!(stream.shares());
             let mut planes = stream.planes(size.0 as u16, size.1 as u16);
             assert!(
@@ -1461,9 +1545,14 @@ mod tests {
     #[test]
     fn ends_sharing_other_memory_are_told_so() {
         let size = (64, 64);
-        let bytes = picture_bytes(size);
+        let bytes = picture_bytes(Format::Nv12, size);
         let (_daemons, region, _) = shared("daemons", bytes);
-        let why = |agent: Agent| format!("{:#}", Stream::open(&agent, size).err().unwrap());
+        let why = |agent: Agent| {
+            format!(
+                "{:#}",
+                Stream::open(&agent, Codec::H264, size).err().unwrap()
+            )
+        };
         let none = Agent::new(agent(), KEY.to_vec()).sharing(region.clone());
         assert!(why(none).contains("--shared-memory"));
         let (_longer, _, longer) = shared("longer", 2 * bytes);
@@ -1475,6 +1564,6 @@ mod tests {
         // And a daemon that shares none with an agent that does sends its
         // pictures over the connection, packed.
         let plain = Agent::new(agent_sharing(Some(agents)), KEY.to_vec());
-        assert!(!Stream::open(&plain, size).unwrap().shares());
+        assert!(!Stream::open(&plain, Codec::H264, size).unwrap().shares());
     }
 }

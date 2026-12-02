@@ -234,7 +234,7 @@ default and lossless, the video
 measured in about half of the bytes at 1920×1080 and under two fifths at
 3840×2160).
 That machine runs the encoding agent, `wlshare-enc-agent`, a package of its
-own. It is not for Wi-Fi or a link between sites: the pictures cross
+own, which codes a client's VP9 at 4:4:4 too, by libvpx on its processor. It is not for Wi-Fi or a link between sites: the pictures cross
 unencrypted, megabytes each before they are packed.
 [`docs/enc-agent.md`](docs/enc-agent.md) is how to set the two up, with a
 virtual machine and its host from start to finish.
@@ -245,12 +245,12 @@ The workspace has five crates: `wlshare`, the daemon, with the RFB protocol
 it speaks inside it; `wlshare-proto`, the bytes of wlshare's private
 extensions, which the zDesk gateway depends on too, pinned by its
 `proto-v<N>` tag, the protocol version the release that brought it tagged;
-`wlshare-core`, the hardware H.264 encoder through libva, which the daemon
-shares with the next; `wlshare-enc-agent`, the experimental encoding
-agent, a binary of its own that lends its machine's hardware encoder to a
-daemon on a machine with no GPU ([`docs/enc-agent.md`](docs/enc-agent.md))
-and needs libva alone; and `wlshare-vpx-sys`, libvpx's bindings for the
-daemon's VP9 encoder.
+`wlshare-core`, the hardware H.264 encoder through libva and VP9 at 4:4:4
+through libvpx, which the daemon shares with the next; `wlshare-enc-agent`,
+the experimental encoding agent, a binary of its own that lends its
+machine's hardware encoder to a daemon on a machine with no GPU
+([`docs/enc-agent.md`](docs/enc-agent.md)) and needs libva and libvpx alone;
+and `wlshare-vpx-sys`, libvpx's bindings for the VP9 encoder.
 The second has no OS APIs and builds and tests anywhere. The daemon needs libxkbcommon, libpam, libpipewire,
 libavcodec, libx264, libvpx and libva — the Wayland protocol is spoken in Rust, with
 no libwayland — and
@@ -290,7 +290,7 @@ Packages for Debian trixie and Ubuntu 26.04 (resolute), each on amd64 and
 arm64, are built in Docker by `scripts/build-debs.sh`, into
 `dist/<suite>/<arch>/wlshare-<suite>-<arch>.deb`, with the encoding agent's
 beside it, `wlshare-enc-agent-<suite>-<arch>.deb`, a package of its own that
-depends on libva alone. The
+depends on libva and libvpx alone. The
 **Release wlshare** workflow builds the same and publishes them as the GitHub
 release `v<version>`, the version being the workspace's in `Cargo.toml`; bump it
 before running the workflow. The package version is the crate's, and the
