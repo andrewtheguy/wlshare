@@ -805,9 +805,10 @@ encoder's, frame for frame at the quantizer each was asked at.
   rectangles of whole macroblocks merged across and down: a stream's first
   frame is the whole picture, a typed letter a few kilobytes, a frame that
   only refines no pixels at all. A video filling a 1920×1080 screen is the
-  whole picture every frame, 3 MB, 93 MB a second at 30 frames: three
-  quarters of a gigabit link, so the rows are packed, or not sent at all
-  where the two share memory.
+  whole picture every frame, 3 MB in H.264's NV12, 93 MB a second at 30
+  frames: three quarters of a gigabit link, and VP9 at 4:4:4's 6.2 MB a
+  frame half again as much as the link carries, so the rows are packed, or
+  not sent at all where the two share memory.
 - **Packed where it crosses the connection, unless set off**
   (`agent/pack.rs`). On a LAN the link is what a frame waits on, and the
   daemon packs each rectangle's rows before they go, by default: few links
@@ -866,11 +867,16 @@ encoder's, frame for frame at the quantizer each was asked at.
   last eight are not full, 4% at 48 samples, 8% at 130 and 13% at 16. A
   gigabit link carries about 940 Mbit/s of pictures under Ethernet's, IP's
   and TCP's own bytes, which at 30 frames a second is every 1920×1080
-  video, 760 Mbit/s at its worst, and a 3840×2160 one whose pictures pack
+  video in H.264, 760 Mbit/s at its worst, and a 3840×2160 one whose pictures pack
   to under 3.9 MB each, 31% of their bytes: the video measured is 38% and
   1120 Mbit/s, where the wire alone has time for 25 of its 30 frames a
   second and each is packed and coded in the same time, so fewer are made,
-  and a 3840×2160 screen a video fills wants a faster link. A stream's
+  and a 3840×2160 screen a video fills wants a faster link. In VP9 at
+  4:4:4, twice the samples, a 1920×1080 picture is 6.4 MB packed at its
+  worst, and one fits a gigabit link where it packs to 62% of its bytes or
+  less, the video measured 35%, about 520 Mbit/s; at 3840×2160 that video
+  is 1.6 Gbit/s
+  ([measured](video-performance.md#lossless-packing-for-a-444-agent-link)). A stream's
   rows cross packed or copied where its picture is not in shared memory,
   and not at all where it is; nothing is agreed, each row saying which it
   is, and nothing is set at the agent.

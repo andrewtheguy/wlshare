@@ -362,10 +362,14 @@ mod tests {
     /// one that refines, and a keyframe. Over the connection, packed and as
     /// they are, and through memory the two share. The coder opens the
     /// stream as a session does, and the agent is asked for VP9 and, where
-    /// the two share memory, places its picture there.
+    /// the two share memory, places its picture there; over the connection,
+    /// the first frame's rows cross copied, a byte and the samples a row,
+    /// where the daemon is set to copy them, and packed in fewer bytes where
+    /// it is not.
     #[test]
     fn an_agent_codes_what_libvpx_codes_at_home() {
         use crate::h264::tests::{KEY, agent_sharing_of, shared_memory};
+        use std::sync::atomic::Ordering;
         use std::sync::{Arc, Mutex};
         use wlshare_core::agent::serve;
         use wlshare_core::agent::shared::picture_bytes;
@@ -386,12 +390,23 @@ mod tests {
         };
         let (region, places) = shared_memory(16 << 20);
         let at = |places| agent_sharing_of(places, open.clone());
-        for (lent, places) in [
-            (remote::Agent::new(at(None), KEY.to_vec()), None),
-            (remote::Agent::new(at(None), KEY.to_vec()).copying(), None),
+        let (packing, packed) = counted(at(None));
+        let (copying, copied) = counted(at(None));
+        for (lent, places, sent) in [
+            (
+                remote::Agent::new(packing, KEY.to_vec()),
+                None,
+                Some((packed, false)),
+            ),
+            (
+                remote::Agent::new(copying, KEY.to_vec()).copying(),
+                None,
+                Some((copied, true)),
+            ),
             (
                 remote::Agent::new(at(Some(places.clone())), KEY.to_vec()).sharing(region.clone()),
                 Some(places.clone()),
+                None,
             ),
         ] {
             let (w, h) = (W + 1, H + 1);
@@ -430,7 +445,19 @@ mod tests {
                 assert!(home == away, "the agent's frame is not libvpx's own");
                 home.0
             };
+            let before = sent.as_ref().map(|(sent, _)| sent.load(Ordering::SeqCst));
             assert!(frame(&pixels, None, false, false, 60));
+            if let (Some((sent, copies)), Some(before)) = (&sent, before) {
+                // The whole picture, three planes of `h` rows, every one a
+                // byte and `w` samples copied.
+                let rows = (3 * h * (w + 1)) as u64;
+                let first = sent.load(Ordering::SeqCst) - before;
+                if *copies {
+                    assert!(first >= rows, "{first} bytes are no copied rows");
+                } else {
+                    assert!(first < rows / 2, "{first} bytes are no packed rows");
+                }
+            }
             let mut state = 0x1234_5678u32;
             for n in 0..10u8 {
                 let mut rects = Vec::new();
@@ -467,6 +494,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A relay in front of the agent at `to`, counting the bytes the daemon
+    /// sends it, which have all crossed by the time the agent's answer is
+    /// back; where it listens, and the count.
+    fn counted(to: String) -> (String, std::sync::Arc<std::sync::atomic::AtomicU64>) {
+        use std::io::{Read, Write};
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let sent = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let counter = sent.clone();
+        std::thread::spawn(move || {
+            for daemon in listener.incoming() {
+                let (Ok(daemon), Ok(agent)) = (daemon, TcpStream::connect(&to)) else {
+                    return;
+                };
+                let (mut from, mut onto) =
+                    (daemon.try_clone().unwrap(), agent.try_clone().unwrap());
+                let counter = counter.clone();
+                std::thread::spawn(move || {
+                    let mut buffer = vec![0; 1 << 16];
+                    while let Ok(n @ 1..) = from.read(&mut buffer) {
+                        counter.fetch_add(n as u64, std::sync::atomic::Ordering::SeqCst);
+                        if onto.write_all(&buffer[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = onto.shutdown(Shutdown::Write);
+                });
+                let (mut back, mut daemon) = (agent, daemon);
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut back, &mut daemon);
+                    let _ = daemon.shutdown(Shutdown::Write);
+                });
+            }
+        });
+        (address, sent)
     }
 
     #[test]
