@@ -49,6 +49,40 @@ the daemon, the agent or none. The path is decided and measured, not built:
   where its linking is. A hardware encoder at 4:4:4 takes its place in a
   release after (HEVC 4:4:4, above, being the one there is), on the same link.
 
+## The encoding agent's rows, uncompressed
+
+With `compress = false` and no shared memory, the daemon copies each row of
+what changed into the stream's buffer, a byte before it, and sends it from
+there, the same format and the same buffer as packed rows
+([The encoding agent](architecture.md#the-encoding-agent)). Over a guest's
+bridge to its host that copy costs 0.6 ms of processor a 1920×1080 frame
+more than 0.0.138's sending the rows from the picture itself, and 2.8 ms a
+3840×2160 one, all of it the daemon's
+([measured](video-performance.md#the-encoding-agents-link)).
+
+### Under consideration
+
+#### Rows sent from the picture
+
+The rows handed to the kernel where they lie in the picture, zero-copy, as
+0.0.138 sent them: the 0.6 ms and the 2.8 ms back, about 2% of a core at
+1920×1080 and 30 frames a second and 8% at 3840×2160, for `compress = false`
+without shared memory alone. What holds it back is what comes back with it:
+
+- **A failed frame's picture.** The kernel may still be reading the rows
+  when a frame fails by its time or its connection, so the stream's planes
+  go to a release thread until the kernel says it is done and the stream
+  is given fresh ones, black, where today the buffer is handed over and the
+  picture is not touched.
+- **The row's byte.** Either a frame's flag says its rows are bare, a
+  second format and a second reader at the agent, as 0.0.138 had; or each
+  row's byte is a piece of its own before the row, the one format kept, a
+  1920×1080 frame some 3,200 pieces where it is 1,600, which zero-copy
+  sends worse, so the saving is to be measured again before it is taken.
+
+It is taken up if 3840×2160 over a guest's bridge without shared memory
+turns out to matter.
+
 ## A drag from one display onto the other
 
 On *All Displays* each display is a connection of its own, with a pointer of
