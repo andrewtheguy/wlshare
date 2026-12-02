@@ -752,17 +752,20 @@ libx265 being no option
 what the hardware encoders at hand other than Intel's code of it, an Apple
 silicon Mac's through VideoToolbox and NVIDIA's through NVENC on two
 cards, and whether each machine's hardware decoder takes what the others
-coded. All three code it at 8 and at 10 bits, real time with no frame
-reordered, at every size tried up to 7680x4320, and each one's hardware
-decoder gives, of every stream of all three, the frames libavcodec gives,
-byte for byte. What it costs and what picture it gives for its bytes is not
-measured: every stream here is FFmpeg's `testsrc2`, not a desktop, and none
-was timed.
+coded. All three code it at 8 and at 10 bits, set for low delay and with
+no frame reordered, at every size tried up to 7680x4320. Of fifteen
+streams, five an encoder, at 1920x1080 and 3840x2160, each one's hardware
+decoder gives the frames libavcodec gives, byte for byte; nothing larger
+was decoded on another machine. What it costs and what picture it gives for
+its bytes is not measured: every stream here is FFmpeg's `testsrc2`, not a
+desktop, and none was timed, so a setting for low delay is a setting and
+says nothing of whether an encoder keeps up at a size.
 
 **How.** The Mac is an M2 Max on macOS 27.2.1, its encoder and decoder
-reached through VideoToolbox's own API with hardware required of both, the
-profile, chroma and depth of what it codes read out of the stream's own
-parameter set. The cards are a Tesla T4 (Turing, an AWS g4dn.xlarge) and an
+reached through VideoToolbox's own API with hardware required of both,
+the encoder's `RealTime` set and its frame reordering off, the profile,
+chroma and depth of what it codes read out of the stream's own parameter
+set. The cards are a Tesla T4 (Turing, an AWS g4dn.xlarge) and an
 L4 (Ada, a g6.xlarge), each on Debian 13 with its `non-free` driver
 550.163.01, through Debian's FFmpeg 7.1.5: `hevc_nvenc` at preset `p4`
 tuned `ull` with no B-frames, and for the decoder the `cuda` hwaccel with
@@ -783,7 +786,8 @@ extensions' profile (`general_profile_idc` 4), Main 4:4:4 or Main 4:4:4 10.
 | 4:4:4 at 10 bits | yes | yes | yes |
 | 2880x1800, 3840x2160, 5120x2880, 7680x4320 at 8 bits | yes | yes | yes |
 | 7680x4320 at 10 bits, 8192x8192 at 8 | not tried | yes | yes |
-| Real time, no frame reordered | yes | yes | yes |
+| Set for low delay (`RealTime`; `-tune ull -bf 0`), untimed | taken | taken | taken |
+| No frame reordered in the stream | none | none | none |
 | Full range, flagged in the stream | yes | yes | yes |
 | From RGB, the encoder converting | 4:2:0, and 4:4:4 once the profile is asked | 4:2:0, and 4:4:4 with `-rgb_mode yuv444` | the same |
 | Lossless at 4:4:4 | not tried | yes | yes |
@@ -796,8 +800,13 @@ extensions' profile (`general_profile_idc` 4), Main 4:4:4 or Main 4:4:4 10.
   the first of those is set; packed `v308` it refuses. The profile
   decides the depth: an 8-bit buffer under Main 4:4:4 10 is coded at 10
   bits, a 10-bit one under Main 4:4:4 at 8. 7680x4320 is level 6.
-- FFmpeg 9.0.2's `hevc_videotoolbox` names neither profile and takes no
-  planar 4:4:4, so on a Mac this is VideoToolbox's API or nothing.
+- FFmpeg 9.0.2's `hevc_videotoolbox` names neither profile, and from
+  frames in memory it codes 4:2:0 whatever it is handed, `yuv444p` and
+  `nv24` alike. Handed a VideoToolbox frame (`-vf format=nv24,hwupload`,
+  software refused) it codes 4:4:4 at 8 bits; a `p410le` frame uploaded
+  the same way comes out 4:2:0 at 10. So FFmpeg reaches the 8-bit stream
+  on a Mac, by that path alone, and the 10-bit one and the choice of
+  profile are VideoToolbox's own API.
 - NVENC takes planar 4:4:4 at 8 and at 16 bits, and planar RGB as it is,
   which it codes as GBR. Both cards give streams within a fraction of a
   percent of each other's size at 1920x1080. FFmpeg 7.1 hands `hevc_nvenc`
@@ -807,9 +816,9 @@ extensions' profile (`general_profile_idc` 4), Main 4:4:4 or Main 4:4:4 10.
 
 **Each other's streams.** Five streams an encoder: 1920x1080 at 8 bits, at
 8 bits full range and at 10 bits, 30 frames each, and 3840x2160 at 8 and at
-10 bits, 10 frames each, one key frame and the rest predicted. Each decoded
-by each machine's hardware and its frames held to libavcodec's of the same
-stream:
+10 bits, 10 frames each, one key frame and the rest predicted; none of
+the larger sizes above. Each decoded by each machine's hardware and its
+frames held to libavcodec's of the same stream:
 
 | Decoded by | The Mac's streams | The T4's | The L4's |
 |---|---|---|---|
@@ -818,13 +827,14 @@ stream:
 | L4, NVDEC | the same bytes | the same bytes | the same bytes |
 
 The Mac's decoder hands back 10 bits packed (`p444`) unless the unpacked
-layout (`x444`) is asked for, the same values either way; NVDEC gives ten
-bits in the high end of sixteen. The Mac's own streams are 46 to 47 dB from
-their sources.
+layout (`x444`) is asked for, and the unpacked is what was compared, the
+packed never read; NVDEC gives ten bits in the high end of sixteen. The
+Mac's own streams are 46 to 47 dB from their sources.
 
 **What it leaves.** The speed of any of them, their bytes for a picture
 against libx264's and the tiles' on the samples, a stream with B-frames,
-and a browser's decoder on these streams: what browsers make of HEVC at
+one above 3840x2160 decoded on another machine, and a browser's decoder on
+these streams: what browsers make of HEVC at
 4:4:4 is the decoders' table of
 [HEVC at 4:4:4 in software](#hevc-at-444-in-software), on other streams.
 Intel's `VAProfileHEVCMain444`, the roadmap's, was not among the machines.

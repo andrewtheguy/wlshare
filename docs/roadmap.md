@@ -18,7 +18,8 @@ text's colour, which 4:2:0 halves.
   Ice Lake: a second set of the headers and parameter buffers the daemon
   hands libva for H.264, not a second design. NVIDIA has no VA-API encoder
   and would be a backend of its own over NVENC, which codes it on a T4 and
-  an L4, as a Mac's VideoToolbox does, each decoding the others'
+  an L4, as a Mac's VideoToolbox does, each decoding the others' at
+  1920x1080 and 3840x2160, the sizes tried
   ([HEVC at 4:4:4 in hardware](video-performance.md#hevc-at-444-in-hardware));
   AMD has no 4:4:4 encoder at all. A browser decodes HEVC only where its
   machine's decoder does, and 4:4:4 on fewer, so the gateway keeps a 4:2:0
