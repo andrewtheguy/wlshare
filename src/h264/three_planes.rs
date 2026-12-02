@@ -54,15 +54,17 @@ struct Plane {
 impl Plane {
     /// One frame of the plane appended to `out`, or none.
     fn frame(&mut self, keyframe: bool, quantizer: u8, out: &mut Vec<u8>) -> anyhow::Result<bool> {
-        let made = self
-            .backend
-            .frame(&mut self.picture, keyframe, quantizer, out)?;
-        if made {
-            self.picture.coded_frame();
-            self.owed = self.owed.saturating_sub(1);
-            self.coded_at = quantizer;
-        }
-        Ok(made)
+        self.backend
+            .frame(&mut self.picture, keyframe, quantizer, out)
+    }
+
+    /// Its frame at `quantizer` was sent: what it was owed, and its pass of
+    /// refinement, is spent only then, and kept for the next frame where the
+    /// frame it was coded in was not.
+    fn sent(&mut self, quantizer: u8) {
+        self.picture.coded_frame();
+        self.owed = self.owed.saturating_sub(1);
+        self.coded_at = quantizer;
     }
 }
 
@@ -216,15 +218,15 @@ impl VideoStream for Stream {
         out: &mut Vec<u8>,
     ) -> Result<bool, CoderError> {
         let at = out.len();
-        // Whether a plane's encoder has coded a frame of this one.
-        let mut advanced = false;
+        let keyframe = keyframe || self.keyframe_owed;
+        let quantizer = qp(quality);
+        // The planes whose encoders have coded a frame of this one.
+        let mut made = [false; PLANES];
         let coded: anyhow::Result<bool> = (|| {
             anyhow::ensure!(
                 self.filled,
                 "a stream was asked for a frame before any picture was read into it"
             );
-            let keyframe = keyframe || self.keyframe_owed;
-            let quantizer = qp(quality);
             out.extend_from_slice(&planes_header([0; PLANES]));
             let mut lengths = [0; PLANES];
             for (n, (plane, length)) in self.planes.iter_mut().zip(&mut lengths).enumerate() {
@@ -243,7 +245,7 @@ impl VideoStream for Stream {
                     .frame(keyframe, quantizer, out)
                     .with_context(|| format!("coding {name}"))?
                 {
-                    advanced = true;
+                    made[n] = true;
                     *length = u32::try_from(out.len() - from)
                         .with_context(|| format!("a frame of {name} past any length"))?;
                 } else if luma || keyframe {
@@ -258,10 +260,14 @@ impl VideoStream for Stream {
         })();
         if matches!(coded, Ok(true)) {
             self.keyframe_owed = false;
+            for (plane, _) in self.planes.iter_mut().zip(made).filter(|(_, made)| *made) {
+                plane.sent(quantizer);
+            }
         } else {
             out.truncate(at);
-            // A plane's encoder is past a frame the client never has.
-            self.keyframe_owed |= advanced;
+            // A keyframe not sent is still owed, and so is one where a
+            // plane's encoder is past a frame the client never has.
+            self.keyframe_owed |= keyframe || made.contains(&true);
         }
         coded.map_err(|e| format!("{e:#}").into())
     }
@@ -612,16 +618,67 @@ mod tests {
         }
     }
 
-    /// A keyframe asked midstream and not sent, its `Y` coded and its `U`
-    /// not, leaves the next frame a keyframe of every plane, though it is
-    /// not asked for one: `Y`'s next would refer to the one never sent.
+    /// A keyframe asked midstream and not sent, whichever plane's encoder
+    /// made nothing of it, leaves the next frame a keyframe of every plane,
+    /// though it is not asked for one: the client waits for it, and where `Y`
+    /// was coded, `Y`'s next would refer to the one never sent.
     #[test]
     fn a_keyframe_not_sent_is_owed() {
         let pixels = picture(pixel);
+        for dumb in 0..PLANES {
+            let (mut stream, _) = faked(None);
+            stream.read_bgrx(&pixels, W * 4, None).unwrap();
+            let mut out = Vec::new();
+            assert!(stream.encode(false, 90, &mut out).unwrap());
+            let asked = Asked::default();
+            let fake = |stream, dumb| {
+                Box::new(Fake {
+                    stream,
+                    asked: asked.clone(),
+                    dumb,
+                })
+            };
+            for (n, plane) in stream.planes.iter_mut().enumerate() {
+                plane.backend = fake(n, None);
+            }
+            stream.planes[dumb].backend = fake(dumb, Some(dumb));
+            out.clear();
+            assert!(!stream.encode(true, 90, &mut out).unwrap(), "plane {dumb}");
+            assert!(out.is_empty());
+            stream.planes[dumb].backend = fake(dumb, None);
+            asked.lock().unwrap().clear();
+            assert!(stream.encode(false, 90, &mut out).unwrap());
+            assert_eq!(planes_of(&out), [true; 3]);
+            assert_eq!(
+                std::mem::take(&mut *asked.lock().unwrap())
+                    .iter()
+                    .map(|asked| (asked.0, asked.1))
+                    .collect::<Vec<_>>(),
+                [(0, true), (1, true), (2, true)],
+                "plane {dumb}"
+            );
+            // Sent, it is owed no more.
+            out.clear();
+            assert!(stream.encode(false, 90, &mut out).unwrap());
+            assert!(asked.lock().unwrap().iter().all(|asked| !asked.1));
+        }
+    }
+
+    /// A frame not sent spends nothing of what its planes were owed: a
+    /// change of colour is still owed its frames, and a refinement its pass,
+    /// by the frame that is sent in its place.
+    #[test]
+    fn a_frame_not_sent_spends_nothing_its_planes_were_owed() {
         let (mut stream, _) = faked(None);
+        let mut pixels = grey();
         stream.read_bgrx(&pixels, W * 4, None).unwrap();
         let mut out = Vec::new();
-        assert!(stream.encode(false, 90, &mut out).unwrap());
+        // The first frame and the one after spend the first read's.
+        for _ in 0..2 {
+            out.clear();
+            assert!(stream.encode(false, 60, &mut out).unwrap());
+            assert_eq!(planes_of(&out), [true; 3]);
+        }
         let asked = Asked::default();
         let fake = |stream, dumb| {
             Box::new(Fake {
@@ -633,25 +690,35 @@ mod tests {
         for (n, plane) in stream.planes.iter_mut().enumerate() {
             plane.backend = fake(n, None);
         }
-        stream.planes[1].backend = fake(1, Some(1));
+        // A change of colour, owed a frame twice over in U and V, and a
+        // refinement asked, all three made into a keyframe V's encoder makes
+        // nothing of.
+        let rect = Rect {
+            x: 20,
+            y: 30,
+            width: 40,
+            height: 10,
+        };
+        paint(&mut pixels, rect, [200, 40, 40]);
+        stream.read_bgrx(&pixels, W * 4, Some(&[rect])).unwrap();
+        stream.refine();
+        stream.planes[2].backend = fake(2, Some(2));
         out.clear();
-        assert!(!stream.encode(true, 90, &mut out).unwrap());
-        assert!(out.is_empty());
-        stream.planes[1].backend = fake(1, None);
+        assert!(!stream.encode(true, 60, &mut out).unwrap());
+        stream.planes[2].backend = fake(2, None);
         asked.lock().unwrap().clear();
-        assert!(stream.encode(false, 90, &mut out).unwrap());
-        assert_eq!(planes_of(&out), [true; 3]);
+        // The keyframe sent refines every plane, and leaves U and V the
+        // change's second frame.
+        assert!(stream.encode(false, 60, &mut out).unwrap());
         assert_eq!(
-            std::mem::take(&mut *asked.lock().unwrap())
-                .iter()
-                .map(|asked| (asked.0, asked.1))
-                .collect::<Vec<_>>(),
-            [(0, true), (1, true), (2, true)]
+            std::mem::take(&mut *asked.lock().unwrap()),
+            [0, 1, 2].map(|n| (n, true, qp(60), true))
         );
-        // Sent, it is owed no more.
-        out.clear();
-        assert!(stream.encode(false, 90, &mut out).unwrap());
-        assert!(asked.lock().unwrap().iter().all(|asked| !asked.1));
+        for coded in [[true; 3], [true, false, false]] {
+            out.clear();
+            assert!(stream.encode(false, 60, &mut out).unwrap());
+            assert_eq!(planes_of(&out), coded);
+        }
     }
 
     /// A frame before any picture is an error, and so is a picture of no
