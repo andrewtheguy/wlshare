@@ -294,7 +294,7 @@ fn main() -> Result<(), Error> {
     let mut paths = Vec::new();
     let mut rates = vec![(Duration::ZERO, 10e6 / 8.0)];
     let (mut hop, mut libx264, mut encode_ms) = (1.0, false, None::<f64>);
-    let mut picture = Picture::H264;
+    let (mut vp9, mut planes) = (false, false);
     let (mut rtt, mut paint, mut jitter) = (40.0, 5.0, 0.0);
     let mut timeline = None;
     let mut shots = Shots::default();
@@ -307,8 +307,8 @@ fn main() -> Result<(), Error> {
             "--rtt" => rtt = millis(&arg, value()?)?,
             "--hop" => hop = millis(&arg, value()?)?,
             "--libx264" => libx264 = true,
-            "--vp9" => picture = Picture::Vp9,
-            "--planes" => picture = Picture::Planes,
+            "--vp9" => vp9 = true,
+            "--planes" => planes = true,
             "--encode" => encode_ms = Some(millis(&arg, value()?)?),
             "--paint" => paint = millis(&arg, value()?)?,
             "--jitter" => jitter = millis(&arg, value()?)?,
@@ -324,6 +324,12 @@ fn main() -> Result<(), Error> {
     }
     let name = sim::run_name(&paths);
     let link_json = sim::rates_json(&rates);
+    let picture = match (vp9, planes) {
+        (true, true) => return Err("--vp9 and --planes are two codecs for one stream".into()),
+        (true, false) => Picture::Vp9,
+        (false, true) => Picture::Planes,
+        (false, false) => Picture::H264,
+    };
     if picture == Picture::Vp9 && libx264 {
         return Err("--vp9 and --libx264 name two encoders".into());
     }
