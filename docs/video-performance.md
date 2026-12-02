@@ -1249,3 +1249,78 @@ sooner a frame is back over one.
 The tools and logs are the artifacts' `bench/agent-pack-20261201/`,
 testdesktop's and the session's in its `results-testdesktop/`, and the
 studies before it `bench/agent-link-20261129/`.
+
+### Lossless packing for a 4:4:4 agent link
+
+The agent's link carries NV12; a picture at 4:4:4 would carry its chroma
+whole, twice the luma's samples, and this is how they would be packed, no
+encoder behind them yet. Luma stays as it is. Each chroma plane is packed
+apart, predicted from the row above it smoothed: a sample less
+`avg(avg(above-left, above-right), above)`, where `avg` rounds up, which is
+`(UL + 2U + UR + 3) >> 2` and two `pavgb`, a row's ends taking the sample
+above for the neighbour they lack and a rectangle's first row predicted by
+its left as luma's is. A block is still 32 samples and a row still begins
+with its byte, the row above again or packed; but a block's header is a
+byte, not four bits: its width in the high four, and a bit for each of its
+four eights, set where that eight is written a bit narrower than the
+block. The reader adds each difference to what the row above it says, with
+nothing waiting on the sample to its left.
+
+The chroma of a played picture is a smooth surface that rounding dithers
+between two values, 133, 134, 133, 134: from the sample above, the
+differences are -1, 0 and 1 and every block two bits. The smoothed row
+rounded up sits on the upper of the two, leaving 0 and -1, one bit; and an
+eight that holds none of a block's few wider differences is written
+narrower, so that one in 32 no longer widens the other 24.
+
+Measured as 0.0.138's packer was, on lab1, one thread, its processor time,
+four rounds in turned order, without the session: the inputs the daemon's
+own conversion makes (BT.601 at studio swing), the video and window samples
+of DrivingPOV and of the explosions clip whole, the desktop's, and the six
+clips of 0.0.138's benchmark, 120 frames each through H.264 at 8 and 35
+Mbit/s and back and through RGB. U and V together, as a share of their
+bytes, and the milliseconds to pack and to read both planes of the
+DrivingPOV sample, under luma's predictor, the sample above, the row above
+smoothed, it with the narrower eights, and that with a block's choice of
+the gradient where the smoothed block is three bits or wider, said in the
+width's spare codes:
+
+| | DrivingPOV | its 3840×2160 | in a window | six clips | at 3840×2160 | `many` | pack / read, ms | at 3840×2160 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| the gradient | 35.2% | 30.9% | 36.3% | 24.2–29.2% | 25.3–27.9% | 8.8% | 1.48 / 1.94 | 5.92 / 7.75 |
+| the sample above | 33.4% | 27.2% | 35.8% | 22.4–32.0% | 23.7–29.9% | 10.2% | 1.46 / 1.55 | 5.77 / 6.17 |
+| the row above smoothed | 29.9% | 22.6% | 33.2% | 21.1–31.0% | 22.2–29.0% | 10.9% | 1.50 / 1.61 | 6.01 / 6.40 |
+| it, eights narrower | 25.3% | 18.8% | 28.5% | 17.0–26.8% | 18.1–25.0% | 10.9% | 2.03 / 1.51 | 7.84 / 6.02 |
+| and a block's choice | 24.1% | 18.3% | 26.5% | 16.5–23.1% | 17.7–22.0% | 8.6% | 3.20 / 2.37 | 10.51 / 8.70 |
+
+With luma as 0.0.138 packs it, 0.73 and 0.97 ms at 1920×1080 and 2.94 and
+3.89 at 3840×2160, the DrivingPOV sample is 2.16 MB a picture at 1920×1080
+and 6.62 MB at 3840×2160, 519 Mbit/s and 1.59 Gbit/s at 30 frames a
+second, and the clips 427–537 Mbit/s and 1.58–1.88 Gbit/s. The daemon packs,
+sends and reads back a frame one step after another (`frame()`), so a
+frame's packing, its time on the wire and its reading add up: so added, at
+940 Mbit/s and at 2.31 Gbit/s, the smoothed row with the narrower eights
+is the quickest on 17 of the 18 video inputs and on 16, the half-black
+explosions at 3840×2160 the exception at both and Park Joy at 3840×2160 at
+the second, the sample above with the narrower eights by under 0.3%; over
+the 18 the sample above takes 7% and 3% longer, the gradient 10% and 7%.
+The block's choice pays for its processor only below 114–637 Mbit/s and is
+left, the desktops it helps, `many` and stripes, ramps and noise at odd
+sizes (31% under the gradient where the smoothed row is 50%), being few
+bytes or none on a desktop. On the desktop's inputs every option is within
+0.2 ms of the others. The same narrower eights take 9–10% off luma under the
+gradient, 53.7% to 48.7% of the DrivingPOV sample's, for a third more
+packing, which is NV12's format as much as this one's and is left to it.
+
+zstd at level 1 behind the packed chroma takes the DrivingPOV sample to
+22.0% and 15.8%, for 1.63 ms more packing and 0.71 more reading at
+1920×1080 (0.79 in ruzstd-decompress, zDesk's decoder) and 5.05 and 2.09 at
+3840×2160: added up as above, 4% longer at 940 Mbit/s and 13% at 2.31
+Gbit/s. LZ4 behind it took a quarter of a point at most off a video's bytes
+and halved `many`'s chroma, 0.18 ms quicker a frame at 940 Mbit/s and none
+at 2.31 Gbit/s. Neither is taken.
+
+Not measured: the Proxmox guests, and a 4:4:4 stream to an agent, there
+being no encoder at 4:4:4 behind it. The tools, inputs and rounds are the
+artifacts' `bench/agent-pack-444-20261201/bench/`, and the studies it was
+chosen from the rest of that folder.
