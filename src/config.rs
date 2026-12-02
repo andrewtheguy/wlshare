@@ -65,7 +65,8 @@ pub struct Config {
     /// agent it runs (`wlshare-enc-agent`), in place of this host's. Used
     /// where the table says `enabled = true` ([`Config::agent`]); then it is
     /// the one H.264 encoder, and a session that needs it while the agent
-    /// is away fails. VP9 at 4:4:4 is this host's libvpx with it or without.
+    /// is away fails. VP9 at 4:4:4 is this host's libvpx with it or without,
+    /// and H.264 at 4:4:4 in three planes this host's libx264 with it.
     pub enc_agent: Option<EncAgent>,
     /// The desktop name in ServerInit.
     #[serde(default = "default_name")]

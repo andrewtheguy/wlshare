@@ -19,7 +19,9 @@ from libx265 was measured against the progressive tiles and not taken
 ([HEVC at 4:4:4 in software](#hevc-at-444-in-software)), and VP9 at 4:4:4
 from libvpx against them too, its settings and its walk, which a client
 may ask the video as
-([VP9 at 4:4:4 in software](#vp9-at-444-in-software)). What hardware
+([VP9 at 4:4:4 in software](#vp9-at-444-in-software)). What H.264 at
+4:4:4 in three planes costs and sends, by libx264 and by the hardware, is
+[H.264 at 4:4:4 in three planes](#h264-at-444-in-three-planes). What hardware
 encoders of HEVC at 4:4:4 code, a Mac's and NVIDIA's, and whether each
 machine decodes the other's, is
 [HEVC at 4:4:4 in hardware](#hevc-at-444-in-hardware).
@@ -213,7 +215,11 @@ tiles' regions. RDP's AVC444, the same chroma as two 4:2:0
 pictures a client puts back together, was weighed first and left: it codes
 on any 4:2:0 encoder and decodes on any decoder, but the page would have to
 copy both pictures' samples out of the decoder to combine them, which costs
-it more than the decode.
+it more than the decode. The three planes of protocol 16 are that idea
+without the copy, every sample of the picture some stream's luma, which a
+page reads off the decoder's own picture
+([As H.264 at 4:4:4, in three planes](architecture.md#as-h264-at-444-in-three-planes)),
+measured [below](#h264-at-444-in-three-planes).
 
 **How.** `walk-sim` and `tiles-walk-sim` over the window captures at
 1920x1080, 2880x1800@2 and 3840x2160@2 and the mixed sessions at 1920x1080
@@ -741,6 +747,143 @@ back, the processor's time, the bytes and the picture the session ends at:
   5 Mbit/s where VP9's is under a second. Over the windows it is VP9's on
   every run but the 4K window on the falling link, the most 1.0 s on the
   4K window over 5 Mbit/s where the tiles' is 792 ms.
+
+## H.264 at 4:4:4 in three planes
+
+Measured on 2026-12-02, before its release: what the three planes
+([As H.264 at 4:4:4, in three planes](architecture.md#as-h264-at-444-in-three-planes))
+cost and send beside the 4:2:0 video, VP9 at 4:4:4 and the progressive
+tiles, by libx264 and by the hardware; whether `U` and `V` are worth asking
+coarser than `Y`; and whether the three are coded on three threads. Over the
+twelve samples at the ceiling, libx264's planes take 2.45 times the video's
+processor, about VP9's, for 11% fewer bytes than the video, and show the
+desktop 2.7 dB finer. By the hardware they take 2.5 times the hardware
+video's processor too, for 9% fewer bytes and 2.8 dB, and keep up with a
+whole screen that moves at 2880x1800@2 at a third to a half of the
+video's frames, the GPU coding three pictures where the video has one. Coded on three
+threads they take more of the processor by either encoder and gain no
+frame, so they are coded one after another.
+
+**How.** lab1 (the instance of 2026-12-02: four vCPUs of an AMD EPYC 9845,
+four cores of one thread, 8 GB), idle and alone, swap off, libx264 by
+`--libx264` with the machine's own encode times: `walk-sim` (`--planes`,
+`--vp9`) and `tiles-walk-sim` over twelve samples of 120 frames (terminal,
+drag, uncover, browser, window and video at 1920x1080 and 2880x1800@2) at
+100 Mbit/s, where the walk stays at the ceiling, twice, the second round
+in the reverse order; then the 1920x1080 six at 10 and 5 Mbit/s and four
+at 2880x1800@2 (browser, window, video, drag) at 10, once. Every update is
+decoded as a page would, the planes each by a decoder of its own and put
+together by the protocol's matrix, and compared with the desktop it was
+coded from, the PSNR over B, G and R. testdesktop2 (two cores of an
+i5-8400T, its UHD 630 by iHD) ran the hardware's: the bytes with
+`--encode 10`, which is the same every run, and the processor with its own
+encode times, kube1 and kube2 down. The mixed session at 1920x1080 over
+5 Mbit/s was played on the desktop with `--encode 15`, for its bytes and
+frames. The variants weighed are switches of a build of their own, not of
+the tree. The runs, the scripts, that build's patch and the tables are the
+artifacts' `bench/planes-444-20261202/`.
+
+**At the ceiling, libx264.** Over the twelve samples, two rounds' mean:
+
+| Picture | Processor | Bytes | PSNR | p10 | Frames a second |
+|---|---:|---:|---:|---:|---:|
+| H.264 4:2:0 | 17.4 s | 103.6 MB | 46.4 dB | 45.2 dB | 17.7 |
+| three planes | 42.5 s (2.45×) | 92.2 MB (−11%) | 49.1 dB | 48.0 dB | 15.9 |
+| VP9 4:4:4 | 43.1 s (2.48×) | 56.4 MB (−46%) | 46.9 dB | 45.8 dB | 16.0 |
+| progressive tiles | 16.4 s (0.95×) | 125.7 MB (+21%) | 38.8 dB | 37.5 dB | 18.7 |
+
+What the planes do not keep up with is a whole screen of motion: the video
+at 2880x1800@2 is 6.2 frames a second where the 4:2:0 video's is 19.6 and
+VP9's 8.1, three encodes of a frame on four processors. A drag, a scroll or
+typing costs them about the 4:2:0 video's bytes at three times its
+processor, since a change with little colour in it is a frame of `Y` alone
+or nearly: the browser at 1920x1080 2.12 MB against 1.98, 51.3 dB against
+45.2. The frames a second of the samples that do not move all over are
+within a tenth or two of the video's, the terminal, drag, uncover and
+browser.
+
+**Down the walk, libx264.** The same pictures on a narrower link:
+
+| Link | Picture | Processor | Bytes | PSNR | Frames a second |
+|---|---|---:|---:|---:|---:|
+| 1920x1080 over 10 Mbit/s | H.264 4:2:0 | 3.0 s | 13.6 MB | 45.4 dB | 12.9 |
+| | three planes | 8.5 s | 13.2 MB | 48.0 dB | 12.0 |
+| | VP9 4:4:4 | 10.1 s | 13.9 MB | 46.2 dB | 13.5 |
+| | progressive tiles | 2.5 s | 15.5 MB | 37.6 dB | 13.4 |
+| 1920x1080 over 5 Mbit/s | H.264 4:2:0 | 2.6 s | 8.6 MB | 45.5 dB | 11.0 |
+| | three planes | 7.4 s | 9.1 MB | 48.1 dB | 10.6 |
+| | VP9 4:4:4 | 7.7 s | 9.4 MB | 45.7 dB | 11.1 |
+| | progressive tiles | 2.0 s | 10.7 MB | 37.5 dB | 11.3 |
+| 2880x1800@2 over 10 Mbit/s | H.264 4:2:0 | 4.6 s | 17.3 MB | 44.8 dB | 10.5 |
+| | three planes | 13.2 s | 16.6 MB | 46.1 dB | 9.4 |
+| | VP9 4:4:4 | 15.8 s | 14.6 MB | 45.7 dB | 11.6 |
+| | progressive tiles | 4.5 s | 19.1 MB | 36.8 dB | 12.5 |
+
+The link holds every picture to about the same bytes, and the planes spend
+them on a finer picture, 1.3 to 2.7 dB over the 4:2:0 video's and above
+VP9's, for fewer frames where the desktop moves all over: the video over
+5 Mbit/s at 1.8 frames a second where the 4:2:0 video has 2.7. The mixed
+session at 1920x1080 over 5 Mbit/s: the 4:2:0 video 13.5 frames a second at
+38.3 dB, the planes 12.4 at 40.4.
+
+**A colour difference's plane is searched to a fraction of a pixel.** The
+planes were first coded as the 4:2:0 video is, subpixel refinement 0. Down
+the walk a dragged window's `U` and `V` cost five times their bytes once the
+dial asked QP 20 or coarser: every P frame of `U` 2.2 KB at QP 20 and 0.4 KB
+at 19. It is libx264's, not the planes': FFmpeg's libx264 on one thread,
+handed the 122 pictures of `U` the daemon coded, codes them in 48 KB at
+QP 18, 227 KB at 20 and about as much at every QP to 30. `U` there is two
+levels, 134 the desktop and 128 the window, six apart: below refinement 3,
+x264 tries a macroblock as skipped only beside one that was, and once the
+quantizer's step is past such an edge the run of skips breaks at the moving
+window and is not found again. Refinement 3 codes them in 45 to 48 KB from
+QP 18 to 24, for 1.8 times that plane's processor. It is what `U` and `V` are coded with
+since (`src/h264/x264.rs`), luma with 0 as before; at the ceiling it took
+the planes' bytes 10% down (102.9 MB to 92.2) for 20% more of the processor
+(35.6 s to 42.5), the mixed session from 12.3 frames a second at 39.9 dB to
+12.4 at 40.4. Holding `U` and `V` at QP 19 or finer mends the drag too, at
+the same processor, but costs a session the walk's room: the mixed one
+fell to 8.6 frames a second, every plane's bytes the link's.
+
+**The quantizer a plane.** `U` and `V` asked 3 QP coarser than `Y` (6 in
+brackets): at the ceiling, by libx264, 2% fewer bytes than the planes as
+built for 0.2 dB, and by the hardware 9% fewer (15%) for 0.2 dB (0.6); down
+the walk the frames a second within half a frame either way. The walk
+already spends what a coarser colour would save, so all three are asked
+the dial's QP.
+
+**Three threads.** The three planes coded beside each other, each on a
+thread of its own, their frames gathered in order: by libx264 24% more of
+the processor than one after another (44.0 s against 35.6, the planes
+before the fix below) for the same bytes and 16.8 frames a second against
+16.6; by the hardware 16% more at the ceiling (23.7 s against 20.4) and
+42 to 46% more down the walk, a tenth of a frame a second fewer.
+libx264's three encoders each have their own threads already, and the GPU
+codes one picture at a time whichever thread hands it over. The planes are
+coded one after another.
+
+**The hardware.** testdesktop2, its own encode times, kube1 and kube2
+down; the processor is the daemon's, the conversion and the pictures handed
+to the GPU, the encode the GPU's:
+
+| Link | Picture | Processor | Bytes | PSNR | p10 | Frames a second |
+|---|---|---:|---:|---:|---:|---:|
+| 100 Mbit/s, the twelve | H.264 4:2:0 | 8.1 s | 81.2 MB | 46.8 dB | 45.7 dB | 17.9 |
+| | three planes | 20.4 s (2.51×) | 73.9 MB (−9%) | 49.6 dB | 48.4 dB | 15.1 |
+| 10 Mbit/s, the 1920x1080 six | H.264 4:2:0 | 1.5 s | 12.1 MB | 45.9 dB | 44.2 dB | 13.9 |
+| | three planes | 4.6 s | 11.1 MB | 48.6 dB | 46.8 dB | 12.6 |
+| 5 Mbit/s, the 1920x1080 six | H.264 4:2:0 | 1.4 s | 7.6 MB | 46.1 dB | 44.2 dB | 11.3 |
+| | three planes | 4.3 s | 7.5 MB | 48.7 dB | 46.5 dB | 10.8 |
+
+At 1920x1080 the planes keep up with every sample, the video at 24.5
+frames a second where the 4:2:0 video has 24.7. At 2880x1800@2 the GPU does
+not: the window 13.7 frames a second against 24.5, the video 8.4 against
+22.6, the browser's scroll 13.4 against 16.7, and the fewer frames are
+fewer bytes, so the twelve come to 9% under the video's. With every encode
+held to 10 ms, as fast at every size, they come to 20% over it (97.2 MB
+against 81.3, 49.6 dB against 46.8): the bytes of a picture 2.8 dB finer.
+`U` and `V` cost the hardware's planes nothing like libx264's below
+refinement 3: its drag is 0.22 MB at every link.
 
 ## HEVC at 4:4:4 in hardware
 

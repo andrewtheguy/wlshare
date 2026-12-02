@@ -77,6 +77,7 @@
 //! byte for byte to libx264's own, so the link adds and loses nothing.
 
 pub(crate) mod picture;
+mod three_planes;
 mod x264;
 
 use std::path::PathBuf;
@@ -171,6 +172,18 @@ impl Encoder {
             .map(|(device, low_power)| vaapi(&device, low_power))
     }
 
+    /// The encoder of what an encoding agent codes none of, H.264 at 4:4:4
+    /// in three planes ([`ThreePlanes`]): this one, or, for a daemon set to
+    /// an agent, libx264 on its own processor, as its VP9 is libvpx's
+    /// there.
+    pub fn own(&self) -> &Self {
+        static X264: Encoder = Encoder::X264;
+        match self {
+            Self::Remote(_) => &X264,
+            own => own,
+        }
+    }
+
     /// What codes the streams, for the log: `H.264 by …`.
     pub fn name(&self) -> &'static str {
         match self {
@@ -256,13 +269,18 @@ pub enum Coder {
 }
 
 impl Coder {
-    /// An encoder over a `coded` picture, both sides even.
-    fn backend(&mut self, coded: (usize, usize)) -> anyhow::Result<Box<dyn Backend>> {
+    /// An encoder over a `coded` picture, both sides even, of `samples`,
+    /// which libx264 alone follows.
+    fn backend(
+        &mut self,
+        coded: (usize, usize),
+        samples: x264::Samples,
+    ) -> anyhow::Result<Box<dyn Backend>> {
         Ok(match self {
             Self::Vaapi(display, low_power) => {
                 Box::new(vaapi::Stream::open(display.clone(), *low_power, coded)?)
             }
-            Self::X264 => Box::new(x264::Stream::open(coded)?),
+            Self::X264 => Box::new(x264::Stream::open(coded, samples)?),
             Self::Remote(agent) => Box::new(remote::Stream::open(agent, Codec::H264, coded)?),
         })
     }
@@ -278,10 +296,35 @@ impl VideoCoder for Coder {
             // The encoder before the planes, so that a picture no encoder
             // takes, as one past an agent's longest side is, is refused
             // before it is made room for.
-            let backend = self.backend(Planes::coded_size(Format::Nv12, width, height))?;
+            let backend = self.backend(
+                Planes::coded_size(Format::Nv12, width, height),
+                x264::Samples::Luma,
+            )?;
             let stream: Box<dyn VideoStream> =
                 Box::new(picture::Stream::new(width, height, backend, qp));
             Ok(stream)
+        })();
+        opened.map_err(|e| format!("{e:#}").into())
+    }
+}
+
+/// One session's coder of H.264 at 4:4:4 in three planes
+/// ([`three_planes`]), the video of a client that asks for it: each plane a
+/// stream of an H.264 coder of the session's, the hardware's or libx264's
+/// ([`Encoder::own`]).
+pub struct ThreePlanes(pub Coder);
+
+impl VideoCoder for ThreePlanes {
+    fn open(&mut self, width: u16, height: u16) -> Result<Box<dyn VideoStream>, CoderError> {
+        let opened: anyhow::Result<Box<dyn VideoStream>> = (|| {
+            anyhow::ensure!(
+                width > 0 && height > 0,
+                "a {width}x{height} picture has no pixels"
+            );
+            let stream = three_planes::Stream::open(width, height, |coded, samples| {
+                self.0.backend(coded, samples)
+            })?;
+            Ok(Box::new(stream) as Box<dyn VideoStream>)
         })();
         opened.map_err(|e| format!("{e:#}").into())
     }
@@ -549,7 +592,7 @@ pub(crate) mod tests {
     /// machine with none that works, which `unexercised` says the cost of;
     /// and a failure there instead where the machine is said to have one
     /// ([`vaapi::required`]), with what each encoder tried came to.
-    fn hardware(unexercised: &str) -> Option<Encoder> {
+    pub(crate) fn hardware(unexercised: &str) -> Option<Encoder> {
         let tried = std::cell::RefCell::new(Vec::new());
         let vaapi = |device: &std::path::Path, low_power| Encoder::Vaapi {
             device: device.to_owned(),
@@ -1001,7 +1044,7 @@ pub(crate) mod tests {
             Arc::new(move || {
                 let coder = std::sync::Mutex::new(encoder.coder()?);
                 Ok(Arc::new(move |codec, coded| match codec {
-                    Codec::H264 => coder.lock().unwrap().backend(coded),
+                    Codec::H264 => coder.lock().unwrap().backend(coded, x264::Samples::Luma),
                     Codec::Hevc => {
                         Ok(Box::new(wlshare_core::hevc::Mock::open(coded)?) as Box<dyn Backend>)
                     }
@@ -1121,7 +1164,7 @@ pub(crate) mod tests {
 
         let address = agent_of(Arc::new(|| {
             Ok(Arc::new(|_, coded| {
-                let deaf = Deaf(Encoder::X264.coder()?.backend(coded)?);
+                let deaf = Deaf(Encoder::X264.coder()?.backend(coded, x264::Samples::Luma)?);
                 Ok(Box::new(deaf) as Box<dyn Backend>)
             }) as Arc<serve::Streams>)
         }));

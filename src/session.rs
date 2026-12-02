@@ -724,6 +724,16 @@ impl Session {
                 // libvpx's, on this machine whatever codes its H.264:
                 // nothing to open but the stream.
                 VideoCodec::Vp9 => Box::new(crate::vp9::Coder),
+                // On this machine too, an encoding agent coding none of it.
+                VideoCodec::H264Planes => {
+                    let own = h264.own();
+                    Box::new(crate::h264::ThreePlanes(own.coder().with_context(|| {
+                        format!(
+                            "opening the H.264 encoder ({}) for the video stream's three planes",
+                            own.name()
+                        )
+                    })?))
+                }
             };
             VideoEncoder::new(&mut *coder, width, height)
                 .with_context(|| format!("starting the video stream of a {width}x{height} desktop"))
@@ -1049,7 +1059,9 @@ impl Session {
                 if self.use_zrle && self.zrle.is_none() {
                     self.zrle = Some(ZrleEncoder::default());
                 }
-                let codec = VideoCodec::listed(&encodings);
+                // Fatal with two codecs: no client sends such a list.
+                let codec = VideoCodec::listed(&encodings)
+                    .context("reading the video stream the client lists")?;
                 let video = codec.is_some();
                 // The same encoding in another codec is another stream.
                 let recoded =
@@ -1065,6 +1077,12 @@ impl Session {
                         VideoCodec::Vp9 => info!(
                             "client {}: asked for video, VP9 at 4:4:4 by libvpx up to quality {}, walked by its lag",
                             self.id.0,
+                            crate::rfb::QUALITY
+                        ),
+                        VideoCodec::H264Planes => info!(
+                            "client {}: asked for video, H.264 at 4:4:4 in three planes by {} up to quality {}, walked by its lag",
+                            self.id.0,
+                            self.config.h264.own().name(),
                             crate::rfb::QUALITY
                         ),
                     }
@@ -2890,6 +2908,81 @@ mod pacing_tests {
             (usize::from(w), usize::from(h))
         );
         assert!(decoded.full_chroma, "a picture at 4:4:4");
+    }
+
+    /// A client that lists `WLS4` beside the video, on a daemon set to an
+    /// encoding agent that opens no stream: its three planes are libx264's
+    /// on this machine, which makes the agent no connection, and its first
+    /// frame an IDR of each that libavcodec decodes. The encoding agent
+    /// codes none of them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn three_planes_are_coded_here_and_ask_the_agent_nothing() {
+        use std::sync::atomic::Ordering;
+        use wlshare_proto::video::{FRAME_HEADER_LEN, parse_frame_header, split_planes};
+        let (agent, connections) = crate::h264::tests::agent_hanging_up().await;
+        let mut session = ticking_with(Arc::new(agent));
+        session.use_tiles = false;
+        session.tiles = None;
+        let (w, h) = (256u16, 128u16);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (_, inner) = socket.into_split();
+        let mut writer = Writer {
+            inner,
+            sealer: None,
+        };
+        let mut encodings = vec![ENCODING_CURSOR, version::encoding(PROTOCOL_VERSION)];
+        encodings.extend(VideoCodec::H264Planes.encodings());
+        session
+            .handle(ClientMsg::SetEncodings(encodings.clone()), &mut writer)
+            .await
+            .unwrap();
+        assert!(session.use_video);
+        assert_eq!(session.video_codec, VideoCodec::H264Planes);
+
+        let asked = connections.load(Ordering::SeqCst);
+        session.restart_video(w, h).unwrap();
+        let video = session.video.as_mut().unwrap();
+        assert_eq!(video.size(), (w, h));
+        let pixels: Vec<u8> = (0..usize::from(w) * usize::from(h) * 4)
+            .map(|i| (i * 7 % 251) as u8)
+            .collect();
+        video.read(&pixels, usize::from(w) * 4, None).unwrap();
+        let mut out = Vec::new();
+        assert!(video.encode(false, 100, &mut out).unwrap());
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            asked,
+            "the three planes asked the agent"
+        );
+        let (header, frame) = out.split_first_chunk::<FRAME_HEADER_LEN>().unwrap();
+        assert_eq!(parse_frame_header(header).unwrap(), frame.len());
+        for unit in split_planes(frame).unwrap() {
+            let unit = unit.expect("every plane in the stream's first frame");
+            assert!(crate::h264::nal_types(unit).contains(&5), "an IDR");
+            let mut picture = Vec::new();
+            let decoded = crate::decode::Decoder::new()
+                .unwrap()
+                .decode(unit, &mut picture)
+                .unwrap()
+                .expect("a picture of the plane's first frame");
+            assert_eq!(
+                (decoded.width, decoded.height),
+                (usize::from(w), usize::from(h))
+            );
+        }
+
+        // A list that names VP9 beside it names two codecs for one stream.
+        encodings.push(wlshare_proto::ENCODING_VP9);
+        assert!(
+            session
+                .handle(ClientMsg::SetEncodings(encodings), &mut writer)
+                .await
+                .is_err()
+        );
     }
 
     /// A client that says its cache of tiles is empty is sent the picture

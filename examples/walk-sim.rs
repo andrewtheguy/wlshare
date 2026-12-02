@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! walk-sim CAPTURE [CAPTURE...] [--link MBPS[,MBPS@SECS...]] [--rtt MS]
-//!          [--hop MS] [--paint MS] [--jitter MS] [--libx264 | --vp9]
+//!          [--hop MS] [--paint MS] [--jitter MS] [--libx264] [--vp9 | --planes]
 //!          [--encode MS] [--timeline FILE] [--stream FILE]
 //!          [--shot MS:FILE | end:FILE]...
 //! ```
@@ -14,7 +14,10 @@
 //! The stream is the daemon's H.264 ([`h264`]): the hardware's where the
 //! machine has a VA-API encoder, unless `--libx264` takes libx264; or, with
 //! `--vp9`, VP9 at 4:4:4 by libvpx ([`vp9`]), the video of a client that
-//! asks for it in that codec, framed as the H.264 is. `--link`
+//! asks for it in that codec, framed as the H.264 is; or, with `--planes`,
+//! H.264 at 4:4:4 in three planes ([`h264::ThreePlanes`]), each plane a
+//! stream of that same H.264 encoder's, the video of a client that lists
+//! `WLS4`. `--link`
 //! is the browser's link in Mbit/s, 10 by default, and the rate it changes to
 //! from each `@` second on; `--rtt` its round trip, 40 ms; `--hop` the round
 //! trip between the session and the gateway, 1 ms; `--paint` how long the
@@ -55,7 +58,9 @@
 //! it starts at), `rtt_ms` and `ceiling`.
 //! Every frame is decoded as a page decodes it, by libavcodec's software
 //! decoder ([`decode`]), H.264's or VP9's, its picture turned back from
-//! BT.601 at studio swing by `yuv`, outside the time counted: `psnr_mean_db` and `psnr_p10_db` are
+//! BT.601 at studio swing by `yuv`, or with `--planes` each plane by a
+//! decoder of its own and each pixel worked out from its three samples by
+//! the protocol's matrix, as zDesk's page does, outside the time counted: `psnr_mean_db` and `psnr_p10_db` are
 //! how close each frame left the page to the desktop it was coded from, over
 //! B, G and R, as `tiles-walk-sim`'s are, and `psnr_end_db` the page as the
 //! last frame left it, its settle frames among them.
@@ -102,21 +107,35 @@ mod wlcap;
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+/// Which picture the stream is.
+#[derive(Clone, Copy, PartialEq)]
+enum Picture {
+    H264,
+    Vp9,
+    Planes,
+}
+
 /// What a page holds of the stream: each frame decoded by libavcodec's
 /// software decoder, H.264's or VP9's, and turned back to `B, G, R, X`, cut
-/// to the desktop.
+/// to the desktop; or, of three planes, each plane by a decoder of its own,
+/// its luma kept as the plane's samples, and the pixels worked out from
+/// them.
 struct Page {
     decoder: decode::Decoder,
     planes: Vec<u8>,
     scratch: Vec<u8>,
     size: (usize, usize),
     canvas: Vec<u8>,
+    /// With `--planes`: `U`'s and `V`'s decoders, `Y`'s being `decoder`,
+    /// and each plane's samples as last decoded, of the size coded.
+    chroma: Option<[decode::Decoder; 2]>,
+    samples: [Vec<u8>; wlshare_proto::video::PLANES],
 }
 
 impl Page {
-    fn new(vp9: bool) -> Result<Self, Error> {
+    fn new(picture: Picture) -> Result<Self, Error> {
         Ok(Self {
-            decoder: if vp9 {
+            decoder: if picture == Picture::Vp9 {
                 decode::Decoder::vp9()?
             } else {
                 decode::Decoder::new()?
@@ -125,11 +144,77 @@ impl Page {
             scratch: Vec::new(),
             size: (0, 0),
             canvas: Vec::new(),
+            chroma: if picture == Picture::Planes {
+                Some([decode::Decoder::new()?, decode::Decoder::new()?])
+            } else {
+                None
+            },
+            samples: Default::default(),
         })
     }
 
     /// Decode `unit`, a frame of a `w`×`h` desktop, and draw it.
-    fn draw(&mut self, unit: &[u8], (w, h): (usize, usize)) -> Result<(), Error> {
+    fn draw(&mut self, unit: &[u8], size: (usize, usize)) -> Result<(), Error> {
+        if self.chroma.is_some() {
+            self.draw_planes(unit, size)
+        } else {
+            self.draw_whole(unit, size)
+        }
+    }
+
+    /// [`Self::draw`] of a frame of three planes: each plane's access unit
+    /// decoded by its own decoder to a grey picture at 4:2:0 of even sides,
+    /// whose luma is the plane, a plane the frame has none of as it was;
+    /// and each pixel from its three samples by the protocol's matrix
+    /// ([`wlshare_proto::video::plane_samples`] the other way).
+    fn draw_planes(&mut self, frame: &[u8], (w, h): (usize, usize)) -> Result<(), Error> {
+        let units = wlshare_proto::video::split_planes(frame)?;
+        let coded = (w.next_multiple_of(2), h.next_multiple_of(2));
+        let [u, v] = self.chroma.as_mut().unwrap();
+        let decoders = [&mut self.decoder, u, v];
+        for ((unit, decoder), samples) in units.iter().zip(decoders).zip(&mut self.samples) {
+            let Some(unit) = unit else {
+                if samples.len() != coded.0 * coded.1 {
+                    return Err("a frame of three planes left a plane undrawn".into());
+                }
+                continue;
+            };
+            let picture = decoder
+                .decode(unit, &mut self.planes)?
+                .ok_or("a plane decoded to no picture")?;
+            if (picture.width, picture.height) != coded || picture.full_chroma {
+                return Err(format!(
+                    "a {w}x{h} desktop's plane decoded as {}x{}",
+                    picture.width, picture.height
+                )
+                .into());
+            }
+            samples.clear();
+            samples.extend_from_slice(&self.planes[..coded.0 * coded.1]);
+        }
+        self.size = (w, h);
+        self.canvas.resize(w * h * 4, 0);
+        let [luma, blue, red] = &self.samples;
+        for (y, row) in self.canvas.chunks_exact_mut(w * 4).enumerate() {
+            let at = y * coded.0;
+            for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let luma = (f32::from(luma[at + x]) - 16.0) / 219.0;
+                let blue = (f32::from(blue[at + x]) - 128.0) / 214.0;
+                let red = (f32::from(red[at + x]) - 128.0) / 214.0;
+                let level = |value: f32| (value * 255.0).round().clamp(0.0, 255.0) as u8;
+                *pixel = [
+                    level(luma + 1.772 * blue),
+                    level(luma - 0.344_136 * blue - 0.714_136 * red),
+                    level(luma + 1.402 * red),
+                    0,
+                ];
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Self::draw`] of a frame of one stream, H.264 or VP9.
+    fn draw_whole(&mut self, unit: &[u8], (w, h): (usize, usize)) -> Result<(), Error> {
         let picture = self
             .decoder
             .decode(unit, &mut self.planes)?
@@ -209,7 +294,7 @@ fn main() -> Result<(), Error> {
     let mut paths = Vec::new();
     let mut rates = vec![(Duration::ZERO, 10e6 / 8.0)];
     let (mut hop, mut libx264, mut encode_ms) = (1.0, false, None::<f64>);
-    let mut vp9 = false;
+    let (mut vp9, mut planes) = (false, false);
     let (mut rtt, mut paint, mut jitter) = (40.0, 5.0, 0.0);
     let mut timeline = None;
     let mut shots = Shots::default();
@@ -223,11 +308,12 @@ fn main() -> Result<(), Error> {
             "--hop" => hop = millis(&arg, value()?)?,
             "--libx264" => libx264 = true,
             "--vp9" => vp9 = true,
+            "--planes" => planes = true,
             "--encode" => encode_ms = Some(millis(&arg, value()?)?),
             "--paint" => paint = millis(&arg, value()?)?,
             "--jitter" => jitter = millis(&arg, value()?)?,
-            "--timeline" => timeline = Some(std::io::BufWriter::new(File::create(value()?)?)),
-            "--stream" => stream = Some(std::io::BufWriter::new(File::create(value()?)?)),
+            "--timeline" => timeline = Some(value()?),
+            "--stream" => stream = Some(value()?),
             "--shot" => shots.add(&value()?)?,
             _ if arg.starts_with("--") => return Err(format!("unknown flag {arg}").into()),
             _ => paths.push(arg),
@@ -238,15 +324,29 @@ fn main() -> Result<(), Error> {
     }
     let name = sim::run_name(&paths);
     let link_json = sim::rates_json(&rates);
-    if vp9 && libx264 {
+    let picture = match (vp9, planes) {
+        (true, true) => return Err("--vp9 and --planes are two codecs for one stream".into()),
+        (true, false) => Picture::Vp9,
+        (false, true) => Picture::Planes,
+        (false, false) => Picture::H264,
+    };
+    if picture == Picture::Vp9 && libx264 {
         return Err("--vp9 and --libx264 name two encoders".into());
     }
     // VP9 is libvpx's on any machine, with nothing to look for.
-    let h264 = if vp9 {
+    let h264 = if picture == Picture::Vp9 {
         None
     } else {
         Some(h264::Encoder::find(!libx264, None).map_err(|e| format!("{e:#}"))?)
     };
+    // Opened once nothing is left to refuse, so a refused run truncates no file.
+    let create = |path: Option<String>| -> Result<_, Error> {
+        Ok(match path {
+            Some(path) => Some(std::io::BufWriter::new(File::create(path)?)),
+            None => None,
+        })
+    };
+    let (mut timeline, mut stream) = (create(timeline)?, create(stream)?);
     let mut source = Source::new(paths);
     let mut gateway = Gateway::new(
         rates,
@@ -281,7 +381,7 @@ fn main() -> Result<(), Error> {
     let mut quiet = false;
     let (mut settles, mut settle_bytes) = (0u32, 0usize);
     let mut cpu = Duration::ZERO;
-    let mut page = Page::new(vp9)?;
+    let mut page = Page::new(picture)?;
     let mut psnrs = Vec::new();
     let mut end = 0.0;
 
@@ -343,7 +443,14 @@ fn main() -> Result<(), Error> {
         let (w, h) = d.size;
         if encoder.as_ref().is_none_or(|e| e.size() != d.size) {
             let mut coder: Box<dyn rfb::VideoCoder> = match &h264 {
-                Some(h264) => Box::new(h264.coder().map_err(|e| format!("{e:#}"))?),
+                Some(h264) => {
+                    let coder = h264.coder().map_err(|e| format!("{e:#}"))?;
+                    if picture == Picture::Planes {
+                        Box::new(h264::ThreePlanes(coder))
+                    } else {
+                        Box::new(coder)
+                    }
+                }
                 None => Box::new(vp9::Coder),
             };
             encoder = Some(VideoEncoder::new(&mut *coder, w, h)?);
@@ -462,10 +569,11 @@ fn main() -> Result<(), Error> {
     println!(
         "{{\"capture\":{},\"picture\":\"video\",\"encoder\":{},\"link\":{link_json},\"rtt_ms\":{rtt},\"ceiling\":{},\"frames\":{frames},\"motion_frames\":{motion_frames},\"keyframes\":{keyframes},\"settles\":{settles},\"settle_bytes\":{settle_bytes},\"fps\":{},\"motion_q_mean\":{},\"motion_q_p10\":{},\"shown_mean_ms\":{},\"shown_p50_ms\":{},\"shown_p95_ms\":{},\"shown_max_ms\":{},\"delivery_p50_ms\":{},\"delivery_p95_ms\":{},\"mbps\":{},\"moves\":{moves},\"downs\":{downs},\"psnr_mean_db\":{:.2},\"psnr_p10_db\":{:.2},\"psnr_end_db\":{end:.2},\"encoder_cpu_pct\":{:.1}}}",
         json(&name),
-        json(
-            h264.as_ref()
-                .map_or("libvpx VP9 4:4:4", h264::Encoder::name)
-        ),
+        json(&match (&h264, picture) {
+            (None, _) => "libvpx VP9 4:4:4".to_owned(),
+            (Some(h264), Picture::Planes) => format!("{} in three planes", h264.name()),
+            (Some(h264), _) => h264.name().to_owned(),
+        }),
         rfb::QUALITY,
         f64::from(frames) / span,
         qualities.iter().sum::<f64>() / qualities.len().max(1) as f64,

@@ -12,7 +12,9 @@ it costs, which it says, until that is settled.
 `WLSV` is H.264 at 4:2:0, by the GPU through libva where there is one and
 libx264 where there is none, each frame at the quantizer the walk asks
 ([The video encoding](architecture.md#the-video-encoding)). What is left is
-text's colour, which 4:2:0 halves.
+text's colour, which 4:2:0 halves. VP9 at 4:4:4 keeps it in software, and
+H.264 in three planes on the hardware H.264 encoder a machine already has
+([below](#h264-at-444-in-three-planes)); HEVC would keep it in one stream.
 
 - **HEVC 4:4:4.** `VAProfileHEVCMain444` on Intel's low-power encoder, from
   Ice Lake: a second set of the headers and parameter buffers the daemon
@@ -30,6 +32,23 @@ text's colour, which 4:2:0 halves.
   has, a mock its encoder (below): the picture's three planes, the codec
   named as the stream opens.
 
+## H.264 at 4:4:4 in three planes
+
+The daemon codes it for a client that lists `WLS4`
+([As H.264 at 4:4:4, in three planes](architecture.md#as-h264-at-444-in-three-planes)):
+the picture's three planes, each an H.264 stream at 4:2:0 by the encoder the
+video has, the GPU's where there is one, which zDesk offers as *H.264 4:4:4
+(alpha)*. What is left:
+
+- **On the encoding agent.** A daemon set to an agent codes the three
+  planes by libx264 on its own processor, which is the opposite of what the
+  agent is for. Each plane is a stream at 4:2:0 as the link already
+  carries: three streams open where the video has one, each sent the luma
+  rows that changed of its plane, its chroma flat and never changing. What is to
+  be settled is whether the three are three connections, as three streams
+  are today, or one that carries a frame of all three, and the agent's
+  hardware coding three sessions at once.
+
 ## A hardware encoder at 4:4:4 on the encoding agent
 
 The agent codes by its machine's hardware alone
@@ -40,6 +59,8 @@ of it is written. A mock stands in its place (`wlshare-core`'s `hevc.rs`),
 its frames records of what it was handed and no stream, and no session
 opens a stream in it, the wire having no codec for HEVC. A client's VP9 at
 4:4:4 is libvpx on the daemon's own processor, with the agent enabled too,
+as its H.264 at 4:4:4 in three planes is libx264 there
+([above](#h264-at-444-in-three-planes)),
 and `video_encoder = "prefer-software"` with the agent enabled is refused,
 the agent being for its GPU.
 
