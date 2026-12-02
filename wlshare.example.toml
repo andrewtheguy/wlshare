@@ -229,8 +229,7 @@ name = "wlshare"
 # sooner than the pictures pack: a virtual machine's bridge to the host it
 # runs on, the agent there, where packing cost about 3 ms of the host's
 # processor a 1920x1080 frame against 0.0.138 sending the pictures as they
-# are (off, this release copies each row once first, which was not
-# measured). Where in doubt leave it on. Better still there, share memory with
+# are, and turned off, copying each row once first, 0.6 ms. Where in doubt leave it on. Better still there, share memory with
 # the agent, below, and the pictures are not sent, only the frames' rectangles
 # and the coded frames back; compress then does nothing.
 #

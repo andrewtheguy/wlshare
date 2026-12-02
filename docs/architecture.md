@@ -795,7 +795,8 @@ quantizer each was asked at.
   processor a 1920×1080 frame and 12 ms a 3840×2160 one, net of what
   sending under half the bytes saves the two ends and the host's
   `vhost-net` ([measured](video-performance.md#the-encoding-agents-link)
-  in a session over that link), and a copied row costs a copy. Where the
+  in a session over that link), and copying the rows 0.6 ms and 2.8 ms
+  more than 0.0.138's sending them from the planes. Where the
   two share memory (below) no rows are sent, packed or not, only the
   rectangles and the access unit back. Which links
   carry the pictures sooner is the operator's to know, not the daemon's to

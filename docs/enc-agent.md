@@ -261,11 +261,13 @@ The one measured is a virtual machine's bridge to the host it runs on, the
 agent there, with no shared memory: a whole picture crosses it in about a
 millisecond, and packing it cost about 3 ms of the host's processor a
 1920×1080 frame, net of what sending under half the bytes saves, and 12 ms
-a 3840×2160 one, where the frames were 8% fewer, on an Intel i5-8400T,
-against 0.0.138 sending the pictures straight from where they lie
+a 3840×2160 one, where the frames were 7% fewer, on an Intel i5-8400T,
+against 0.0.138 sending the pictures straight from where they lie. Turned
+off, which copies each row once before sending it, it costs 0.6 ms more
+than 0.0.138 a 1920×1080 frame and 2.8 ms a 3840×2160 one, giving back
+about four fifths of packing's cost and three quarters, its frames 0.0.138's
+within 1%
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
-Turned off, this release copies each row once before sending it, which
-was not measured: it saves most of that, not all.
 Sent as they are, a video filling a 1920×1080 screen is 750 Mbit/s at 30
 frames a second and one filling a 3840×2160 screen 3 Gbit/s, every second
 it plays: a link that cannot keep that up has the frame rate fall, so where
