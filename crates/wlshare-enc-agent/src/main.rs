@@ -108,9 +108,11 @@ fn main() -> anyhow::Result<()> {
             .join(", ")
     );
     // A display for the daemon the agent is coding for, opened as it takes
-    // its first stream and closed with its last: its streams share it, as
-    // a session's share theirs, and none waits on the driver being loaded
-    // again. A stream in VP9 needs none, libvpx being on the processor.
+    // its first H.264 stream and closed with its last stream: its streams
+    // share it, as a session's share theirs, and none waits on the driver
+    // being loaded again. A stream in VP9 needs none, libvpx being on the
+    // processor, and opens none, so a render node gone since the startup's
+    // probe fails the H.264 alone.
     let vp9_threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(VP9_THREADS));
     serve::serve(
         listener,
@@ -118,11 +120,21 @@ fn main() -> anyhow::Result<()> {
         args.allow,
         places,
         Arc::new(move || {
-            let display = Arc::new(vaapi::Display::open(&device)?);
+            let device = device.clone();
+            let display = std::sync::Mutex::new(None::<Arc<vaapi::Display>>);
             Ok(Arc::new(move |codec, coded| {
                 Ok(match codec {
                     link::Codec::H264 => {
-                        Box::new(vaapi::Stream::open(display.clone(), low_power, coded)?)
+                        let display = {
+                            let mut display = display.lock().unwrap_or_else(|e| e.into_inner());
+                            match &*display {
+                                Some(opened) => opened.clone(),
+                                None => display
+                                    .insert(Arc::new(vaapi::Display::open(&device)?))
+                                    .clone(),
+                            }
+                        };
+                        Box::new(vaapi::Stream::open(display, low_power, coded)?)
                             as Box<dyn Backend>
                     }
                     link::Codec::Vp9 => Box::new(vp9::Stream::open(coded, vp9_threads)?),

@@ -838,8 +838,9 @@ encoder's, frame for frame at the quantizer each was asked at.
   packed otherwise, each plane apart: a sample less the row above it
   smoothed, `avg(avg(above-left, above-right), above)` rounded up, which
   sits on the upper of the two values a played picture's chroma is dithered
-  between, and each block's header a byte before it, its width and a bit
-  for each eight written a bit narrower, so that one wide difference no
+  between, and each block's header a whole byte, the row's headers ahead
+  of its blocks as luma's widths are, its width and a bit for each eight
+  written a bit narrower, so that one wide difference no
   longer widens the other 24: a quarter of the DrivingPOV sample's chroma
   bytes at 1920×1080
   ([measured](video-performance.md#lossless-packing-for-a-444-agent-link)),

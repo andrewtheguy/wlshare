@@ -360,15 +360,16 @@ mod tests {
     /// same of it. A picture of odd sides, damage in two places a frame down
     /// the dial, a frame of none at a finer dial, one of none at the same,
     /// one that refines, and a keyframe. Over the connection, packed and as
-    /// they are, and through memory the two share.
+    /// they are, and through memory the two share, which the stream itself
+    /// says it is in.
     #[test]
     fn an_agent_codes_what_libvpx_codes_at_home() {
         use crate::h264::Encoder;
         use crate::h264::tests::{agent, copying_agent, sharing_agent};
-        for daemon in [
-            agent(Encoder::X264),
-            copying_agent(Encoder::X264),
-            sharing_agent(Encoder::X264),
+        for (daemon, sharing) in [
+            (agent(Encoder::X264), false),
+            (copying_agent(Encoder::X264), false),
+            (sharing_agent(Encoder::X264), true),
         ] {
             let (w, h) = (W + 1, H + 1);
             let mut pixels = Vec::with_capacity(w * h * 4);
@@ -378,10 +379,26 @@ mod tests {
                     pixels.extend_from_slice(&[b, g, r, 0]);
                 }
             }
-            let away = Coder::new(Some(daemon.agent().expect("an agent").clone()));
-            assert_eq!(away.name(), "libvpx on the encoding agent");
-            let mut streams =
-                [Coder::new(None), away].map(|mut coder| coder.open(w as u16, h as u16).unwrap());
+            let lent = daemon.agent().expect("an agent").clone();
+            assert_eq!(
+                Coder::new(Some(lent.clone())).name(),
+                "libvpx on the encoding agent"
+            );
+            // The agent's stream as the coder opens it, opened here so that
+            // where its pictures go can be asked of it.
+            let remote = remote::Stream::open(&lent, Codec::Vp9, (w, h)).unwrap();
+            assert_eq!(
+                remote.shares(),
+                sharing,
+                "the VP9 stream's pictures are not where the agent was set up to take them"
+            );
+            let away: Box<dyn VideoStream> = Box::new(picture::Stream::new(
+                w as u16,
+                h as u16,
+                Box::new(remote),
+                quantizer,
+            ));
+            let mut streams = [Coder::new(None).open(w as u16, h as u16).unwrap(), away];
             let mut frame = |pixels: &[u8], changed: Option<&[Rect]>, refine, keyframe, quality| {
                 let [home, away] = streams.each_mut().map(|stream| {
                     stream.read_bgrx(pixels, w * 4, changed).unwrap();

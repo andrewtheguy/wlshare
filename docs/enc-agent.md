@@ -33,7 +33,12 @@ still desktop sends nothing and a typed letter a few kilobytes; a video
 filling the screen is the whole picture every frame. At 1920×1080 that is
 3 MB a frame, about 750 Mbit/s at 30 frames a second, and at 3840×2160 four
 times that, 3 Gbit/s; packed, about half of it at 1920×1080 and under
-two fifths at 3840×2160 where it packs as the video measured did. A link that cannot
+two fifths at 3840×2160 where it packs as the video measured did. That is
+H.264's picture. A client's VP9 at 4:4:4 sends its colour whole, twice the
+bytes: 6.2 MB a 1920×1080 frame, about 1.5 Gbit/s at 30 frames a second,
+which with `compress = false` no gigabit link carries, and 6 Gbit/s at
+3840×2160; packed, the video measured is about 520 Mbit/s at 1920×1080 and
+1.6 Gbit/s at 3840×2160. A link that cannot
 carry it has the frame rate fall, and a frame that takes five seconds ends
 the session.
 

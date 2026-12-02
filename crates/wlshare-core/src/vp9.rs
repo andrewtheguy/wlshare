@@ -306,21 +306,17 @@ impl Backend for Stream {
                 self.cols,
                 error(&mut self.context)
             );
-            // An image of the format and the size, its planes then pointed
-            // at the stream's, where they lie.
+            // An image of the format and the size over the stream's planes,
+            // where they lie: written out as `vpx_img_wrap` would, which
+            // takes one buffer and works the chroma planes out as offsets
+            // into it, past the end of a luma plane allocated apart.
             let mut picture: v::vpx_image_t = std::mem::zeroed();
-            let wrapped = v::vpx_img_wrap(
-                &mut picture,
-                v::vpx_img_fmt::VPX_IMG_FMT_I444,
-                w as c_uint,
-                h as c_uint,
-                1,
-                y.as_mut_ptr(),
-            );
-            anyhow::ensure!(
-                !wrapped.is_null(),
-                "libvpx did not take a {w}x{h} picture at 4:4:4"
-            );
+            picture.fmt = v::vpx_img_fmt::VPX_IMG_FMT_I444;
+            picture.bit_depth = 8;
+            (picture.w, picture.h) = (w as c_uint, h as c_uint);
+            (picture.d_w, picture.d_h) = (w as c_uint, h as c_uint);
+            (picture.x_chroma_shift, picture.y_chroma_shift) = (0, 0);
+            picture.bps = 24;
             for (n, plane) in [y, u, v].into_iter().enumerate() {
                 picture.planes[n] = plane.as_mut_ptr();
                 picture.stride[n] = stride as c_int;

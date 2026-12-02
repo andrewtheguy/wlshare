@@ -83,8 +83,9 @@
 //! leaving differences of 0 and -1. A row's ends take the sample above for
 //! the neighbour they lack, one sample wide is less the one above alone,
 //! and a rectangle's first row is predicted by its left, as luma's is.
-//! Each block's header is then a byte before it rather than half of one
-//! ahead of the row: its width in the high four bits, and in the low four a
+//! Each block's header is then a whole byte rather than half of one, the
+//! row's headers still all ahead of its blocks, one a block in order, and
+//! then the blocks: its width in the high four bits, and in the low four a
 //! bit for each of its eights, set where that eight is written a bit
 //! narrower than the block, so that one wide difference no longer widens
 //! the other 24; an eight the row does not reach has its bit clear. The
