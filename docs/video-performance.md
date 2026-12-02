@@ -19,7 +19,10 @@ from libx265 was measured against the progressive tiles and not taken
 ([HEVC at 4:4:4 in software](#hevc-at-444-in-software)), and VP9 at 4:4:4
 from libvpx against them too, its settings and its walk, which a client
 may ask the video as
-([VP9 at 4:4:4 in software](#vp9-at-444-in-software)).
+([VP9 at 4:4:4 in software](#vp9-at-444-in-software)). What hardware
+encoders of HEVC at 4:4:4 code, a Mac's and NVIDIA's, and whether each
+machine decodes the other's, is
+[HEVC at 4:4:4 in hardware](#hevc-at-444-in-hardware).
 
 The video, the window, the walk and the mixed of every section here are of
 the clip the samples had until 2026-12-01, explosions on black and about 60% black
@@ -738,6 +741,93 @@ back, the processor's time, the bytes and the picture the session ends at:
   5 Mbit/s where VP9's is under a second. Over the windows it is VP9's on
   every run but the 4K window on the falling link, the most 1.0 s on the
   4K window over 5 Mbit/s where the tiles' is 792 ms.
+
+## HEVC at 4:4:4 in hardware
+
+Measured on 2026-12-02. HEVC at 4:4:4 from a hardware encoder is what the
+roadmap has in the place of the agent's libvpx
+([A hardware encoder at 4:4:4 on the encoding agent](roadmap.md#a-hardware-encoder-at-444-on-the-encoding-agent)),
+libx265 being no option
+([HEVC at 4:4:4 in software](#hevc-at-444-in-software)). The question was
+what the hardware encoders at hand other than Intel's code of it, an Apple
+silicon Mac's through VideoToolbox and NVIDIA's through NVENC on two
+cards, and whether each machine's hardware decoder takes what the others
+coded. All three code it at 8 and at 10 bits, real time with no frame
+reordered, at every size tried up to 7680x4320, and each one's hardware
+decoder gives, of every stream of all three, the frames libavcodec gives,
+byte for byte. What it costs and what picture it gives for its bytes is not
+measured: every stream here is FFmpeg's `testsrc2`, not a desktop, and none
+was timed.
+
+**How.** The Mac is an M2 Max on macOS 27.2.1, its encoder and decoder
+reached through VideoToolbox's own API with hardware required of both, the
+profile, chroma and depth of what it codes read out of the stream's own
+parameter set. The cards are a Tesla T4 (Turing, an AWS g4dn.xlarge) and an
+L4 (Ada, a g6.xlarge), each on Debian 13 with its `non-free` driver
+550.163.01, through Debian's FFmpeg 7.1.5: `hevc_nvenc` at preset `p4`
+tuned `ull` with no B-frames, and for the decoder the `cuda` hwaccel with
+its frames kept on the card until they are downloaded, so that a fall back
+to software fails rather than passes. The image's cloud kernel has no DRM
+and its headers were gone from the archive, so each instance was put on
+Debian's standard kernel and the driver built for that. The software
+decoder is libavcodec's, FFmpeg 9.0.2's on the Mac and 7.1.5's on the
+cards, which agree on every stream. The probes, the fifteen streams and the
+output are the artifacts' `bench/hevc-444-hardware-20261202/`.
+
+**What each codes.** Every 4:4:4 stream of all three is the range
+extensions' profile (`general_profile_idc` 4), Main 4:4:4 or Main 4:4:4 10.
+
+| | The Mac, VideoToolbox | T4, NVENC | L4, NVENC |
+|---|---|---|---|
+| 4:4:4 at 8 bits | yes | yes | yes |
+| 4:4:4 at 10 bits | yes | yes | yes |
+| 2880x1800, 3840x2160, 5120x2880, 7680x4320 at 8 bits | yes | yes | yes |
+| 7680x4320 at 10 bits, 8192x8192 at 8 | not tried | yes | yes |
+| Real time, no frame reordered | yes | yes | yes |
+| Full range, flagged in the stream | yes | yes | yes |
+| From RGB, the encoder converting | 4:2:0, and 4:4:4 once the profile is asked | 4:2:0, and 4:4:4 with `-rgb_mode yuv444` | the same |
+| Lossless at 4:4:4 | not tried | yes | yes |
+| 4:2:2 at 10 bits | yes | not tried | not tried |
+
+- The Mac's hardware encoder lists `HEVC_Main444_AutoLevel` and
+  `HEVC_Main44410_AutoLevel` among its profiles, neither of which the SDK's
+  header declares, and codes 4:4:4 unasked from a biplanar 4:4:4 buffer
+  (`444v`, `444f`, `x444`, `xf44`). From BGRA or AYUV it codes 4:2:0 until
+  the first of those is set; packed `v308` it refuses. The profile
+  decides the depth: an 8-bit buffer under Main 4:4:4 10 is coded at 10
+  bits, a 10-bit one under Main 4:4:4 at 8. 7680x4320 is level 6.
+- FFmpeg 9.0.2's `hevc_videotoolbox` names neither profile and takes no
+  planar 4:4:4, so on a Mac this is VideoToolbox's API or nothing.
+- NVENC takes planar 4:4:4 at 8 and at 16 bits, and planar RGB as it is,
+  which it codes as GBR. Both cards give streams within a fraction of a
+  percent of each other's size at 1920x1080. FFmpeg 7.1 hands `hevc_nvenc`
+  no 4:2:2, converting it to 4:4:4, so 4:2:2 was not put to either card.
+- AV1 at 4:4:4 is refused by the L4's `av1_nvenc`; the T4 has no AV1
+  encoder.
+
+**Each other's streams.** Five streams an encoder: 1920x1080 at 8 bits, at
+8 bits full range and at 10 bits, 30 frames each, and 3840x2160 at 8 and at
+10 bits, 10 frames each, one key frame and the rest predicted. Each decoded
+by each machine's hardware and its frames held to libavcodec's of the same
+stream:
+
+| Decoded by | The Mac's streams | The T4's | The L4's |
+|---|---|---|---|
+| The Mac, VideoToolbox | the same bytes | the same bytes | the same bytes |
+| T4, NVDEC | the same bytes | the same bytes | the same bytes |
+| L4, NVDEC | the same bytes | the same bytes | the same bytes |
+
+The Mac's decoder hands back 10 bits packed (`p444`) unless the unpacked
+layout (`x444`) is asked for, the same values either way; NVDEC gives ten
+bits in the high end of sixteen. The Mac's own streams are 46 to 47 dB from
+their sources.
+
+**What it leaves.** The speed of any of them, their bytes for a picture
+against libx264's and the tiles' on the samples, a stream with B-frames,
+and a browser's decoder on these streams: what browsers make of HEVC at
+4:4:4 is the decoders' table of
+[HEVC at 4:4:4 in software](#hevc-at-444-in-software), on other streams.
+Intel's `VAProfileHEVCMain444`, the roadmap's, was not among the machines.
 
 ## The processor ahead of the bytes
 
