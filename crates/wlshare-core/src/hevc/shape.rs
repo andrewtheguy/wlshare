@@ -5,13 +5,12 @@
 //! libavcodec and is refused in the page, so an encoder is held to it as it
 //! is found ([`check`]), from the parameter sets of a keyframe it made.
 //!
-//! The sequence parameter set is read as far as its strong intra smoothing,
-//! and the picture parameter set whole: every tool of theirs hevc-wasm
-//! refuses by name. What is left of the shape is the slices' and the
-//! session's (one slice a picture, no B slice, no temporal motion vector
+//! The sequence parameter set is read as far as its extension flag, its VUI
+//! read past, and the picture parameter set whole: every tool of theirs
+//! hevc-wasm refuses by name. What is left of the shape is the slices' and
+//! the session's (one slice a picture, no B slice, no temporal motion vector
 //! prediction in any slice), which the settings the encoder is opened at
-//! give, and its tests hold it to; and the SPS's extension flag, after its
-//! VUI, the same.
+//! give, and its tests hold it to.
 
 /// The most luma samples a picture has under level 6.2, past which hevc-wasm
 /// allocates nothing.
@@ -126,7 +125,98 @@ fn check_sps(r: &mut Bits) -> Result<(), String> {
     }
     uses(r.flag()?, "long-term reference pictures")?;
     r.skip(1)?; // sps_temporal_mvp_enabled_flag: refused slice by slice
-    uses(r.flag()?, "strong intra smoothing")
+    uses(r.flag()?, "strong intra smoothing")?;
+    if r.flag()? {
+        skip_vui(r, sub_layers)?;
+    }
+    uses(r.flag()?, "an SPS extension")
+}
+
+/// The SPS's VUI (E.2.1), read past as hevc-wasm reads it: nothing in it is
+/// refused, but the extension flag is after it.
+fn skip_vui(r: &mut Bits, sub_layers: usize) -> Result<(), String> {
+    if r.flag()? && r.bits(8)? == 255 {
+        r.skip(32)?; // sar_width, sar_height
+    }
+    if r.flag()? {
+        r.skip(1)?; // overscan_appropriate_flag
+    }
+    if r.flag()? {
+        // video_format and video_full_range_flag, then the colour description.
+        r.skip(4)?;
+        if r.flag()? {
+            r.skip(24)?;
+        }
+    }
+    if r.flag()? {
+        r.ue()?; // chroma_sample_loc_type_top_field
+        r.ue()?; // chroma_sample_loc_type_bottom_field
+    }
+    r.skip(3)?; // neutral_chroma, field_seq and frame_field_info_present flags
+    if r.flag()? {
+        for _ in 0..4 {
+            r.ue()?; // the default display window's offsets
+        }
+    }
+    if r.flag()? {
+        r.skip(64)?; // vui_num_units_in_tick, vui_time_scale
+        if r.flag()? {
+            r.ue()?; // vui_num_ticks_poc_diff_one_minus1
+        }
+        if r.flag()? {
+            skip_hrd(r, sub_layers)?;
+        }
+    }
+    if r.flag()? {
+        // The bitstream restriction: three flags and five codes.
+        r.skip(3)?;
+        for _ in 0..5 {
+            r.ue()?;
+        }
+    }
+    Ok(())
+}
+
+/// The VUI's hypothetical reference decoder parameters (E.2.2), read past.
+fn skip_hrd(r: &mut Bits, sub_layers: usize) -> Result<(), String> {
+    let (nal, vcl) = (r.flag()?, r.flag()?);
+    let mut sub_pic = false;
+    if nal || vcl {
+        sub_pic = r.flag()?;
+        if sub_pic {
+            r.skip(8 + 5 + 1 + 5)?;
+        }
+        r.skip(8)?; // bit_rate_scale, cpb_size_scale
+        if sub_pic {
+            r.skip(4)?; // cpb_size_du_scale
+        }
+        r.skip(15)?; // the three length fields
+    }
+    for _ in 0..=sub_layers {
+        let fixed = r.flag()? || r.flag()?;
+        let mut low_delay = false;
+        if fixed {
+            r.ue()?; // elemental_duration_in_tc_minus1
+        } else {
+            low_delay = r.flag()?;
+        }
+        let count = if low_delay { 1 } else { r.ue()? + 1 };
+        if count > 32 {
+            return Err(format!("{count} coded picture buffers"));
+        }
+        for _ in 0..u32::from(nal) + u32::from(vcl) {
+            for _ in 0..count {
+                r.ue()?; // bit_rate_value_minus1
+                r.ue()?; // cpb_size_value_minus1
+                if sub_pic {
+                    r.ue()?; // cpb_size_du_value_minus1
+                    r.ue()?; // bit_rate_du_value_minus1
+                }
+                r.skip(1)?; // cbr_flag
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A short-term reference picture set of the SPS, the `index`th, read past:
@@ -356,6 +446,24 @@ mod tests {
             ),
         ] {
             assert_eq!(check(&unit(&[sps, pps])), Err(why.into()), "{name}");
+        }
+    }
+
+    /// The SPS is read through its VUI to its extension flag, which hevc-wasm
+    /// refuses set: each SPS it decodes, its last flag set, is refused for it.
+    #[test]
+    fn an_sps_with_an_extension_is_refused() {
+        for (name, sps, _) in DECODED {
+            let mut read = Bits::of(&unit(&[sps])[4..]).unwrap();
+            assert_eq!(check_sps(&mut read), Ok(()), "{name}");
+            let flag = read.at - 1;
+            let mut bytes = read.bytes;
+            bytes[flag / 8] |= 0x80 >> (flag % 8);
+            assert_eq!(
+                check_sps(&mut Bits { bytes, at: 0 }),
+                Err("the stream uses an SPS extension".into()),
+                "{name}"
+            );
         }
     }
 
