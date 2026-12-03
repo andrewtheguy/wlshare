@@ -683,7 +683,11 @@ VideoToolbox codes it does ([On a Mac](#on-a-mac)), and is sent the
 picture at 4:4:4, three whole planes at the desktop's own size, converted
 as BT.601 at studio swing; one that does not is asked for no stream of it,
 and the picture is coded in three planes of H.264 as for a client that
-takes no HEVC. A daemon set to no agent codes none, whatever the client
+takes no HEVC. So is it, with no HEVC asked for, where the daemon's
+`video_encoder` is `prefer-software`, a Mac's HEVC being its hardware's
+alone, or where the picture has more luma samples than level 6.2 allows
+(35,651,584), past which hevc-wasm decodes nothing, though no side is past
+the agent's 8192. A daemon set to no agent codes none, whatever the client
 lists: no encoder of it is written for Linux, whose hardware encoders
 found so far code other shapes
 ([HEVC at 4:4:4 in hevc-wasm's shape](video-performance.md#hevc-at-444-in-hevc-wasms-shape)).

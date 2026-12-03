@@ -1088,14 +1088,20 @@ impl Session {
                 let recoded =
                     self.use_video && picture.is_some_and(|picture| picture != self.video_picture);
                 if let Some(picture) = picture.filter(|_| !self.use_video || recoded) {
+                    // HEVC is asked of an agent that may code it alone: one
+                    // coding by its hardware, as only a Mac's does.
+                    let agent_hevc = matches!(
+                        &*self.config.h264,
+                        crate::h264::Encoder::Remote(agent) if agent.prefers_hardware()
+                    );
                     info!(
                         "client {}: asked for video, {} up to quality {}, walked by its lag",
                         self.id.0,
                         match picture {
                             VideoPicture::Yuv420 => "H.264",
-                            VideoPicture::Yuv444 { hevc: false } =>
+                            VideoPicture::Yuv444 { hevc } if !hevc || !agent_hevc =>
                                 "the picture at 4:4:4, in three planes of H.264",
-                            VideoPicture::Yuv444 { hevc: true } =>
+                            VideoPicture::Yuv444 { .. } =>
                                 "the picture at 4:4:4, in HEVC where the encoding agent codes it and three planes of H.264 otherwise",
                         },
                         crate::rfb::QUALITY
@@ -2938,7 +2944,8 @@ mod pacing_tests {
     /// A client that lists `WLH4` beside `WLS4` and the video is sent HEVC
     /// at 4:4:4 by an agent that says it codes it, each frame saying so, and
     /// the picture handed to it whole at 4:4:4; and by one that says it
-    /// codes none, H.264 in three planes, the agent asked for no HEVC.
+    /// codes none, or by one that does where the daemon prefers software,
+    /// H.264 in three planes, the agent asked for no HEVC.
     #[tokio::test(flavor = "multi_thread")]
     async fn hevc_is_sent_where_the_client_takes_it_and_the_agent_codes_it() {
         use wlshare_core::hevc;
@@ -2990,6 +2997,13 @@ mod pacing_tests {
             first_frame(crate::h264::tests::agent(crate::h264::Encoder::X264)).await;
         assert_eq!(codec, VideoCodec::H264Planes);
         assert!(split_planes(&frame).unwrap().iter().all(Option::is_some));
+
+        // A daemon that prefers software is sent no hardware's HEVC.
+        let crate::h264::Encoder::Remote(agent) = crate::h264::tests::agent_of_hevc() else {
+            unreachable!("an agent's encoder");
+        };
+        let (codec, _) = first_frame(crate::h264::Encoder::Remote(agent.software())).await;
+        assert_eq!(codec, VideoCodec::H264Planes);
     }
 
     /// A client that says its cache of tiles is empty is sent the picture

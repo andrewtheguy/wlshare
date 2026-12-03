@@ -352,7 +352,9 @@ impl VideoCoder for ThreePlanes {
 /// (`WLH4`) and the daemon's encoding agent codes it, which only an agent on
 /// a Mac whose VideoToolbox codes it does, one stream of the agent's in the
 /// shape hevc-wasm decodes; H.264 in three planes otherwise ([`ThreePlanes`]),
-/// as every other daemon codes it. Which is asked again each time a stream
+/// as every other daemon codes it, and where the daemon prefers software, a
+/// Mac's HEVC being its hardware's alone, or the picture is larger than
+/// hevc-wasm decodes ([`wlshare_core::hevc::shape::fits`]). Which is asked again each time a stream
 /// opens, so the frame says which ([`VideoStream::codec`]): an agent that
 /// says it codes no HEVC is asked for no stream of it, and the planes are
 /// asked of it in its place; one away fails the stream either way.
@@ -378,8 +380,11 @@ impl VideoCoder for FullChroma {
         if width == 0 || height == 0 {
             return Err(format!("a {width}x{height} picture has no pixels").into());
         }
-        if let (true, Coder::Remote(agent)) = (self.hevc, &self.planes.0) {
-            let coded = Planes::coded_size(Format::I444, width, height);
+        let coded = Planes::coded_size(Format::I444, width, height);
+        if let (true, Coder::Remote(agent)) = (self.hevc, &self.planes.0)
+            && agent.prefers_hardware()
+            && wlshare_core::hevc::shape::fits(coded.0 as u64, coded.1 as u64)
+        {
             let opened = remote::Stream::open_if_coded(agent, Codec::Hevc, coded)
                 .map_err(|e| CoderError::from(format!("{e:#}")))?;
             if let Some(stream) = opened {

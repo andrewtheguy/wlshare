@@ -16,6 +16,13 @@
 /// allocates nothing.
 const MOST_SAMPLES: u64 = 35_651_584;
 
+/// Whether a `width`×`height` picture is one hevc-wasm decodes: no more
+/// luma samples than level 6.2 allows. A larger one is not asked for in
+/// HEVC, the picture's three planes coded in its place.
+pub fn fits(width: u64, height: u64) -> bool {
+    width * height <= MOST_SAMPLES
+}
+
 /// The NAL unit types of a sequence and a picture parameter set.
 const SPS: u8 = 33;
 const PPS: u8 = 34;
@@ -78,7 +85,7 @@ fn check_sps(r: &mut Bits) -> Result<(), String> {
     uses(r.flag()?, "separate colour planes")?;
     let (width, height) = (r.ue()?, r.ue()?);
     uses(
-        u64::from(width) * u64::from(height) > MOST_SAMPLES,
+        !fits(width.into(), height.into()),
         "a picture larger than level 6.2 allows",
     )?;
     if r.flag()? {
@@ -412,6 +419,15 @@ mod tests {
         }
         let (_, sps, pps) = DECODED[1];
         assert_eq!(check(&unit(&["40010c01ff", sps, pps, "2601af"])), Ok(()));
+    }
+
+    /// The largest picture of 8192 a side level 6.2 allows fits, and one of
+    /// 7680x4800, though no side is past the agent's 8192, does not.
+    #[test]
+    fn a_picture_fits_as_far_as_level_6_2() {
+        assert!(fits(8192, 4352));
+        assert!(!fits(8192, 4353));
+        assert!(!fits(7680, 4800));
     }
 
     /// Streams hevc-wasm refuses are refused for the same thing, each at
