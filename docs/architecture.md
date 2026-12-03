@@ -1189,7 +1189,11 @@ daemon's settings. What differs:
   are written out as Annex B, an IDR led by the parameter sets it keeps
   beside them. Nothing of which macroblocks stood still is passed on: it
   takes no such word. Each picture is copied into a buffer of the session's
-  pool, whose rows are not the planes' stride.
+  pool, whose rows are not the planes' stride. A session opens at sizes its
+  encoder refuses on the first frame (past 4096×2160 on an M2 Max), so each
+  stream codes one blank frame as it opens and throws it away: a picture too
+  large is refused there, saying its size, and the agent answers the stream
+  with that.
 - **Over the network alone.** There is no memory shared with a Mac: the
   agent is not given any, and a daemon that asks to share some is told the
   agent takes its pictures over the network. The daemon's end of the link

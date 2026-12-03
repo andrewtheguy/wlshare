@@ -136,6 +136,29 @@ mod tests {
         held_to(&decoded, &pictures, 38.0);
     }
 
+    /// A picture past what the hardware codes, 8192x5120 being past every
+    /// H.264 level, is refused as its stream opens, saying its size, and not
+    /// on its first frame. Passes with a word where this Mac has no encoder.
+    #[test]
+    fn a_macs_agent_refuses_a_picture_too_large_for_its_hardware_as_the_stream_opens() {
+        let Some(hardware) = crate::h264::videotoolbox::find() else {
+            assert!(
+                !crate::h264::videotoolbox::required(),
+                "WLSHARE_REQUIRE_VIDEOTOOLBOX is set, and no VideoToolbox H.264 encoder works"
+            );
+            eprintln!("no VideoToolbox H.264 encoder on this Mac; its sizes are not tried");
+            return;
+        };
+        let agent = Agent::new(agent(Some(hardware)), KEY.to_vec());
+        let Err(why) = Stream::open(&agent, Codec::H264, (8192, 5120)) else {
+            panic!("an 8192x5120 stream opened on VideoToolbox");
+        };
+        let why = format!("{why:#}");
+        assert!(why.contains("codes no 8192x5120 picture"), "{why}");
+        // And the agent codes the next stream, of a size it takes.
+        Stream::open(&agent, Codec::H264, (1920, 1080)).unwrap();
+    }
+
     /// A daemon that prefers software has its stream coded by libx264 on
     /// the Mac, byte for byte the stream libx264 codes there without the
     /// agent, hardware or none.

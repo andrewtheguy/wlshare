@@ -33,8 +33,9 @@ mod sys;
 
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use anyhow::Context as _;
 use log::info;
 
 use super::{Backend, FPS, Format, Planes};
@@ -197,9 +198,9 @@ pub struct Stream {
     /// a frame failed, so the client's decoder may hold a picture the
     /// encoder's references are not; or an IDR asked for was not made.
     idr_owed: bool,
-    /// What the output callback writes into, at an address of its own for
-    /// as long as the session, which is invalidated before it is freed.
-    slot: Box<Mutex<Slot>>,
+    /// What the output callback writes into, through a pointer of the
+    /// `Arc`'s, which this keeps alive until the session is invalidated.
+    slot: Arc<Mutex<Slot>>,
 }
 
 // SAFETY: the session is this value's alone, used from one thread at a time,
@@ -215,7 +216,7 @@ impl Stream {
             "VideoToolbox codes no {width}x{height} picture at 4:2:0"
         );
         let (w, h) = (i32::try_from(width)?, i32::try_from(height)?);
-        let slot = Box::new(Mutex::new(Slot::default()));
+        let slot = Arc::new(Mutex::new(Slot::default()));
         // SAFETY: every object handed VideoToolbox is a CoreFoundation one
         // of the kind its key says, held for the calls; the session it makes
         // is checked and owned by the value returned, and calls `output` with
@@ -249,7 +250,7 @@ impl Stream {
                     source.0,
                     kCFAllocatorDefault,
                     Some(output),
-                    (&raw const *slot).cast_mut().cast(),
+                    Arc::as_ptr(&slot).cast_mut().cast(),
                     &mut session,
                 ),
                 "opening a hardware H.264 session",
@@ -316,6 +317,17 @@ impl Stream {
                 !stream.pool.is_null(),
                 "VideoToolbox gave the session no buffers"
             );
+            // A session opens at sizes its encoder refuses on the first frame
+            // (past 4096x2160 on an M2 Max), so one frame is coded now and
+            // thrown away, the size refused here rather than mid-session; the
+            // first frame asked for is an IDR all the same.
+            let blank = Planes::new(Format::Nv12, u16::try_from(width)?, u16::try_from(height)?);
+            stream
+                .code(&blank, true, 26, &mut Vec::new())
+                .with_context(|| {
+                    format!("VideoToolbox's hardware encoder codes no {width}x{height} picture")
+                })?;
+            stream.idr_owed = true;
             Ok(stream)
         }
     }
@@ -503,16 +515,34 @@ impl Backend for Stream {
         out: &mut Vec<u8>,
     ) -> anyhow::Result<bool> {
         // An IDR owed is owed until one is made, whether it was asked for
-        // this frame or not: a frame failed or not made leaves it owed.
+        // this frame or not: a frame failed or not made leaves it owed, and
+        // so does a P frame made where VideoToolbox declined to force one,
+        // which is not sent, the client not to be handed a frame it may have
+        // no reference for.
         let keyframe = keyframe || self.idr_owed;
+        let start = out.len();
         let made = self.code(planes, keyframe, qp, out);
         match made {
-            Ok(true) if keyframe => self.idr_owed = false,
-            Ok(true) => {}
-            Ok(false) => self.idr_owed |= keyframe,
-            Err(_) => self.idr_owed = true,
+            Ok(true) if keyframe => {
+                if super::nal_types(&out[start..]).contains(&5) {
+                    self.idr_owed = false;
+                    Ok(true)
+                } else {
+                    out.truncate(start);
+                    self.idr_owed = true;
+                    Ok(false)
+                }
+            }
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                self.idr_owed |= keyframe;
+                Ok(false)
+            }
+            Err(e) => {
+                self.idr_owed = true;
+                Err(e)
+            }
         }
-        made
     }
 }
 

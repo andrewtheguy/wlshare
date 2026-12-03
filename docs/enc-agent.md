@@ -662,6 +662,7 @@ daemon's:
 | daemon: ``missing field `enabled` `` in the `[enc_agent]` table | The table has to say whether the agent is used: add `enabled = true`, or `false` to keep the table without using it. |
 | agent: `no hardware H.264 encoder here` | No VA-API H.264 encoder was found, or the account cannot open the render node, so the agent codes H.264 by libx264. Where the machine has a GPU, check `vainfo` and the driver; `RUST_LOG=debug` in the agent's environment says what was tried. |
 | agent, on a Mac: `VideoToolbox opens none that takes a quantizer on every frame` | The Mac has no hardware encoder that takes a quantizer from wlshare, as a virtual machine has none: H.264 is coded by libx264. The rest of the line says why. |
+| daemon: `VideoToolbox's hardware encoder codes no 5120x2880 picture` | The Mac's hardware encoder codes nothing that large (past 4096×2160 on an M2 Max). Set `video_encoder = "prefer-software"` for libx264, which codes it, or share a smaller desktop. |
 | agent: `closed unanswered, being from nowhere this agent allows` | The connection came from an address `ALLOW` does not hold. The line starts with the address the agent saw, which is the one to allow. |
 | agent: `its key is not this agent's`, or daemon: `its key is not this daemon's` | The two key files differ. Copy the agent's again. |
 | agent: `closed unanswered, the agent being the daemon at …'s` | Another daemon has a stream open. An agent is one daemon's at a time. |
