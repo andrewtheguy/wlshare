@@ -40,9 +40,9 @@ use log::{info, warn};
 use crate::agent::allow::Net;
 use crate::agent::link;
 use crate::agent::link::{
-    CODED_HEAD, Codec, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MARK, MAX_SIDE, Mac as _, NO_FRAME,
-    OPENED, Request, Role, SEEN, Span, Timed, coded_head, failed, hello, keepalive, nonce, placed,
-    proof, read_hello, read_open_request, read_places,
+    CODED_HEAD, Codec, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MARK, Mac as _, NO_FRAME, OPENED,
+    Request, Role, SEEN, Span, Timed, coded_head, failed, hello, keepalive, nonce, placed, proof,
+    read_hello, read_open_request, read_places,
 };
 use crate::agent::pack::Unpacker;
 use crate::agent::shared::Places;
@@ -440,7 +440,11 @@ fn connection(
     let made = (|| {
         let even = format == Format::I444 || (width % 2 == 0 && height % 2 == 0);
         anyhow::ensure!(
-            width > 0 && height > 0 && even && width <= MAX_SIDE && height <= MAX_SIDE,
+            width > 0
+                && height > 0
+                && even
+                && width <= codec.max_side()
+                && height <= codec.max_side(),
             "a {width}x{height} picture is not one an agent codes in {codec}"
         );
         let places = match (shared, &door.places) {
@@ -1484,6 +1488,10 @@ mod tests {
             let why = why(&mut link);
             assert!(why.contains(said), "{why}");
         }
+
+        // VP9 takes any side libvpx does at home, past H.264's.
+        let (_wide, status) = open_in(1, 9001, 47);
+        assert_eq!(status, OK, "a 9001x47 picture in VP9");
 
         let (mut link, status) = open_in(1, 63, 47);
         assert_eq!(status, OK);

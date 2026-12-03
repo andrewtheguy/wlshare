@@ -132,9 +132,6 @@ pub const HELLO: usize = MAGIC.len() + 2 + NONCE;
 /// hexadecimal are.
 pub const MIN_KEY: usize = 32;
 
-/// The longest side of a picture an agent takes, past any H.264 level's.
-pub const MAX_SIDE: usize = 8192;
-
 /// What a stream is coded in, which the daemon names as it asks for one,
 /// and with it the picture's format: the codecs an agent codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +149,17 @@ impl Codec {
         match self {
             Self::H264 => Format::Nv12,
             Self::Vp9 => Format::I444,
+        }
+    }
+
+    /// The longest side of a picture an agent takes in the codec, the one
+    /// the daemon's own encoder of it takes: 8192 for H.264, past any of
+    /// its levels', and for VP9 any side the request's 16 bits carry, as
+    /// libvpx takes at home.
+    pub fn max_side(self) -> usize {
+        match self {
+            Self::H264 => 8192,
+            Self::Vp9 => usize::from(u16::MAX),
         }
     }
 

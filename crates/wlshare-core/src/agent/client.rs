@@ -30,9 +30,9 @@ use std::time::Duration;
 use anyhow::Context as _;
 
 use crate::agent::link::{
-    Codec, Coding, FRAME_HEAD, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MAX_SIDE, Mac as _, PROOF,
-    Request, Role, SPAN_HEAD, Span, Timed, hello, keepalive, nonce, open_request, places, proof,
-    read_coded, read_hello, read_opened, read_placed, read_proof, read_seen,
+    Codec, Coding, FRAME_HEAD, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, Mac as _, PROOF, Request,
+    Role, SPAN_HEAD, Span, Timed, hello, keepalive, nonce, open_request, places, proof, read_coded,
+    read_hello, read_opened, read_placed, read_proof, read_seen,
 };
 use crate::agent::pack::Packed;
 use crate::agent::shared::{Picture, Region};
@@ -308,9 +308,10 @@ impl Stream {
         (width, height): (usize, usize),
     ) -> anyhow::Result<Self> {
         let format = codec.format();
+        let most = codec.max_side();
         anyhow::ensure!(
-            width <= MAX_SIDE && height <= MAX_SIDE,
-            "a {width}x{height} picture is past the {MAX_SIDE} pixels a side an agent takes"
+            width <= most && height <= most,
+            "a {width}x{height} picture is past the {most} pixels a side an agent takes in {codec}"
         );
         let link = connect(address).context("connecting")?;
         // The handshake as a whole, the agent's opening of its encoder

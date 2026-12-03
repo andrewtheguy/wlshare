@@ -77,6 +77,8 @@ RUN set -eux; \
         esac; \
     done; \
     dpkg-deb --info "/out/wlshare-enc-agent-${suite}-${arch}.deb" postinst | grep -F 'deb-systemd-invoke try-restart wlshare-enc-agent.service'; \
+    dpkg-deb --info "/out/wlshare-enc-agent-${suite}-${arch}.deb" postinst | grep -E 'systemd-sysusers .*wlshare-enc-agent\.conf'; \
+    dpkg-deb --contents "/out/wlshare-enc-agent-${suite}-${arch}.deb" | grep -F './usr/lib/sysusers.d/wlshare-enc-agent.conf'; \
     dpkg-deb --info "/out/wlshare-enc-agent-${suite}-${arch}.deb" prerm | grep -F 'deb-systemd-invoke stop wlshare-enc-agent.service'; \
     dpkg-deb --info "/out/wlshare-enc-agent-${suite}-${arch}.deb" postrm | grep -F 'rm -rf /var/lib/private/wlshare-enc-agent'; \
     cd /out && sha256sum ./*.deb | sed 's#  \./#  #' > SHA256SUMS && cat SHA256SUMS

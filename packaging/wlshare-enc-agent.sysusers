@@ -1,0 +1,4 @@
+# The group of the GPU's render node, which the agent's unit takes as a
+# supplementary group: udev's packages declare it too, and a machine without
+# them, a container among them, has none, so this does where they do not.
+g render -

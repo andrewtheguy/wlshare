@@ -10,7 +10,9 @@ Type=simple
 # SHARED_MEMORY, optional, is read by the agent from its environment.
 EnvironmentFile=/etc/default/wlshare-enc-agent
 # An account that exists for as long as the agent runs, with the GPU's render
-# node, where there is one, and nothing else of the machine's. The key the agent generates on first
+# node, where there is one, and nothing else of the machine's. The render
+# group is the package's to make where udev has not (its sysusers.d entry),
+# since systemd starts no unit whose group is missing. The key the agent generates on first
 # start is kept in /var/lib/wlshare-enc-agent, which is root's to read.
 DynamicUser=yes
 SupplementaryGroups=render

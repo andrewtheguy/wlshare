@@ -56,12 +56,15 @@ conf-files = ["/etc/default/wlshare-enc-agent"]
 # running agent is restarted once an upgrade is unpacked, so that it is the
 # release the daemon's is, and stopped when the package is removed. cargo-deb
 # writes the maintainer scripts that do it, into the postrm beside the unit,
-# which removes the key on a purge.
+# which removes the key on a purge. Its postinst also applies the sysusers.d
+# entry among the assets, before the restart, making the render group the
+# unit asks for where the machine has none, one without udev.
 maintainer-scripts = "../../packaging/wlshare-enc-agent/"
 systemd-units = { enable = false, start = false, restart-after-upgrade = true }
 assets = [
     ["target/release/wlshare-enc-agent", "usr/bin/", "755"],
     ["../../packaging/wlshare-enc-agent.service", "usr/lib/systemd/system/", "644"],
+    ["../../packaging/wlshare-enc-agent.sysusers", "usr/lib/sysusers.d/wlshare-enc-agent.conf", "644"],
     ["../../packaging/wlshare-enc-agent.default", "etc/default/wlshare-enc-agent", "644"],
     ["../../docs/enc-agent.md", "usr/share/doc/wlshare-enc-agent/", "644"],
 ]

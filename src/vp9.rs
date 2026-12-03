@@ -342,6 +342,45 @@ mod tests {
         assert!(stream.encode(false, 100, &mut unit).unwrap());
         decodes_to(&mut decoder, &unit, &pixels, 12.0);
     }
+    /// A picture wider than an agent takes in H.264 is coded in VP9 on the
+    /// agent as libvpx codes it at home, both ends taking the sides libvpx
+    /// does.
+    #[test]
+    fn an_agent_takes_vp9_past_h264s_sides() {
+        use crate::h264::tests::{KEY, agent_sharing_of};
+        let open = wlshare_core::agent::encoders::encoders(None);
+        let lent = remote::Agent::new(agent_sharing_of(None, open), KEY.to_vec());
+        let (w, h) = (9001, 48);
+        assert!(w > Codec::H264.max_side());
+        let pixels: Vec<u8> = (0..w * h)
+            .flat_map(|n| {
+                let [b, g, r] = pixel(n % w % W, n / w);
+                [b, g, r, 0]
+            })
+            .collect();
+        let mut streams = [
+            Coder::new(None).open(w as u16, h as u16).unwrap(),
+            Coder::new(Some(lent)).open(w as u16, h as u16).unwrap(),
+        ];
+        let changed = [Rect {
+            x: 8000,
+            y: 3,
+            width: 900,
+            height: 40,
+        }];
+        for (n, changed) in [None, Some(&changed[..])].into_iter().enumerate() {
+            let [home, away] = streams.each_mut().map(|stream| {
+                stream.read_bgrx(&pixels, w * 4, changed).unwrap();
+                let mut unit = Vec::new();
+                let made = stream.encode(n == 0, 60, &mut unit).unwrap();
+                (made, unit)
+            });
+            assert!(
+                home.0 && home == away,
+                "the agent's frame is not libvpx's own"
+            );
+        }
+    }
 
     /// What an encoding agent codes of a stream in VP9 is what libvpx codes
     /// of it here, byte for byte, frame and no frame alike: the agent's copy

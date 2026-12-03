@@ -243,7 +243,8 @@ eight are not full, 4% at 48 samples, 8% at 130 and 13% at 16.
 Reckon a link by what the pictures pack to and how many there are a second.
 A gigabit link carries about 940 Mbit/s of pictures, the rest being
 Ethernet's, IP's and TCP's own bytes: at 30 frames a second, 3.9 MB a
-frame. Every 1920×1080 picture is under that, 3.2 MB packed at its worst,
+frame. In H.264 at 4:2:0, the base video, every 1920×1080 picture is
+under that, 3.2 MB packed at its worst,
 about 760 Mbit/s. A 3840×2160 picture is 12.4 MB, 3 Gbit/s of them at 30
 frames a second, and 31% of its bytes is what the link carries: the
 measured video is 38% and 1120 Mbit/s, more than the link carries. The
@@ -257,6 +258,21 @@ second, and that one's frame rate falls as it would with nothing
 packed. The agent's log, below, says what a stream's pictures packed
 to and in how many frames: the megabytes a frame, times 8 and the frames a
 second, are its megabits a second.
+
+A picture at 4:4:4 is twice that before it is packed: VP9 at 4:4:4 and
+H.264 at 4:4:4 in three planes carry the colour whole, three planes the
+desktop's size where 4:2:0 has one and a half, 6.2 MB a 1920×1080 picture
+and 24.9 MB a 3840×2160 one (H.264's three planes are three pictures, one
+a plane, whose own colour is flat and never sent). The same video in VP9
+at 4:4:4 packed to 2.16 MB a 1920×1080 picture, 519 Mbit/s at 30 frames a
+second, and to 6.62 MB, 1.59 Gbit/s, at 3840×2160; other clips came to
+427–537 Mbit/s and 1.58–1.88 Gbit/s
+([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#lossless-packing-for-a-444-agent-link)).
+So a gigabit link has room for such a video at 1920×1080, but not for every
+picture: at its worst a 1920×1080 picture at 4:4:4 packs to about 6.4 MB,
+1.5 Gbit/s at 30 frames a second, so a desktop of noisy colour can be past
+what a gigabit link carries, and 3840×2160 at 4:4:4 wants 2.5 Gbit/s or
+more.
 
 It costs wlshare's machine one to two milliseconds of its processor for a
 whole 1920×1080 picture of that video, and the agent's a little more to
@@ -400,8 +416,9 @@ memory is a file on the host. What it costs:
   host, or the device in the guest, reads the desktop's pictures and can
   write into them. The key covers the network alone.
 
-The memory is laid out by the agent, a picture a stream: about 3.1 MB a
-1920×1080 picture and 12.4 MB a 3840×2160 one. A stream it has no room for
+The memory is laid out by the agent, a picture a stream: in H.264 at
+4:2:0, about 3.1 MB a 1920×1080 picture and 12.4 MB a 3840×2160 one, and
+in VP9 at 4:4:4, three whole planes, twice that, 6.2 MB and 24.9 MB. A stream it has no room for
 is refused: its pictures are never sent over the network in the memory's
 place. The whole desktop's video stream refused ends its session, as with
 an agent that is away, and so does a tiles session's H.264 region opened
@@ -410,7 +427,9 @@ is sent as still tiles instead, and one made smaller keeps the region it
 had. A resized
 desktop's stream takes the place its old one lets go. So give it room for
 the streams that are open at once: 64 MiB holds twenty 1920×1080
-pictures or five 3840×2160 ones, plenty for a session or two. A session in
+pictures in H.264 at 4:2:0 or five 3840×2160 ones, plenty for a session or
+two, and two 3840×2160 desktops in VP9 at 4:4:4, 50 MB, but not one of
+7680×4320, which takes 95 MiB in VP9 at 4:4:4: give that 128 MiB. A session in
 H.264 at 4:4:4 has three pictures for its video, one a plane, so a
 3840×2160 desktop's takes 37 MB of it, and two such displays side by side
 (zDesk's second display asks for the codec the first has) take 75 MB, more
