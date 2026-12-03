@@ -1186,7 +1186,10 @@ daemon's settings. What differs:
   the agent runs on), the one mode whose encoder takes a base quantizer:
   no frame reordered or looked ahead of, every frame after an IDR a P frame
   until another is asked, and each frame waited for before the next is
-  handed in.
+  handed in. A frame it makes nothing of, or an IDR asked that it codes as
+  a P frame, is coded again, three times at most, and then fails: the
+  daemon sends a still desktop no frame again, so a frame dropped would
+  leave it showing what it was before.
 - **The stream as the others are**: High profile and CABAC, NV12 at studio
   swing, BT.601's primaries and matrix in its colour description and
   BT.709's transfer, the same curve as BT.601's under another number, the
@@ -1196,9 +1199,10 @@ daemon's settings. What differs:
   takes no such word. Each picture is copied into a buffer of the session's
   pool, whose rows are not the planes' stride. A session opens at sizes its
   encoder refuses on the first frame (past 4096×2160 on an M2 Max), so each
-  stream codes one blank frame as it opens and throws it away: a picture too
-  large is refused there, saying its size, and the agent answers the stream
-  with that.
+  stream codes one blank frame as it opens and throws it away (coded again,
+  three times at most, where it makes nothing of it): a picture too large is
+  refused there, saying its size, and the agent answers the stream with
+  that.
 - **The tiles' regions by libx264.** A region's size follows what moves,
   and VideoToolbox refuses some of the shapes it can be, wide and short
   above all (3840×64 on an M2 Max, where 2560×16 is taken): every stream
