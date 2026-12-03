@@ -30,10 +30,13 @@ Two machines with a wired link between them that is very fast:
 
 How fast depends on what moves. Only what changed of a picture is sent, so a
 still desktop sends nothing and a typed letter a few kilobytes; a video
-filling the screen is the whole picture every frame. At 1920×1080 that is
-3 MB a frame, about 750 Mbit/s at 30 frames a second, and at 3840×2160 four
-times that, 3 Gbit/s; packed, about half of it at 1920×1080 and under
-two fifths at 3840×2160 where it packs as the video measured did. A link
+filling the screen is the whole picture every frame. In H.264 at 4:2:0,
+the base video, at 1920×1080 that is 3 MB a frame, about 750 Mbit/s at 30
+frames a second, and at 3840×2160 four times that, 3 Gbit/s; packed, about
+half of it at 1920×1080 and under two fifths at 3840×2160 where it packs as
+the video measured did. At 4:4:4 it is more: twice that in VP9, and three
+times in H.264's three planes until packed, 6 and 9 Gbit/s at 3840×2160
+([the figures by codec](#packed-pictures-over-the-network)). A link
 that cannot carry it has the frame rate fall, and a frame that takes five
 seconds ends the session. In H.264 at 4:4:4 (zDesk's *H.264 4:4:4
 (alpha)*) a frame is three, one for each of the picture's planes, coded one

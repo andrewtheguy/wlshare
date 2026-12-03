@@ -44,9 +44,10 @@ priority = "optional"
 # stated here as in the daemon's package, with docker/merge-depends.sh
 # dropping $auto's lower one.
 # And a systemd-sysusers, which the postinst runs on the unit's group's
-# sysusers.d entry (below): the alternatives Debian's dh_installsysusers names,
-# since a minimal machine, a container's, may have none.
-depends = "$auto, libva2 (>= 2.1.0), libva-drm2 (>= 2.1.0), systemd | systemd-standalone-sysusers | systemd-sysusers"
+# sysusers.d entry (below), since a minimal machine, a container's, may have
+# none: systemd's own satisfies it where systemd is installed, and where it
+# is not, the standalone one is installed first, not the whole of systemd.
+depends = "$auto, libva2 (>= 2.1.0), libva-drm2 (>= 2.1.0), systemd-standalone-sysusers | systemd | systemd-sysusers"
 # The VA-API drivers the hardware encoder is reached through, Intel's and
 # Mesa's. Recommends, since a machine may have its driver from elsewhere; with
 # none the agent codes H.264 by libx264.

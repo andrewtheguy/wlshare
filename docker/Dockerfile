@@ -74,7 +74,7 @@ RUN set -eux; \
     dpkg-deb --field "/out/wlshare-enc-agent-${suite}-${arch}.deb" Depends | sed 's/ ([^)]*)//g; s/, */\n/g' | while read -r needed; do \
         case "${needed}" in \
             libc6|libgcc-s1|libva2|libva-drm2|libx264-[0-9]*|libvpx[0-9]*) ;; \
-            "systemd | systemd-standalone-sysusers | systemd-sysusers") ;; \
+            "systemd-standalone-sysusers | systemd | systemd-sysusers") ;; \
             *) echo "the agent's package depends on ${needed}, which is none of libc, libva, libx264, libvpx and a systemd-sysusers" >&2; exit 1 ;; \
         esac; \
     done; \
