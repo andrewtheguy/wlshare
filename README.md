@@ -235,7 +235,8 @@ by default and lossless, the video measured in about half of the bytes at
 agent, `wlshare-enc-agent`, a package of its own, which codes every picture
 wlshare would have — H.264, and its three planes at 4:4:4 — with the same
 encoders, chosen by the same `video_encoder`: its hardware where it has
-some, else libx264. With the agent
+some, else libx264. A Mac with Apple silicon and macOS 15 or later runs it too, for a Linux
+guest on it, network only, its hardware VideoToolbox's. With the agent
 enabled everything is coded there, and with it not enabled nothing is. It is
 not for Wi-Fi or a link between sites: the pictures cross unencrypted,
 megabytes each before they are packed.
@@ -249,11 +250,12 @@ it speaks inside it; `wlshare-proto`, the bytes of wlshare's private
 extensions, which the zDesk gateway depends on too, pinned by its
 `proto-v<N>` tag, the protocol version the release that brought it tagged;
 `wlshare-core`, the video's encoders (H.264 by the hardware through libva
-and by libx264), which the daemon shares with the last; and
+on Linux and VideoToolbox on a Mac, and by libx264), which the daemon shares
+with the last; and
 `wlshare-enc-agent`, the experimental encoding agent, a binary of its own
 that a daemon on another machine delegates its encoding to
 ([`docs/enc-agent.md`](docs/enc-agent.md)) and needs libva and libx264
-alone.
+alone, or on a Mac libx264 alone, from Homebrew.
 The second has no OS APIs and builds and tests anywhere. The daemon needs libxkbcommon, libpam, libpipewire,
 libavcodec, libx264 and libva — the Wayland protocol is spoken in Rust, with
 no libwayland — and
@@ -266,7 +268,9 @@ the zDesk gateway, each pinned by its release tag. Nothing asks of the
 processor more than its target's baseline. The daemon is the package at
 the repository's root, the others under `crates/`. A bare `cargo
 test` covers them all; elsewhere `cargo test -p wlshare-proto` covers the
-second. Its H.264 tests decode with libavcodec, libx264's frames on every
+second, and on a Mac `cargo test -p wlshare-proto -p wlshare-core -p
+wlshare-enc-agent` the agent and what it is built on, with Homebrew's
+`x264` and `ffmpeg`, which reads VideoToolbox's frames back. Its H.264 tests decode with libavcodec, libx264's frames on every
 machine and the hardware's where there is a VA-API encoder. Build the
 daemon with `cargo build --release` on a Linux host with
 `libxkbcommon-dev`, `libpam0g-dev`, `libpipewire-0.3-dev`, `libspa-0.2-dev`,
@@ -294,7 +298,9 @@ arm64, are built in Docker by `scripts/build-debs.sh`, into
 `dist/<suite>/<arch>/wlshare-<suite>-<arch>.deb`, with the encoding agent's
 beside it, `wlshare-enc-agent-<suite>-<arch>.deb`, a package of its own that
 depends on libva and libx264, and a `systemd-sysusers` for its
-unit's group, alone. The
+unit's group, alone; and the agent for a Mac with Apple silicon by
+`scripts/build-macos-agent.sh`, on the Mac, into
+`dist/macos/arm64/wlshare-enc-agent-macos-arm64.tar.gz`. The
 **Release wlshare** workflow builds the same and publishes them as the GitHub
 release `v<version>`, the version being the workspace's in `Cargo.toml`; bump it
 before running the workflow. The package version is the crate's, and the

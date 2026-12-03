@@ -13,6 +13,11 @@
 //!
 //! Not the private RFB extensions' bytes, which are `wlshare-proto`'s: that
 //! crate is the one the zDesk gateway depends on, and takes no C with it.
+//!
+//! On a Mac it builds for Apple silicon alone, for the agent there.
+
+#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+compile_error!("on a Mac, wlshare-core and the encoding agent build for Apple silicon alone");
 
 pub mod agent;
 pub mod h264;

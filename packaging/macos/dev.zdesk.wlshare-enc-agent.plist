@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The wlshare encoding agent on a Mac, as a launchd agent of the account that
+  runs it: started at login and kept running. Set where it listens and where
+  its daemon is (the two placeholders below), the binary's path if it is not
+  /usr/local/bin/wlshare-enc-agent, and the log's (launchd does not expand ~),
+  then
+
+    cp dev.zdesk.wlshare-enc-agent.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.zdesk.wlshare-enc-agent.plist
+
+  The key is generated on its first start at ~/.config/wlshare/enc_agent.key,
+  which the daemon's [enc_agent] table needs a copy of. docs/enc-agent.md,
+  "On a Mac", has the rest.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.zdesk.wlshare-enc-agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/wlshare-enc-agent</string>
+    <!-- An address of this Mac and a port of your choosing, which the
+         daemon's [enc_agent] table names. -->
+    <string>--listen</string>
+    <string>192.168.64.1:5990</string>
+    <!-- Where the daemon connects from: its own address, a /32 (or a /128). -->
+    <string>--allow</string>
+    <string>192.168.64.2/32</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- Started again when it fails, at most every ThrottleInterval seconds:
+       a command line it refuses is refused again each time, and the log
+       says why. -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOU/Library/Logs/wlshare-enc-agent.log</string>
+</dict>
+</plist>

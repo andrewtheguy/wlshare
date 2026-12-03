@@ -31,4 +31,8 @@ pub mod link;
 pub mod pack;
 pub mod serve;
 pub mod shared;
+#[cfg(target_os = "linux")]
+pub mod zerocopy;
+#[cfg(target_os = "macos")]
+#[path = "copied.rs"]
 pub mod zerocopy;
