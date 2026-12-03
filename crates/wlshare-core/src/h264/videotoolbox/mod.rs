@@ -46,22 +46,30 @@ use sys::*;
 pub struct Hardware(());
 
 /// VideoToolbox's hardware H.264 encoder, where it takes a quantizer on
-/// every frame ([`moves_its_quantizer`]), or `None`, why logged.
+/// every frame ([`moves_its_quantizer`]), or `None`, why logged. Tried a
+/// few times, since the agent looks only as it starts, and a frame dropped
+/// once is not to leave every stream libx264's until it is restarted.
 pub fn find() -> Option<Hardware> {
     let hardware = Hardware(());
-    match moves_its_quantizer(&hardware) {
-        Ok(()) => {
-            info!("hardware H.264: VideoToolbox");
-            Some(hardware)
-        }
-        Err(e) => {
-            info!(
-                "no hardware H.264 encoder: VideoToolbox opens none that takes a quantizer on every frame: {e:#}"
-            );
-            None
+    let mut why = None;
+    for _ in 0..FIND_TRIES {
+        match moves_its_quantizer(&hardware) {
+            Ok(()) => {
+                info!("hardware H.264: VideoToolbox");
+                return Some(hardware);
+            }
+            Err(e) => why = Some(e),
         }
     }
+    info!(
+        "no hardware H.264 encoder: VideoToolbox opens none that takes a quantizer on every frame: {:#}",
+        why.expect("tried")
+    );
+    None
 }
+
+/// How many times [`find`] tries the encoder before taking it for none.
+const FIND_TRIES: usize = 3;
 
 /// Whether `hardware` codes a stream whose quantizer moves frame by frame,
 /// by what its frames weigh: three frames of noise on a small picture, an
@@ -175,8 +183,8 @@ fn ok(status: i32, what: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// How many times a frame that is to be an IDR is coded before it is given
-/// up as none made, where VideoToolbox declines to force one.
+/// How many times a frame that is to be an IDR is coded before it fails,
+/// where VideoToolbox declines to force one.
 const IDR_TRIES: usize = 3;
 
 /// What the session's output callback was handed for the frame waited on.
@@ -529,8 +537,9 @@ impl Backend for Stream {
         // so does a P frame made where VideoToolbox declined to force one,
         // which is not sent, the client not to be handed a frame it may have
         // no reference for. A declined IDR is asked for again at once, a few
-        // times: the daemon sends no frame again until the desktop changes,
-        // and a still one would be left blank.
+        // times, and then fails the frame: the daemon sends no frame again
+        // until the desktop changes, so a frame not made would leave a still
+        // one blank where a failure is said.
         let keyframe = keyframe || self.idr_owed;
         let start = out.len();
         for _ in 0..if keyframe { IDR_TRIES } else { 1 } {
@@ -550,7 +559,7 @@ impl Backend for Stream {
                 }
             }
         }
-        Ok(false)
+        anyhow::bail!("VideoToolbox declined to make an IDR {IDR_TRIES} times running")
     }
 }
 
