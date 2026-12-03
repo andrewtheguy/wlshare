@@ -13,12 +13,19 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
 # A package and an optional ">=" floor: all that cargo-deb's $auto and
-# Cargo.toml's depends write. Anything else (an alternative, another relation)
-# stops the build rather than being merged wrongly.
+# Cargo.toml's depends write, but for alternatives of bare packages, which
+# Cargo.toml writes (the agent's sysusers provider) and are kept as they are,
+# once. Anything else (another relation) stops the build rather than being
+# merged wrongly.
 entry_re='^([a-z0-9][a-z0-9+.:-]*)( \(>= ([^)]+)\))?$'
+alternatives_re='^[a-z0-9][a-z0-9+.:-]*( \| [a-z0-9][a-z0-9+.:-]*)+$'
 names=()
 declare -A floor
 while IFS= read -r entry; do
+	if [[ ${entry} =~ ${alternatives_re} ]]; then
+		[[ -v "floor[${entry}]" ]] || { names+=("${entry}"); floor["${entry}"]=""; }
+		continue
+	fi
 	[[ ${entry} =~ ${entry_re} ]] || { echo "unexpected Depends entry '${entry}'" >&2; exit 1; }
 	name="${BASH_REMATCH[1]}"
 	version="${BASH_REMATCH[3]}"

@@ -132,6 +132,13 @@ pub const HELLO: usize = MAGIC.len() + 2 + NONCE;
 /// hexadecimal are.
 pub const MIN_KEY: usize = 32;
 
+/// The most pixels a picture an agent takes has, in any codec: 8192×8192's,
+/// what H.264's longest sides allow, so that VP9's sides, which go further,
+/// take a desktop as wide as the request carries but no picture larger
+/// than the agent's memory and libvpx's buffers bear (a 8192×8192 one at
+/// 4:4:4 is 192 MiB of planes), checked before the encoder opens.
+pub const MAX_PIXELS: usize = 8192 * 8192;
+
 /// What a stream is coded in, which the daemon names as it asks for one,
 /// and with it the picture's format: the codecs an agent codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,7 +162,7 @@ impl Codec {
     /// The longest side of a picture an agent takes in the codec, the one
     /// the daemon's own encoder of it takes: 8192 for H.264, past any of
     /// its levels', and for VP9 any side the request's 16 bits carry, as
-    /// libvpx takes at home.
+    /// libvpx takes at home, within [`MAX_PIXELS`].
     pub fn max_side(self) -> usize {
         match self {
             Self::H264 => 8192,

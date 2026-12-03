@@ -294,7 +294,8 @@ Packages for Debian trixie and Ubuntu 26.04 (resolute), each on amd64 and
 arm64, are built in Docker by `scripts/build-debs.sh`, into
 `dist/<suite>/<arch>/wlshare-<suite>-<arch>.deb`, with the encoding agent's
 beside it, `wlshare-enc-agent-<suite>-<arch>.deb`, a package of its own that
-depends on libva, libx264 and libvpx alone. The
+depends on libva, libx264 and libvpx, and a `systemd-sysusers` for its
+unit's group, alone. The
 **Release wlshare** workflow builds the same and publishes them as the GitHub
 release `v<version>`, the version being the workspace's in `Cargo.toml`; bump it
 before running the workflow. The package version is the crate's, and the

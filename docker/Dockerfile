@@ -51,7 +51,8 @@ COPY . /build
 # wlshare-enc-agent-<suite>-<arch>.deb, built and named the same way. It is for
 # a machine that codes the daemon's video and has nothing else of wlshare's,
 # so its Depends is held to the C library and the video's encoders, libva,
-# libx264 and libvpx: anything else there stops the build, as does a
+# libx264 and libvpx, and a systemd-sysusers for its unit's render group:
+# anything else there stops the build, as does a
 # package whose scripts do not restart a running agent on an upgrade and stop
 # it on removal.
 RUN set -eux; \
@@ -73,7 +74,8 @@ RUN set -eux; \
     dpkg-deb --field "/out/wlshare-enc-agent-${suite}-${arch}.deb" Depends | sed 's/ ([^)]*)//g; s/, */\n/g' | while read -r needed; do \
         case "${needed}" in \
             libc6|libgcc-s1|libva2|libva-drm2|libx264-[0-9]*|libvpx[0-9]*) ;; \
-            *) echo "the agent's package depends on ${needed}, which is none of libc, libva, libx264 and libvpx" >&2; exit 1 ;; \
+            "systemd | systemd-standalone-sysusers | systemd-sysusers") ;; \
+            *) echo "the agent's package depends on ${needed}, which is none of libc, libva, libx264, libvpx and a systemd-sysusers" >&2; exit 1 ;; \
         esac; \
     done; \
     dpkg-deb --info "/out/wlshare-enc-agent-${suite}-${arch}.deb" postinst | grep -F 'deb-systemd-invoke try-restart wlshare-enc-agent.service'; \

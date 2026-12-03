@@ -40,9 +40,9 @@ use log::{info, warn};
 use crate::agent::allow::Net;
 use crate::agent::link;
 use crate::agent::link::{
-    CODED_HEAD, Codec, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MARK, Mac as _, NO_FRAME, OPENED,
-    Request, Role, SEEN, Span, Timed, coded_head, failed, hello, keepalive, nonce, placed, proof,
-    read_hello, read_open_request, read_places,
+    CODED_HEAD, Codec, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MARK, MAX_PIXELS, Mac as _, NO_FRAME,
+    OPENED, Request, Role, SEEN, Span, Timed, coded_head, failed, hello, keepalive, nonce, placed,
+    proof, read_hello, read_open_request, read_places,
 };
 use crate::agent::pack::Unpacker;
 use crate::agent::shared::Places;
@@ -444,7 +444,8 @@ fn connection(
                 && height > 0
                 && even
                 && width <= codec.max_side()
-                && height <= codec.max_side(),
+                && height <= codec.max_side()
+                && width * height <= MAX_PIXELS,
             "a {width}x{height} picture is not one an agent codes in {codec}"
         );
         let places = match (shared, &door.places) {
@@ -1489,9 +1490,14 @@ mod tests {
             assert!(why.contains(said), "{why}");
         }
 
-        // VP9 takes any side libvpx does at home, past H.264's.
+        // VP9 takes any side libvpx does at home, past H.264's, within the
+        // pixels any picture may have, which are refused before an encoder
+        // is opened.
         let (_wide, status) = open_in(1, 9001, 47);
         assert_eq!(status, OK, "a 9001x47 picture in VP9");
+        let (mut link, status) = open_in(1, 16384, 4097);
+        assert_eq!(status, FAILED, "16384x4097 is past 8192x8192's pixels");
+        assert!(why(&mut link).contains("picture"));
 
         let (mut link, status) = open_in(1, 63, 47);
         assert_eq!(status, OK);

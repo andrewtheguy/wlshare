@@ -88,8 +88,10 @@ joins.
 Each [release](https://github.com/andrewtheguy/wlshare/releases) has the
 agent's package beside the daemon's, for Debian trixie and Ubuntu 26.04
 (resolute), on amd64 and arm64: `wlshare-enc-agent-<suite>-<arch>.deb`. It
-depends on libva, libx264 and libvpx, the encoders' libraries, and brings
-nothing else of the daemon's.
+depends on libva, libx264 and libvpx, the encoders' libraries, and a
+`systemd-sysusers` (systemd's own, on most machines) that makes the render
+group its unit runs in where the machine has none, and brings nothing else
+of the daemon's.
 
 ```sh
 sudo apt install ./wlshare-enc-agent-trixie-amd64.deb
@@ -259,11 +261,15 @@ packed. The agent's log, below, says what a stream's pictures packed
 to and in how many frames: the megabytes a frame, times 8 and the frames a
 second, are its megabits a second.
 
-A picture at 4:4:4 is twice that before it is packed: VP9 at 4:4:4 and
-H.264 at 4:4:4 in three planes carry the colour whole, three planes the
-desktop's size where 4:2:0 has one and a half, 6.2 MB a 1920×1080 picture
-and 24.9 MB a 3840×2160 one (H.264's three planes are three pictures, one
-a plane, whose own colour is flat and never sent). The same video in VP9
+A picture at 4:4:4 carries the colour whole. In VP9 at 4:4:4 it is three
+planes the desktop's size where 4:2:0 has one and a half, twice the bytes
+before it is packed: 6.2 MB a 1920×1080 picture and 24.9 MB a 3840×2160
+one. H.264 at 4:4:4 in three planes is three pictures at 4:2:0, one a
+plane, each with colour of its own that is flat: packed, that colour is a
+byte a row, so the three come to about what VP9's picture does; copied
+([`compress = false`](#turning-it-off)), it crosses whole, three times
+H.264 at 4:2:0's, 9.3 MB a 1920×1080 picture and 37.3 MB a 3840×2160 one.
+The same video in VP9
 at 4:4:4 packed to 2.16 MB a 1920×1080 picture, 519 Mbit/s at 30 frames a
 second, and to 6.62 MB, 1.59 Gbit/s, at 3840×2160; other clips came to
 427–537 Mbit/s and 1.58–1.88 Gbit/s
@@ -313,8 +319,9 @@ about four fifths of packing's cost and three quarters, its frames 0.0.138's
 within 1%
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
 Sent as they are, a video filling a 1920×1080 screen is 750 Mbit/s at 30
-frames a second and one filling a 3840×2160 screen 3 Gbit/s, every second
-it plays: a link that cannot keep that up has the frame rate fall, so where
+frames a second and one filling a 3840×2160 screen 3 Gbit/s in H.264 at
+4:2:0, twice that in VP9 at 4:4:4 and three times in H.264 at 4:4:4's three
+planes, every second it plays: a link that cannot keep that up has the frame rate fall, so where
 in doubt leave it on. The agent takes either without being told. With
 `shared_memory` set the pictures do not cross the connection, only each
 frame's rectangles and the coded frame back, and `compress` does
