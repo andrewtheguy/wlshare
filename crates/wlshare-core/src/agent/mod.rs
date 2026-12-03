@@ -18,7 +18,8 @@
 //! picture NV12, or HEVC at 4:4:4, its picture three whole planes. The
 //! agent is named for encoding at large and codes by hardware alone: no
 //! software encoder is behind it, the daemon's libx264 and libvpx being the
-//! daemon's own machine's.
+//! daemon's own machine's. H.264 at 4:4:4 in three planes is three H.264
+//! streams, one a plane, and nothing of the link's own.
 
 pub mod allow;
 pub mod client;

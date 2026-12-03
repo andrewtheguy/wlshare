@@ -172,18 +172,6 @@ impl Encoder {
             .map(|(device, low_power)| vaapi(&device, low_power))
     }
 
-    /// The encoder of what an encoding agent codes none of, H.264 at 4:4:4
-    /// in three planes ([`ThreePlanes`]): this one, or, for a daemon set to
-    /// an agent, libx264 on its own processor, as its VP9 is libvpx's
-    /// there.
-    pub fn own(&self) -> &Self {
-        static X264: Encoder = Encoder::X264;
-        match self {
-            Self::Remote(_) => &X264,
-            own => own,
-        }
-    }
-
     /// What codes the streams, for the log: `H.264 by …`.
     pub fn name(&self) -> &'static str {
         match self {
@@ -310,8 +298,8 @@ impl VideoCoder for Coder {
 
 /// One session's coder of H.264 at 4:4:4 in three planes
 /// ([`three_planes`]), the video of a client that asks for it: each plane a
-/// stream of an H.264 coder of the session's, the hardware's or libx264's
-/// ([`Encoder::own`]).
+/// stream of the session's H.264 coder, the hardware's, libx264's or an
+/// encoding agent's, where each plane is a stream of its own, a connection.
 pub struct ThreePlanes(pub Coder);
 
 impl VideoCoder for ThreePlanes {

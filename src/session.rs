@@ -724,16 +724,15 @@ impl Session {
                 // libvpx's, on this machine whatever codes its H.264:
                 // nothing to open but the stream.
                 VideoCodec::Vp9 => Box::new(crate::vp9::Coder),
-                // On this machine too, an encoding agent coding none of it.
-                VideoCodec::H264Planes => {
-                    let own = h264.own();
-                    Box::new(crate::h264::ThreePlanes(own.coder().with_context(|| {
+                // Each plane a stream of the H.264 coder's.
+                VideoCodec::H264Planes => Box::new(crate::h264::ThreePlanes(
+                    h264.coder().with_context(|| {
                         format!(
                             "opening the H.264 encoder ({}) for the video stream's three planes",
-                            own.name()
+                            h264.name()
                         )
-                    })?))
-                }
+                    })?,
+                )),
             };
             VideoEncoder::new(&mut *coder, width, height)
                 .with_context(|| format!("starting the video stream of a {width}x{height} desktop"))
@@ -1082,7 +1081,7 @@ impl Session {
                         VideoCodec::H264Planes => info!(
                             "client {}: asked for video, H.264 at 4:4:4 in three planes by {} up to quality {}, walked by its lag",
                             self.id.0,
-                            self.config.h264.own().name(),
+                            self.config.h264.name(),
                             crate::rfb::QUALITY
                         ),
                     }
@@ -2911,12 +2910,11 @@ mod pacing_tests {
     }
 
     /// A client that lists `WLS4` beside the video, on a daemon set to an
-    /// encoding agent that opens no stream: its three planes are libx264's
-    /// on this machine, which makes the agent no connection, and its first
-    /// frame an IDR of each that libavcodec decodes. The encoding agent
-    /// codes none of them.
+    /// encoding agent: its three planes are the agent's, so with the agent
+    /// away the stream fails to start, having asked it, and with one there
+    /// its first frame is an IDR of each plane that libavcodec decodes.
     #[tokio::test(flavor = "multi_thread")]
-    async fn three_planes_are_coded_here_and_ask_the_agent_nothing() {
+    async fn three_planes_are_coded_by_the_agent() {
         use std::sync::atomic::Ordering;
         use wlshare_proto::video::{FRAME_HEADER_LEN, parse_frame_header, split_planes};
         let (agent, connections) = crate::h264::tests::agent_hanging_up().await;
@@ -2944,6 +2942,21 @@ mod pacing_tests {
         assert_eq!(session.video_codec, VideoCodec::H264Planes);
 
         let asked = connections.load(Ordering::SeqCst);
+        assert!(session.restart_video(w, h).is_err());
+        assert!(
+            connections.load(Ordering::SeqCst) > asked,
+            "the three planes did not ask the agent"
+        );
+        let mut session = ticking_with(Arc::new(crate::h264::tests::agent(
+            crate::h264::Encoder::X264,
+        )));
+        session.use_tiles = false;
+        session.tiles = None;
+        session
+            .handle(ClientMsg::SetEncodings(encodings.clone()), &mut writer)
+            .await
+            .unwrap();
+        assert_eq!(session.video_codec, VideoCodec::H264Planes);
         session.restart_video(w, h).unwrap();
         let video = session.video.as_mut().unwrap();
         assert_eq!(video.size(), (w, h));
@@ -2953,11 +2966,6 @@ mod pacing_tests {
         video.read(&pixels, usize::from(w) * 4, None).unwrap();
         let mut out = Vec::new();
         assert!(video.encode(false, 100, &mut out).unwrap());
-        assert_eq!(
-            connections.load(Ordering::SeqCst),
-            asked,
-            "the three planes asked the agent"
-        );
         let (header, frame) = out.split_first_chunk::<FRAME_HEADER_LEN>().unwrap();
         assert_eq!(parse_frame_header(header).unwrap(), frame.len());
         for unit in split_planes(frame).unwrap() {

@@ -620,8 +620,7 @@ as three H.264 streams, one a plane: a colour sample for every pixel, as
 VP9's has, from an encoder that codes 4:2:0 and nothing else, which is what
 a GPU's H.264 encoder is, in streams every H.264 decoder takes, a
 browser's hardware one among them. zDesk lists it for its picker's
-*H.264 4:4:4 (alpha)*, and `video-sink --planes` reaches it too; what is
-left of it is on the [roadmap](roadmap.md#h264-at-444-in-three-planes). A list that names
+*H.264 4:4:4 (alpha)*, and `video-sink --planes` reaches it too. A list that names
 `WLS4` without the encoding asks for nothing by it, and one that changes
 the codec of a running stream starts it over at a keyframe, on a fresh
 walk, as with VP9.
@@ -673,10 +672,17 @@ as they are. Here every sample of the picture is some stream's luma:
   pixel's channels are then not always one value, and its sample is its
   luma under the matrix the stream declares, BT.601's, which chroma has no
   part in.
-- **On the daemon's own machine.** The encoding agent codes none of it
-  yet: a daemon set to an agent codes the three planes by libx264 on its
-  own processor, as it does VP9 by libvpx
-  ([The encoding agent](#the-encoding-agent)).
+- **Through an encoding agent, three of its streams.** A daemon set to an
+  agent has each plane coded there as the video's one stream is, a
+  connection of its own, the agent's GPU coding the three in sessions of
+  its own, its encoder over each plane's picture at 4:2:0
+  ([The encoding agent](#the-encoding-agent)). The link is the one any
+  H.264 stream has: a plane's rows that changed cross it, beside its flat
+  chroma under them, which packs to nearly nothing and is not written at
+  all where the two ends share memory. Through an agent on its host the
+  planes keep the 4:2:0 video's frames, and the link carries 1.6 times its
+  bytes packed
+  ([measured](video-performance.md#h264-at-444-in-three-planes)).
 
 What it costs beside the 4:2:0 video, the VP9 and the progressive tiles,
 in bytes, processor and decibels, is
@@ -848,9 +854,7 @@ encoder's, frame for frame at the quantizer each was asked at.
   own machine, with an agent or without. A client's H.264 at 4:4:4 in three
   planes (`WLS4`,
   [As H.264 at 4:4:4, in three planes](#as-h264-at-444-in-three-planes)) is
-  three streams the agent could code and does not yet: the daemon codes
-  them by libx264 on its own machine, and asks the agent nothing
-  ([roadmap](roadmap.md#h264-at-444-in-three-planes)). The link's second codec is the
+  three of the agent's H.264 streams, one a plane. The link's second codec is the
   hardware's at 4:4:4: HEVC's Main 4:4:4 at eight bits, the profile a Mac's
   VideoToolbox and NVIDIA's NVENC both code
   ([HEVC at 4:4:4 in hardware](video-performance.md#hevc-at-444-in-hardware))
@@ -1001,8 +1005,7 @@ encoder's, frame for frame at the quantizer each was asked at.
   whenever the configuration is read. `video_encoder = "prefer-software"`
   with the agent enabled is refused as the configuration is read: the agent
   codes on its GPU, so the two are two answers for the H.264. VP9 at 4:4:4
-  is libvpx on the daemon's own processor under either, and the three
-  planes of H.264 at 4:4:4 libx264 there with an agent enabled.
+  is libvpx on the daemon's own processor under either.
 - **From where it allows.** The agent is told where its daemon connects
   from, `--allow`, as IPv4 or IPv6 CIDR blocks (`agent/allow.rs`), one
   address a `/32` or a `/128`. There is no default and it does not start
