@@ -1550,8 +1550,8 @@ and the studies before it `bench/agent-link-20261129/`.
 A picture at 4:4:4 carries its chroma whole on the agent's link, twice the
 luma's samples, and this is how they are packed (`agent/pack.rs`). It was
 measured on 2026-12-01, when the agent coded a client's VP9 at 4:4:4 by
-libvpx; the picture at 4:4:4 is since the hardware's, HEVC's, packed the
-same. Luma stays as it is. Each chroma plane is packed
+libvpx, as it does again, beside the mock of the hardware's HEVC; every
+picture at 4:4:4 is packed the same. Luma stays as it is. Each chroma plane is packed
 apart, predicted from the row above it smoothed: a sample less
 `avg(avg(above-left, above-right), above)`, where `avg` rounds up, which is
 `(UL + 2U + UR + 3) >> 2` and two `pavgb`, a row's ends taking the sample

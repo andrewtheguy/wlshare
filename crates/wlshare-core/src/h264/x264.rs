@@ -7,7 +7,7 @@
 //! quantizer rate control, whose own constant is never used. A forced
 //! quantizer is taken within the control's bounds, which are its I and B
 //! pictures' quantizers, about three either side of the constant; the ratios
-//! between them are set wide ([`RATIO`]), so the bounds are every quantizer
+//! between them are set wide (`RATIO`), so the bounds are every quantizer
 //! there is. Nothing moves a macroblock's from its picture's: adaptive
 //! quantization off, which `superfast` would leave on, and no macroblock tree
 //! or lookahead, which `zerolatency` takes away. Under it, with weighted
@@ -24,7 +24,7 @@
 //! of a desktop is as the frame before had it: a transform and a quantizer
 //! over each one's difference, for every plane, to find nothing. The planes
 //! know how many frames have been coded since a read last wrote into each
-//! macroblock ([`Planes::still`]), and one that [`REFINED`] frames have coded
+//! macroblock ([`Planes::still`]), and one that `REFINED` frames have coded
 //! as it stands is flagged constant (`X264_MBINFO_CONSTANT`): x264 skips it
 //! without looking, as long as the frame before coded it no coarser than
 //! this one is asked, so a frame at a finer quantizer than the last still
@@ -33,7 +33,7 @@
 //! flagged from the first, it would stay as that left it. The whole-picture
 //! work stays: the copy in.
 //!
-//! **The preset and the search** ([measured](../../docs/video-performance.md)).
+//! **The preset and the search** ([measured](../../../../docs/video-performance.md)).
 //! A page scrolled moves farther in a frame than `ultrafast`'s or
 //! `superfast`'s diamond search over 16 pixels reaches; the multi-hexagon over
 //! 128 finds it, and a scroll is sent in a sixth to a half of the bytes, for
@@ -64,7 +64,7 @@
 //! tried as skipped, and the plane follows the walk as luma does: over the
 //! samples, a tenth fewer bytes of the three planes at wlshare's dial, for
 //! about a fifth more of the processor
-//! ([measured](../../docs/video-performance.md#h264-at-444-in-three-planes)).
+//! ([measured](../../../../docs/video-performance.md#h264-at-444-in-three-planes)).
 //! Luma, of a desktop and of a plane alike, keeps none: what moves on a
 //! desktop is seldom so faint in it.
 

@@ -1,10 +1,10 @@
 //! H.264 for the video stream and for the tiles picture's moving regions: the
 //! host's hardware encoder through libva itself ([`vaapi`]), where the host
 //! has one, and libx264 through its own API ([`x264`]) where it has none; or,
-//! experimentally, another machine's hardware encoder, through the agent that
-//! machine runs ([`remote`]). The hardware encoder and the agent's link are
-//! `wlshare-core`'s, which the agent is built on too; libx264, the choice
-//! between them and the picture's conversion are here.
+//! experimentally, the same encoders on another machine, through the agent
+//! that machine runs ([`remote`]). The encoders and the agent's link are
+//! `wlshare-core`'s, which the agent is built on too; the choice between
+//! them and the picture's conversion are here.
 //!
 //! The video stream is one stream over the whole desktop
 //! ([`crate::rfb::video`]), and a region of the tiles picture one over its
@@ -29,7 +29,7 @@
 //! hardware's at High profile with CABAC, one slice, the frame before as its
 //! one reference; libx264's at High profile too, with CAVLC, its
 //! `zerolatency` tuning, no scene cut, and
-//! [`encoder_threads`] threads, as slices. BT.601 at studio swing, said in
+//! [`wlshare_core::h264::encoder_threads`] threads, as slices. BT.601 at studio swing, said in
 //! the stream's VUI. The picture coded is the stream's rounded up to even
 //! sides, which libx264 requires and 4:2:0 cannot crop below: a picture of an
 //! odd width or height is coded a pixel larger, its last row again below it
@@ -52,12 +52,14 @@
 //! daemon does not start, since neither the video stream nor a region has
 //! another codec. The low-power block codes a constant quantizer without the
 //! HuC firmware, which only bitrate control needs. A daemon whose
-//! `[enc_agent]` table is enabled, which the configuration allows only at
-//! `prefer-hardware`, looks for nothing here: the agent's encoder is its
-//! one, tried the same way, and a daemon whose agent is away starts all the
-//! same and says so, since the agent may be back before a session needs it;
-//! one whose agent answers with an encoder that fails the trial does not
-//! start, having no other.
+//! `[enc_agent]` table is enabled looks for nothing here: every stream is
+//! the agent's, which chooses between its own hardware and libx264 as the
+//! daemon would, by `video_encoder` ([`remote::Agent::software`]); its
+//! encoder is tried the same way, and a daemon whose agent is away starts
+//! all the same and says so, since the agent may be back before a session
+//! needs it; one whose agent answers with an encoder that fails the trial
+//! does not start, having no other. A daemon whose table is not enabled
+//! asks the agent for nothing, whatever this machine lacks.
 //!
 //! **Failure ends the session.** A coder that cannot be opened, refuses a
 //! stream or fails one midway fails the encode of the picture it codes
@@ -66,7 +68,8 @@
 //! the device itself ([`Encoder::coder`]), so a VA display is one session's and
 //! the sessions share nothing of it. An agent is no exception and has no
 //! stand-in: away, or failing a frame, it fails the stream, and the next
-//! session asks it again.
+//! session asks it again. Falling back to this machine's encoders while it
+//! is away is on the roadmap.
 //!
 //! Tested against libavcodec's own H.264 decoder ([`crate::decode`]), which
 //! shares nothing with either encoder: libx264's on every machine, the
@@ -78,7 +81,6 @@
 
 pub(crate) mod picture;
 mod three_planes;
-mod x264;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -89,7 +91,7 @@ use log::{info, warn};
 use wlshare_core::agent::client as remote;
 use wlshare_core::agent::link::Codec;
 pub use wlshare_core::h264::nal_types;
-use wlshare_core::h264::{Backend, FPS, Format, Planes, vaapi};
+use wlshare_core::h264::{Backend, Format, Planes, vaapi, x264};
 
 /// The H.264 encoder the startup found, which every session's coder opens.
 #[derive(Debug)]
@@ -103,7 +105,7 @@ pub enum Encoder {
     },
     /// libx264, on the processor.
     X264,
-    /// Another machine's GPU, through the agent it runs.
+    /// Another machine's encoders, through the agent it runs.
     Remote(remote::Agent),
 }
 
@@ -116,8 +118,8 @@ impl Encoder {
     /// libx264 otherwise, each tried on two frames first. An error with
     /// neither working.
     ///
-    /// With an `agent`, which the configuration names only where it prefers
-    /// the hardware, the agent's and no other, whether or
+    /// With an `agent`, the agent's and no other, asked for its hardware
+    /// where `hardware` asks for it and for libx264 where not, whether or
     /// not it answers now: an agent that opens no stream — away, of another
     /// key, or with no encoder it can open, which it says before a stream is
     /// one — is said to, and is the encoder all the same, since a session is
@@ -129,6 +131,7 @@ impl Encoder {
     /// a connection, a handshake and a frame.
     pub fn find(hardware: bool, agent: Option<remote::Agent>) -> anyhow::Result<Self> {
         if let Some(agent) = agent {
+            let agent = if hardware { agent } else { agent.software() };
             let encoder = Self::Remote(agent.clone());
             match encoder.trial_stream() {
                 Err(e) => warn!(
@@ -142,8 +145,13 @@ impl Encoder {
                         )
                     })?;
                     info!(
-                        "hardware H.264: the agent at {}, experimental",
-                        agent.address()
+                        "H.264 and VP9: the agent at {}, experimental, H.264 by {}",
+                        agent.address(),
+                        if hardware {
+                            "its hardware where it has some, libx264 where not"
+                        } else {
+                            "libx264, video_encoder being prefer-software"
+                        }
                     );
                 }
             }
@@ -177,7 +185,16 @@ impl Encoder {
         match self {
             Self::Vaapi { .. } => "the hardware",
             Self::X264 => "libx264",
-            Self::Remote(_) => "the agent's hardware",
+            Self::Remote(_) => "the encoding agent",
+        }
+    }
+
+    /// The encoding agent every stream is coded on, where the daemon is set
+    /// to one.
+    pub fn agent(&self) -> Option<&remote::Agent> {
+        match self {
+            Self::Remote(agent) => Some(agent),
+            Self::Vaapi { .. } | Self::X264 => None,
         }
     }
 
@@ -258,7 +275,7 @@ pub enum Coder {
 
 impl Coder {
     /// An encoder over a `coded` picture, both sides even, of `samples`,
-    /// which libx264 alone follows.
+    /// which libx264 alone follows, here or on the agent.
     fn backend(
         &mut self,
         coded: (usize, usize),
@@ -269,7 +286,9 @@ impl Coder {
                 Box::new(vaapi::Stream::open(display.clone(), *low_power, coded)?)
             }
             Self::X264 => Box::new(x264::Stream::open(coded, samples)?),
-            Self::Remote(agent) => Box::new(remote::Stream::open(agent, Codec::H264, coded)?),
+            Self::Remote(agent) => {
+                Box::new(remote::Stream::open_of(agent, Codec::H264, samples, coded)?)
+            }
         })
     }
 }
@@ -324,21 +343,6 @@ pub(crate) fn qp(quality: u8) -> u8 {
     let quality = i32::from(quality.clamp(1, 100));
     (40 - ((quality - 1) * 24 + 49) / 99) as u8
 }
-
-/// How many threads libx264 gets: the machine less two cores, at most
-/// [`MAX_ENCODER_THREADS`]. An encode is a burst of milliseconds a frame that
-/// the person at the other end is waiting on, and the encoder splits it
-/// across its threads as slices; the two cores kept back are for the
-/// compositor and the session, which are what make the next frame.
-pub fn encoder_threads() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, |n| n.get().saturating_sub(2))
-        .clamp(1, MAX_ENCODER_THREADS)
-}
-
-/// The most threads libx264 takes, whatever the machine: about one a
-/// megapixel, eight for 4K's 8.3, the largest desktop this is tuned for.
-const MAX_ENCODER_THREADS: usize = 8;
 
 /// A picture of noise as `B, G, R, X`, which no prediction codes for free.
 fn noise(w: usize, h: usize, seed: u32) -> Vec<u8> {
@@ -1018,27 +1022,21 @@ pub(crate) mod tests {
         ends
     }
 
-    /// An agent on loopback that codes by `encoder`, a coder a stream as a
-    /// session would have; where it listens.
+    /// An agent on loopback that codes as the agent's binary does, its
+    /// hardware `encoder`'s where that is the hardware and libx264 and
+    /// libvpx where it is libx264; where it listens.
     fn agent_at(encoder: Encoder) -> String {
         agent_sharing_at(None, encoder)
     }
 
     /// [`agent_at`], sharing the memory `places` are in.
     fn agent_sharing_at(places: Option<Arc<shared::Places>>, encoder: Encoder) -> String {
-        // A coder for the daemon it codes for, as a session has one.
-        agent_sharing_of(
-            places,
-            Arc::new(move || {
-                let coder = std::sync::Mutex::new(encoder.coder()?);
-                Ok(Arc::new(move |codec, coded| match codec {
-                    Codec::H264 => coder.lock().unwrap().backend(coded, x264::Samples::Luma),
-                    Codec::Hevc => {
-                        Ok(Box::new(wlshare_core::hevc::Mock::open(coded)?) as Box<dyn Backend>)
-                    }
-                }) as Arc<serve::Streams>)
-            }),
-        )
+        let hardware = match encoder {
+            Encoder::Vaapi { device, low_power } => Some((device, low_power)),
+            Encoder::X264 => None,
+            Encoder::Remote(_) => unreachable!("an agent codes on its own machine"),
+        };
+        agent_sharing_of(places, wlshare_core::agent::encoders::encoders(hardware))
     }
 
     /// The encoder of a daemon set to an agent that opens no stream: a
@@ -1094,6 +1092,53 @@ pub(crate) mod tests {
         Encoder::Remote(agent)
     }
 
+    /// A daemon set to an agent asks it for every stream, coded as it would
+    /// code it here: the trial's H.264, the three planes' and VP9's each
+    /// told whether `video_encoder` prefers the hardware, and the planes'
+    /// which of them are colour differences, so the agent's libx264 is set
+    /// for them as this machine's would be.
+    #[test]
+    fn an_agent_is_asked_for_every_stream_as_the_daemon_would_code_it() {
+        use std::sync::Mutex;
+        use wlshare_core::agent::link::Coding;
+        use x264::Samples::{ColourDifference, Luma};
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let open = {
+            let asked = asked.clone();
+            let encoders = wlshare_core::agent::encoders::encoders(None);
+            Arc::new(move || {
+                let (asked, streams) = (asked.clone(), encoders()?);
+                Ok(Arc::new(move |codec, coding, coded| {
+                    asked.lock().unwrap().push((codec, coding));
+                    streams(codec, coding, coded)
+                }) as Arc<serve::Streams>)
+            }) as Arc<serve::Open>
+        };
+        let address = agent_of(open);
+        for hardware in [true, false] {
+            asked.lock().unwrap().clear();
+            let lent = remote::Agent::new(address.clone(), KEY.to_vec());
+            let encoder = Encoder::find(hardware, Some(lent)).unwrap();
+            let planes = ThreePlanes(encoder.coder().unwrap()).open(64, 48).unwrap();
+            let vp9 = crate::vp9::Coder::new(encoder.agent().cloned())
+                .open(64, 48)
+                .unwrap();
+            let coding = |samples| Coding { hardware, samples };
+            assert_eq!(
+                *asked.lock().unwrap(),
+                [
+                    (Codec::H264, coding(Luma)),
+                    (Codec::H264, coding(Luma)),
+                    (Codec::H264, coding(ColourDifference)),
+                    (Codec::H264, coding(ColourDifference)),
+                    (Codec::Vp9, coding(Luma)),
+                ],
+                "hardware preferred: {hardware}"
+            );
+            drop((planes, vp9));
+        }
+    }
+
     /// A daemon set to an agent starts with the agent away, since it may be
     /// back, and with one that is there and opens it no encoder, which the
     /// agent says in place of a stream, since it may open one for a session;
@@ -1133,7 +1178,7 @@ pub(crate) mod tests {
         }
         // No encoder for a stream, and nothing for a daemon's streams at all.
         let no_stream: Arc<serve::Open> = Arc::new(|| {
-            Ok(Arc::new(|_, _| anyhow::bail!("the GPU is busy")) as Arc<serve::Streams>)
+            Ok(Arc::new(|_, _, _| anyhow::bail!("the GPU is busy")) as Arc<serve::Streams>)
         });
         let no_daemon: Arc<serve::Open> = Arc::new(|| anyhow::bail!("the GPU is gone"));
         for (open, said) in [
@@ -1151,7 +1196,7 @@ pub(crate) mod tests {
         }
 
         let address = agent_of(Arc::new(|| {
-            Ok(Arc::new(|_, coded| {
+            Ok(Arc::new(|_, _, coded| {
                 let deaf = Deaf(Encoder::X264.coder()?.backend(coded, x264::Samples::Luma)?);
                 Ok(Box::new(deaf) as Box<dyn Backend>)
             }) as Arc<serve::Streams>)
@@ -1287,7 +1332,7 @@ pub(crate) mod tests {
             let asked = asked.clone();
             Arc::new(move || {
                 let asked = asked.clone();
-                Ok(Arc::new(move |codec, coded| {
+                Ok(Arc::new(move |codec, _, coded| {
                     asked.lock().unwrap().push(codec);
                     Ok(Box::new(hevc::Mock::open(coded)?) as Box<dyn Backend>)
                 }) as Arc<serve::Streams>)
@@ -1429,7 +1474,7 @@ pub(crate) mod tests {
     /// A relay in front of the agent at `to`, counting the bytes the daemon
     /// sends it, which have all crossed by the time the agent's answer is
     /// back; where it listens, and the count.
-    fn counted(to: String) -> (String, Arc<std::sync::atomic::AtomicU64>) {
+    pub(crate) fn counted(to: String) -> (String, Arc<std::sync::atomic::AtomicU64>) {
         use std::io::{Read, Write};
         use std::net::{Shutdown, TcpListener, TcpStream};
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

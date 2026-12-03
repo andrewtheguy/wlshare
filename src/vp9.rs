@@ -17,26 +17,25 @@
 //! quantizer moving between any two frames with no keyframe, which is what
 //! lets the walk ([`crate::walk`]) follow a link on a running stream.
 //!
-//! **Where it is coded.** On this machine, on at most [`THREADS`] of the
-//! threads libx264 would get ([`encoder_threads`]), the machine's less two,
-//! so on a machine of three processors or fewer it is one thread, a frame
-//! taking half again as long, and the desktop it shares keeps its two; a
-//! third costs a quarter more of the processor for no time off a frame. A
-//! daemon set to an encoding agent codes it here all the same: the agent
-//! codes by its machine's hardware and nothing else
-//! ([`wlshare_core::agent`]), and has no encoder of VP9.
+//! **Where it is coded.** Where the daemon is set to no encoding agent, on
+//! this machine, on at most two of the threads libx264 would get
+//! ([`wlshare_core::vp9::threads`]). Where it is set to one, on the agent
+//! ([`wlshare_core::agent`]), as its H.264 is, with no fallback: the picture
+//! crosses the link at 4:4:4, packed, copied or in shared memory, and the
+//! agent codes it by libvpx at the same settings, on at most two of its own
+//! threads.
 //!
 //! Tested against libavcodec's own VP9 decoder ([`crate::decode`]), which
-//! shares nothing with libvpx.
+//! shares nothing with libvpx, and through an agent held byte for byte to
+//! libvpx here.
 
-mod libvpx;
+use wlshare_core::agent::client as remote;
+use wlshare_core::agent::link::Codec;
+use wlshare_core::h264::Backend;
+use wlshare_core::vp9 as libvpx;
 
-use crate::h264::{encoder_threads, picture, qp};
+use crate::h264::{picture, qp};
 use crate::rfb::{CoderError, VideoCoder, VideoStream};
-
-/// The most threads the encoder gets, of those libx264 would
-/// ([`encoder_threads`]): rows of the picture at a time.
-const THREADS: usize = 2;
 
 /// VP9's quantizer, of its 0 to 63, at wlshare's dial
 /// ([`crate::rfb::QUALITY`]): within a decibel of what H.264 codes there at
@@ -69,8 +68,25 @@ pub fn quantizer(quality: u8) -> u8 {
 }
 
 /// The coder of VP9 streams: libvpx, on this machine, which any machine
-/// has.
-pub struct Coder;
+/// has, or on the encoding agent the daemon is set to.
+pub struct Coder {
+    agent: Option<remote::Agent>,
+}
+
+impl Coder {
+    /// Streams coded here, or on `agent` where there is one.
+    pub fn new(agent: Option<remote::Agent>) -> Self {
+        Self { agent }
+    }
+
+    /// Where the streams are coded, for the log: `VP9 at 4:4:4 by …`.
+    pub fn name(&self) -> &'static str {
+        match self.agent {
+            None => "libvpx",
+            Some(_) => "libvpx on the encoding agent",
+        }
+    }
+}
 
 impl VideoCoder for Coder {
     fn open(&mut self, width: u16, height: u16) -> Result<Box<dyn VideoStream>, CoderError> {
@@ -80,13 +96,12 @@ impl VideoCoder for Coder {
                 "a {width}x{height} picture has no pixels"
             );
             let size = (usize::from(width), usize::from(height));
-            let backend = libvpx::Stream::open(size, encoder_threads().min(THREADS))?;
-            let stream: Box<dyn VideoStream> = Box::new(picture::Stream::new(
-                width,
-                height,
-                Box::new(backend),
-                quantizer,
-            ));
+            let backend: Box<dyn Backend> = match &self.agent {
+                None => Box::new(libvpx::Stream::open(size, libvpx::threads())?),
+                Some(agent) => Box::new(remote::Stream::open(agent, Codec::Vp9, size)?),
+            };
+            let stream: Box<dyn VideoStream> =
+                Box::new(picture::Stream::new(width, height, backend, quantizer));
             Ok(stream)
         })();
         opened.map_err(|e| format!("{e:#}").into())
@@ -194,7 +209,7 @@ mod tests {
 
     #[test]
     fn frames_decode_to_the_picture_at_444() {
-        let mut stream = Coder.open(W as u16, H as u16).unwrap();
+        let mut stream = Coder::new(None).open(W as u16, H as u16).unwrap();
         let mut decoder = Decoder::vp9().unwrap();
         let mut pixels = picture();
         // The first read is the whole picture whatever it is told changed.
@@ -233,7 +248,7 @@ mod tests {
 
     #[test]
     fn alternate_columns_keep_their_colours() {
-        let mut stream = Coder.open(W as u16, H as u16).unwrap();
+        let mut stream = Coder::new(None).open(W as u16, H as u16).unwrap();
         let pixels = picture();
         stream.read_bgrx(&pixels, W * 4, None).unwrap();
         let mut unit = Vec::new();
@@ -259,7 +274,7 @@ mod tests {
 
     #[test]
     fn the_quantizer_moves_between_frames_with_no_keyframe() {
-        let mut stream = Coder.open(W as u16, H as u16).unwrap();
+        let mut stream = Coder::new(None).open(W as u16, H as u16).unwrap();
         let mut decoder = Decoder::vp9().unwrap();
         let mut pixels = picture();
         let rect = Rect {
@@ -285,7 +300,7 @@ mod tests {
 
     #[test]
     fn what_did_not_change_is_not_looked_at() {
-        let mut stream = Coder.open(W as u16, H as u16).unwrap();
+        let mut stream = Coder::new(None).open(W as u16, H as u16).unwrap();
         let mut decoder = Decoder::vp9().unwrap();
         let mut pixels = picture();
         stream.read_bgrx(&pixels, W * 4, None).unwrap();
@@ -328,10 +343,152 @@ mod tests {
         decodes_to(&mut decoder, &unit, &pixels, 12.0);
     }
 
+    /// What an encoding agent codes of a stream in VP9 is what libvpx codes
+    /// of it here, byte for byte, frame and no frame alike: the agent's copy
+    /// of the picture at 4:4:4 is the daemon's, and its libvpx is told the
+    /// same of it. A picture of odd sides, damage in two places a frame down
+    /// the dial, a frame of none at a finer dial, one of none at the same,
+    /// one that refines, and a keyframe. Over the connection, packed and as
+    /// they are, and through memory the two share. The coder opens the
+    /// stream as a session does, and the agent is asked for VP9 and, where
+    /// the two share memory, places its picture there; over the connection,
+    /// the first frame's rows cross copied, a byte and the samples a row,
+    /// where the daemon is set to copy them, and packed in fewer bytes where
+    /// it is not.
+    #[test]
+    fn an_agent_codes_what_libvpx_codes_at_home() {
+        use crate::h264::tests::{KEY, agent_sharing_of, counted, shared_memory};
+        use std::sync::atomic::Ordering;
+        use std::sync::{Arc, Mutex};
+        use wlshare_core::agent::serve;
+        use wlshare_core::agent::shared::picture_bytes;
+        use wlshare_core::h264::Format;
+        // An agent that codes as the agent's binary does, with no hardware,
+        // and notes the codec of every stream it is asked for.
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let open = {
+            let asked = asked.clone();
+            let encoders = wlshare_core::agent::encoders::encoders(None);
+            Arc::new(move || {
+                let (asked, streams) = (asked.clone(), encoders()?);
+                Ok(Arc::new(move |codec, coding, coded| {
+                    asked.lock().unwrap().push(codec);
+                    streams(codec, coding, coded)
+                }) as Arc<serve::Streams>)
+            }) as Arc<serve::Open>
+        };
+        let (region, places) = shared_memory(16 << 20);
+        let at = |places| agent_sharing_of(places, open.clone());
+        let (packing, packed) = counted(at(None));
+        let (copying, copied) = counted(at(None));
+        for (lent, places, sent) in [
+            (
+                remote::Agent::new(packing, KEY.to_vec()),
+                None,
+                Some((packed, false)),
+            ),
+            (
+                remote::Agent::new(copying, KEY.to_vec()).copying(),
+                None,
+                Some((copied, true)),
+            ),
+            (
+                remote::Agent::new(at(Some(places.clone())), KEY.to_vec()).sharing(region.clone()),
+                Some(places.clone()),
+                None,
+            ),
+        ] {
+            let (w, h) = (W + 1, H + 1);
+            let mut pixels = Vec::with_capacity(w * h * 4);
+            for y in 0..h {
+                for x in 0..w {
+                    let [b, g, r] = pixel(x, y);
+                    pixels.extend_from_slice(&[b, g, r, 0]);
+                }
+            }
+            let mut away = Coder::new(Some(lent));
+            assert_eq!(away.name(), "libvpx on the encoding agent");
+            asked.lock().unwrap().clear();
+            let away = away.open(w as u16, h as u16).unwrap();
+            assert_eq!(*asked.lock().unwrap(), [Codec::Vp9]);
+            if let Some(places) = &places {
+                let held = places.held();
+                assert!(
+                    held.len() == 1
+                        && held[0].end - held[0].start
+                            >= picture_bytes(Format::I444, (w, h)) as u64,
+                    "the agent placed no picture at 4:4:4 in the memory the two share: {held:?}"
+                );
+            }
+            let mut streams = [Coder::new(None).open(w as u16, h as u16).unwrap(), away];
+            let mut frame = |pixels: &[u8], changed: Option<&[Rect]>, refine, keyframe, quality| {
+                let [home, away] = streams.each_mut().map(|stream| {
+                    stream.read_bgrx(pixels, w * 4, changed).unwrap();
+                    if refine {
+                        stream.refine();
+                    }
+                    let mut unit = Vec::new();
+                    let made = stream.encode(keyframe, quality, &mut unit).unwrap();
+                    (made, unit)
+                });
+                assert!(home == away, "the agent's frame is not libvpx's own");
+                home.0
+            };
+            let before = sent.as_ref().map(|(sent, _)| sent.load(Ordering::SeqCst));
+            assert!(frame(&pixels, None, false, false, 60));
+            if let (Some((sent, copies)), Some(before)) = (&sent, before) {
+                // The whole picture, three planes of `h` rows, every one a
+                // byte and `w` samples copied.
+                let rows = (3 * h * (w + 1)) as u64;
+                let first = sent.load(Ordering::SeqCst) - before;
+                if *copies {
+                    assert!(first >= rows, "{first} bytes are no copied rows");
+                } else {
+                    assert!(first < rows / 2, "{first} bytes are no packed rows");
+                }
+            }
+            let mut state = 0x1234_5678u32;
+            for n in 0..10u8 {
+                let mut rects = Vec::new();
+                for _ in 0..2 {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    let rect = Rect {
+                        x: (state % 160) as u16,
+                        y: (state >> 8) as u16 % 110,
+                        width: 1 + (state >> 16) as u16 % 40,
+                        height: 1 + (state >> 24) as u16 % 40,
+                    };
+                    for y in usize::from(rect.y)..usize::from(rect.y + rect.height) {
+                        for x in usize::from(rect.x)..usize::from(rect.x + rect.width) {
+                            pixels[(y * w + x) * 4..][..3].copy_from_slice(&[
+                                (state >> 4) as u8,
+                                90,
+                                (state >> 12) as u8,
+                            ]);
+                        }
+                    }
+                    rects.push(rect);
+                }
+                assert!(frame(&pixels, Some(&rects), false, false, 90 - n * 7));
+                // What stands still: a frame of none at a finer dial, which
+                // refines what was coded coarser, and one at the same, which
+                // is none unless it refines or is a keyframe.
+                assert!(frame(&pixels, Some(&[]), false, false, 100));
+                let (refine, keyframe) = (n % 3 == 0, n == 7);
+                assert_eq!(
+                    frame(&pixels, Some(&[]), refine, keyframe, 100),
+                    refine || keyframe
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_frame_before_any_picture_is_an_error() {
-        let mut stream = Coder.open(W as u16, H as u16).unwrap();
+        let mut stream = Coder::new(None).open(W as u16, H as u16).unwrap();
         assert!(stream.encode(false, 90, &mut Vec::new()).is_err());
-        assert!(Coder.open(0, 10).is_err());
+        assert!(Coder::new(None).open(0, 10).is_err());
     }
 }

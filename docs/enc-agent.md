@@ -1,12 +1,13 @@
 # Setting up the encoding agent
 
-Experimental. A wlshare daemon on a machine with no GPU codes its H.264 with
-libx264, on its processor. The encoding agent, `wlshare-enc-agent`, runs on
-another machine that has a hardware H.264 encoder and lends it to that
-daemon: the daemon sends it what changed of each picture,
-[packed](#packed-pictures-over-the-network), or writes it into memory the two share, and is
-sent the coded frame back. It is for a wired link that is very fast, as a
-virtual machine has to the host it runs on.
+Experimental. The encoding agent, `wlshare-enc-agent`, lets a wlshare daemon
+delegate its encoding to another machine. The daemon sends the agent what
+changed of each picture, [packed](#packed-pictures-over-the-network), or
+writes it into memory the two share, and is sent the coded frame back. The
+agent codes it with the same encoders the daemon would have used. It is for
+a wired link that is very fast, as a virtual machine has to the host it runs
+on: a guest with no GPU hands its video to a host that has one, or a guest
+short of processors hands it to a host with more to spare.
 [`architecture.md`](https://github.com/andrewtheguy/wlshare/blob/main/docs/architecture.md#the-encoding-agent)
 says how it works and why; this is how to set it up.
 
@@ -15,9 +16,9 @@ says how it works and why; this is how to set it up.
 Two machines with a wired link between them that is very fast:
 
 - **A virtual machine and its host**, which is the case it was made for. The
-  guest has no GPU and runs wlshare; the host has the GPU and runs the
-  agent. The pictures cross a bridge inside the one machine, which no
-  network card's speed holds back.
+  guest runs wlshare; the host, which has the GPU or the processors the
+  guest lacks, runs the agent. The pictures cross a bridge inside the one
+  machine, which no network card's speed holds back.
   [A virtual machine and its host](#a-virtual-machine-and-its-host) is that
   setup from start to finish. A container is the same as a guest, and a
   guest or container beside it that has the host's GPU passed in does for
@@ -44,24 +45,32 @@ proves each to the other and encrypts nothing.
 
 Three things to know before choosing it:
 
-- **No fallback.** A daemon set to an agent has no other H.264 encoder. With
-  the agent away, a session that needs H.264 ends, and the next one tries
-  the agent again.
-- **Hardware alone.** The agent codes by its GPU and has no software
-  encoder, and none of VP9. A client that asks for VP9 at 4:4:4 (zDesk's
-  *VP9 4:4:4 (alpha)*) has it coded by libvpx on the daemon's own
-  processor, with the agent or without. One that asks for H.264 at 4:4:4 in
-  three planes (zDesk's *H.264 4:4:4 (alpha)*) has them coded by the agent,
-  three streams of H.264 where the video at 4:2:0 is one.
+- **All or nothing.** With the agent enabled, every picture the daemon
+  codes is coded there: H.264, the default video and the tiles' regions;
+  H.264 at 4:4:4 in three planes (zDesk's *H.264 4:4:4 (alpha)*), three
+  streams of H.264 where the video at 4:2:0 is one; and VP9 at 4:4:4
+  (zDesk's *VP9 4:4:4 (alpha)*). With it not enabled, the agent is asked
+  for nothing, whatever the daemon's machine lacks.
+- **The same encoders either way.** The agent has the daemon's encoders and
+  chooses between them as the daemon would: H.264 by its hardware encoder,
+  through VA-API, where it has one and the daemon's `video_encoder` is
+  `"prefer-hardware"`, its default, and by libx264 on its processor where it
+  has none or `video_encoder` is `"prefer-software"`; VP9 by libvpx. A
+  picture comes out the same whichever machine codes it.
+- **No fallback.** A daemon set to an agent codes nothing itself. With the
+  agent away, a session that needs a stream ends, and the next one tries
+  the agent again. Falling back to the daemon's own encoders is
+  [on the roadmap](https://github.com/andrewtheguy/wlshare/blob/main/docs/roadmap.md#falling-back-from-an-agent-that-is-away).
 - **One daemon an agent.** An agent codes for one daemon at a time. Give each
   daemon an agent of its own.
 
 ## The agent's machine
 
-It needs a GPU with a VA-API H.264 encoder and that GPU's driver: Intel's
-(`intel-media-va-driver`, or `intel-media-va-driver-non-free` for some
-chips) or Mesa's for AMD (`mesa-va-drivers`). `vainfo` says what the machine
-has:
+Any machine codes with libx264 and libvpx, which the package brings. For
+H.264 on a GPU, it needs one with a VA-API H.264 encoder and that GPU's
+driver: Intel's (`intel-media-va-driver`, or
+`intel-media-va-driver-non-free` for some chips) or Mesa's for AMD
+(`mesa-va-drivers`). `vainfo` says what the machine has:
 
 ```sh
 sudo apt install vainfo
@@ -79,7 +88,8 @@ joins.
 Each [release](https://github.com/andrewtheguy/wlshare/releases) has the
 agent's package beside the daemon's, for Debian trixie and Ubuntu 26.04
 (resolute), on amd64 and arm64: `wlshare-enc-agent-<suite>-<arch>.deb`. It
-depends on libva alone and brings nothing of the daemon's.
+depends on libva, libx264 and libvpx, the encoders' libraries, and brings
+nothing else of the daemon's.
 
 ```sh
 sudo apt install ./wlshare-enc-agent-trixie-amd64.deb
@@ -113,20 +123,25 @@ sudo systemctl enable --now wlshare-enc-agent
 journalctl -u wlshare-enc-agent
 ```
 
-A working agent logs the encoder it found and where it listens:
+A working agent logs the encoders it found and where it listens:
 
 ```
 generated a key into /var/lib/wlshare-enc-agent/enc_agent.key: the daemon's [enc_agent] table needs a copy of the file
 hardware H.264: /dev/dri/renderD128 through VA-API, its shader encoder
+H.264 by that hardware for a daemon that prefers it and by libx264 at superfast for one that does not; VP9 at 4:4:4 by libvpx
 encoding agent on 192.168.1.20:5990, for a daemon at 192.168.1.10/32: experimental, the pictures in the clear
 ```
+
+On a machine with no hardware encoder, the second and third lines are one:
+`no hardware H.264 encoder here`, and H.264 by libx264.
 
 If a firewall runs on the machine, open the port to the daemon's address.
 
 ### Without the package
 
-The agent is one binary that links libva and nothing else of wlshare's. On a
-machine with Rust and `libva-dev`:
+The agent is one binary that links libva, libx264 and libvpx and nothing
+else of wlshare's. On a machine with Rust, `libva-dev`, `libx264-dev`,
+`libvpx-dev` and `libclang-dev`:
 
 ```sh
 cargo build --release -p wlshare-enc-agent
@@ -134,9 +149,9 @@ target/release/wlshare-enc-agent --listen 192.168.1.20:5990 --allow 192.168.1.10
 ```
 
 Run this way it keeps its key in `$XDG_CONFIG_HOME/wlshare/enc_agent.key`,
-or the file `--key-file` names, and needs `libva2`, `libva-drm2` and the
-driver on the machine it runs on. `--allow` is repeated, or given commas, for
-more than one block.
+or the file `--key-file` names, and needs `libva2`, `libva-drm2`, libx264,
+libvpx and, for the hardware, the driver on the machine it runs on.
+`--allow` is repeated, or given commas, for more than one block.
 
 ## The daemon's machine
 
@@ -161,12 +176,12 @@ address = "192.168.1.20:5990"
 # key_file = "/home/me/.config/wlshare/enc_agent.key"   # default: beside this file
 ```
 
-`enabled` is required: `true` uses the agent, and `false` keeps the table
-without using it, its key not read, the daemon coding on its own as
-`video_encoder` says. `video_encoder` has to stay `"prefer-hardware"`, its
-default: wlshare refuses to start with `"prefer-software"` and the agent
-enabled, since the agent codes on its GPU. The pictures are packed on their way unless `compress = false`
-says otherwise:
+`enabled` is required: `true` codes every picture on the agent, and `false`
+keeps the table without using it, its key not read, the daemon coding on its
+own. `video_encoder` means the same either way: `"prefer-hardware"`, its
+default, codes H.264 by the hardware where the machine that codes has some,
+and `"prefer-software"` by libx264. The pictures are packed on their way
+unless `compress = false` says otherwise:
 [Packed pictures over the network](#packed-pictures-over-the-network).
 
 `address` is the agent's own address and the port it listens on, what its
@@ -182,11 +197,11 @@ Restart the daemon (`systemctl --user restart wlshare`). Its log says which
 it found:
 
 ```
-hardware H.264: the agent at 192.168.1.20:5990, experimental
+H.264 and VP9: the agent at 192.168.1.20:5990, experimental, H.264 by its hardware where it has some, libx264 where not
 ```
 
 or, with the agent not answering, a warning that says why, and that sessions
-needing H.264 fail until it does. The daemon starts either way.
+fail until it does. The daemon starts either way.
 
 ## Packed pictures over the network
 
@@ -292,8 +307,9 @@ wants most.
 
 ## A virtual machine and its host
 
-The setup the agent was made for, start to finish: wlshare in a guest with
-no GPU, and the agent on the host, which has one. The two reach each other
+The setup the agent was made for, start to finish: wlshare in a guest, and
+the agent on the host, which has the GPU or the processors the guest
+lacks. The two reach each other
 over the bridge the hypervisor gave the guest, so both addresses are that
 bridge's: the host's address on it is the agent's `LISTEN`, and the guest's
 is its `ALLOW`. Here the host is `192.168.1.20` on the bridge and the guest
@@ -302,8 +318,8 @@ is its `ALLOW`. Here the host is `192.168.1.20` on the bridge and the guest
 1. **Give the guest an address that stays**, by a DHCP reservation or a
    static address, since the agent's `ALLOW` names it.
 
-2. **On the host**, check the encoder (`vainfo`, as
-   [above](#the-agents-machine)), then install the agent and tell it the two
+2. **On the host**, check the hardware encoder, where there is one
+   (`vainfo`, as [above](#the-agents-machine)), then install the agent and tell it the two
    addresses:
 
    ```sh
@@ -341,8 +357,8 @@ is its `ALLOW`. Here the host is `192.168.1.20` on the bridge and the guest
 
    ```sh
    systemctl --user restart wlshare
-   journalctl --user -u wlshare | grep 'hardware H.264'
-   # hardware H.264: the agent at 192.168.1.20:5990, experimental
+   journalctl --user -u wlshare | grep 'the agent at'
+   # H.264 and VP9: the agent at 192.168.1.20:5990, experimental, H.264 by its hardware where it has some, libx264 where not
    ```
 
 Both run the same release of wlshare, so upgrade the two together.
@@ -536,8 +552,7 @@ daemon's:
 | The log says | What it means |
 | --- | --- |
 | daemon: ``missing field `enabled` `` in the `[enc_agent]` table | The table has to say whether the agent is used: add `enabled = true`, or `false` to keep the table without using it. |
-| daemon: `video_encoder = "prefer-software" with the [enc_agent] table enabled` | The agent codes on its GPU, so software and the agent are two answers. Remove `video_encoder` (its default is `"prefer-hardware"`), or set the table's `enabled = false`. |
-| agent: `this machine has no hardware H.264 encoder to lend` | No VA-API H.264 encoder was found, or the account cannot open the render node. Check `vainfo` and the driver; `RUST_LOG=debug` in the agent's environment says what was tried. |
+| agent: `no hardware H.264 encoder here` | No VA-API H.264 encoder was found, or the account cannot open the render node, so the agent codes H.264 by libx264. Where the machine has a GPU, check `vainfo` and the driver; `RUST_LOG=debug` in the agent's environment says what was tried. |
 | agent: `closed unanswered, being from nowhere this agent allows` | The connection came from an address `ALLOW` does not hold. The line starts with the address the agent saw, which is the one to allow. |
 | agent: `its key is not this agent's`, or daemon: `its key is not this daemon's` | The two key files differ. Copy the agent's again. |
 | agent: `closed unanswered, the agent being the daemon at …'s` | Another daemon has a stream open. An agent is one daemon's at a time. |

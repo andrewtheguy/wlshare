@@ -225,19 +225,20 @@ to carry — goes under `[xkb]`, with `XKB_CONFIG_EXTRA_PATH` in the unit's
 environment naming the directory that holds it. Each key must keep its keysym:
 the server resolves the client's keysyms through the same keymap it uploads.
 
-A host with no GPU codes its H.264 on its processor. Experimentally, it can
-borrow the hardware encoder of another machine over a wired link that is very
-fast: above all a virtual machine borrowing its host's, the pictures crossing
-a bridge inside the one machine, or else a wired machine on a LAN, gigabit
-or faster, wlshare packing the pictures on their way (`compress`, on by
-default and lossless, the video
-measured in about half of the bytes at 1920×1080 and under two fifths at
-3840×2160).
-That machine runs the encoding agent, `wlshare-enc-agent`, a package of its
-own, which codes by its GPU alone: a client's VP9 at 4:4:4 stays libvpx on
-wlshare's own processor, and its H.264 at 4:4:4 in three planes is the
-agent's, three streams where the video is one. It is not for Wi-Fi or a link between sites: the
-pictures cross unencrypted, megabytes each before they are packed.
+Experimentally, wlshare can delegate its encoding to another machine over a
+wired link that is very fast: above all a virtual machine delegating it to
+its host, which has the GPU or the processors the guest lacks, the pictures
+crossing a bridge inside the one machine, or else a wired machine on a LAN,
+gigabit or faster, wlshare packing the pictures on their way (`compress`, on
+by default and lossless, the video measured in about half of the bytes at
+1920×1080 and under two fifths at 3840×2160). That machine runs the encoding
+agent, `wlshare-enc-agent`, a package of its own, which codes every picture
+wlshare would have — H.264, its three planes at 4:4:4, and VP9 at 4:4:4 —
+with the same encoders, chosen by the same `video_encoder`: H.264 by its
+hardware where it has some, else libx264, and VP9 by libvpx. With the agent
+enabled everything is coded there, and with it not enabled nothing is. It is
+not for Wi-Fi or a link between sites: the pictures cross unencrypted,
+megabytes each before they are packed.
 [`docs/enc-agent.md`](docs/enc-agent.md) is how to set the two up, with a
 virtual machine and its host from start to finish.
 
@@ -247,12 +248,13 @@ The workspace has five crates: `wlshare`, the daemon, with the RFB protocol
 it speaks inside it; `wlshare-proto`, the bytes of wlshare's private
 extensions, which the zDesk gateway depends on too, pinned by its
 `proto-v<N>` tag, the protocol version the release that brought it tagged;
-`wlshare-core`, the hardware H.264 encoder through libva, which the daemon
-shares with the next; `wlshare-enc-agent`, the experimental encoding
-agent, a binary of its own that lends its machine's hardware encoder to a
-daemon on a machine with no GPU ([`docs/enc-agent.md`](docs/enc-agent.md))
-and needs libva alone; and `wlshare-vpx-sys`, libvpx's bindings for the
-daemon's VP9 encoder.
+`wlshare-core`, the video's encoders (H.264 by the hardware through libva
+and by libx264, VP9 at 4:4:4 by libvpx), which the daemon shares with the
+next; `wlshare-enc-agent`, the experimental encoding agent, a binary of its
+own that a daemon on another machine delegates its encoding to
+([`docs/enc-agent.md`](docs/enc-agent.md)) and needs libva, libx264 and
+libvpx alone; and `wlshare-vpx-sys`, libvpx's bindings for the VP9
+encoder.
 The second has no OS APIs and builds and tests anywhere. The daemon needs libxkbcommon, libpam, libpipewire,
 libavcodec, libx264, libvpx and libva — the Wayland protocol is spoken in Rust, with
 no libwayland — and
@@ -292,7 +294,7 @@ Packages for Debian trixie and Ubuntu 26.04 (resolute), each on amd64 and
 arm64, are built in Docker by `scripts/build-debs.sh`, into
 `dist/<suite>/<arch>/wlshare-<suite>-<arch>.deb`, with the encoding agent's
 beside it, `wlshare-enc-agent-<suite>-<arch>.deb`, a package of its own that
-depends on libva alone. The
+depends on libva, libx264 and libvpx alone. The
 **Release wlshare** workflow builds the same and publishes them as the GitHub
 release `v<version>`, the version being the workspace's in `Cargo.toml`; bump it
 before running the workflow. The package version is the crate's, and the

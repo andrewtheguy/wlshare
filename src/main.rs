@@ -140,7 +140,7 @@ fn main() -> anyhow::Result<()> {
     }
     let security = security(&config, &path)?;
     // libavcodec's own log, on stderr, at warnings, as libx264's is
-    // (`h264/x264.rs`): below them the camera's decoder says nothing an
+    // (wlshare-core's `h264/x264.rs`): below them the camera's decoder says nothing an
     // operator acts on.
     // SAFETY: a store of the level, before any thread uses libavcodec.
     unsafe { ffmpeg_sys_next::av_log_set_level(ffmpeg_sys_next::AV_LOG_WARNING) };
@@ -173,23 +173,22 @@ fn main() -> anyhow::Result<()> {
 
 /// The encoding agent the configuration names, with its key read: only where
 /// the `[enc_agent]` table is enabled, which is where the agent is asked for
-/// anything. Set off, the table is not used and its key not read, so one
+/// anything, and then for every stream. Set off, the table is not used and its key not read, so one
 /// that is missing or short stops no daemon that would never have used it.
 fn enc_agent(
     config: &config::Config,
     config_path: &std::path::Path,
 ) -> anyhow::Result<Option<wlshare_core::agent::client::Agent>> {
     use wlshare_core::agent::{client::Agent, link::read_key};
-    let Some(agent) = &config.enc_agent else {
+    let Some(agent) = config.agent() else {
+        if let Some(off) = &config.enc_agent {
+            info!(
+                "the [enc_agent] table is not enabled: the agent at {} is asked nothing, every stream coded here",
+                off.address
+            );
+        }
         return Ok(None);
     };
-    if !agent.enabled {
-        info!(
-            "the [enc_agent] table is not enabled: the agent at {} is not asked",
-            agent.address
-        );
-        return Ok(None);
-    }
     let key = read_key(&agent.key_file(config_path)).context("the [enc_agent] table's key")?;
     let mut lent = Agent::new(agent.address.clone(), key);
     if let Some(path) = &agent.shared_memory {

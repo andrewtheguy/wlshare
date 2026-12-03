@@ -1,8 +1,9 @@
 //! VP9 at 4:4:4 by libvpx, on the processor: the encoder of a stream a
 //! client asked for in VP9, over its picture at 4:4:4 ([`Format::I444`]),
-//! on the daemon's own machine. Profile 1, eight bits, BT.601 at studio swing, said
-//! in the stream; the picture is coded at its own size, 4:4:4 having no side
-//! to round up to even.
+//! on the daemon's own machine, or on the encoding agent's where the daemon
+//! is set to one, at the same settings either way. Profile 1, eight bits,
+//! BT.601 at studio swing, said in the stream; the picture is coded at its
+//! own size, 4:4:4 having no side to round up to even.
 //!
 //! **What a stream is.** One frame in and one out, no lag, no keyframe but
 //! the first and the ones asked for, every frame at the quantizer it is
@@ -16,7 +17,7 @@
 //! fastest; screen content tuning, without which a page scrolled is sent in
 //! nine times the bytes; one tile column, two costing a scroll a third more
 //! bytes; the loop filter on; row multithreading on as many threads as the
-//! caller gives it, no adaptive quantization.
+//! caller gives it ([`threads`]), no adaptive quantization.
 //!
 //! **What did not change is not looked at.** libvpx is handed the whole
 //! picture, and the 16×16 blocks worth its look (its active map): those
@@ -31,15 +32,28 @@
 //! keyframe looks at everything, as does a frame that refines
 //! ([`Planes::refine`]).
 //!
-//! Tested with its coder ([`super`]), against libavcodec's own VP9 decoder,
-//! which shares nothing with libvpx.
+//! Tested with the daemon's coder of it (`src/vp9.rs`), against
+//! libavcodec's own VP9 decoder, which shares nothing with libvpx, and
+//! through an agent, held byte for byte to libvpx without one.
 
 use std::ffi::{CStr, c_int, c_uint, c_ulong};
 use std::ptr;
 
 use wlshare_vpx_sys as v;
 
-use wlshare_core::h264::{Backend, Format, Planes};
+use crate::h264::{Backend, Format, Planes, encoder_threads};
+
+/// The most threads a stream's encoder gets, of those libx264 would
+/// ([`encoder_threads`]): rows of the picture at a time. Two, since on a
+/// machine of three processors or fewer it is one, a frame taking half again
+/// as long, and the rest of the machine keeps its two; a third costs a
+/// quarter more of the processor for no time off a frame.
+const THREADS: usize = 2;
+
+/// How many threads a stream's libvpx gets on this machine.
+pub fn threads() -> usize {
+    encoder_threads().min(THREADS)
+}
 
 /// libvpx's speed, its fastest at the realtime deadline.
 const SPEED: c_int = 9;

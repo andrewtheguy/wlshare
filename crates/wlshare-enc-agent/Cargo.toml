@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Lends a machine's hardware H.264 encoder to the wlshare daemon on another (experimental)"
+description = "Codes the wlshare daemon's video on another machine, the daemon delegating its encoding (experimental)"
 
-# Experimental. The agent: the end of the H.264 link that has the GPU, a
-# process of its own on the machine that has it. The encoder and the link are
-# `wlshare-core`'s; this is the command line, the key file and the listener.
+# Experimental. The agent: the end of the link that codes the daemon's video,
+# a process of its own on the machine the daemon delegates its encoding to.
+# The encoders and the link are `wlshare-core`'s; this is the command line,
+# the key file and the listener.
 [[bin]]
 name = "wlshare-enc-agent"
 path = "src/main.rs"
@@ -27,22 +28,25 @@ clap = { version = "4", features = ["derive", "env"] }
 [package.metadata.deb]
 name = "wlshare-enc-agent"
 maintainer = "Andrew Chen <hello@andrewtheguy.com>"
-extended-description = """The experimental encoding agent of wlshare: it lends this machine's hardware
-H.264 encoder, through VA-API, to a wlshare daemon on a machine that has none,
-over a fast link the two have between them."""
+extended-description = """The experimental encoding agent of wlshare: a wlshare daemon on another
+machine delegates the encoding of its video to it, over a fast link the two
+have between them. It codes every stream the daemon would have coded, by the
+encoders the daemon would have used: H.264 by this machine's hardware encoder,
+through VA-API, where it has one and the daemon prefers it, else by libx264,
+and VP9 at 4:4:4 by libvpx."""
 section = "net"
 priority = "optional"
-# libva and libva-drm are all the agent links beside the C library, which
-# $auto names from the binary; the build stops if it names anything else
-# (docker/Dockerfile): no software encoder is the agent's. libva's bindings
+# libva and libva-drm, libx264 and libvpx are all the agent links beside the
+# C library, which $auto names from the binary; the build stops if it names
+# anything else (docker/Dockerfile). libva's bindings
 # are written out by hand
 # (wlshare-core's h264/libva.rs) and hold for libva 2.1.0 onward, a floor
 # stated here as in the daemon's package, with docker/merge-depends.sh
 # dropping $auto's lower one.
 depends = "$auto, libva2 (>= 2.1.0), libva-drm2 (>= 2.1.0)"
-# The VA-API drivers the encoder is reached through, Intel's and Mesa's.
-# Recommends, since a machine may have its driver from elsewhere; with none the
-# agent does not start.
+# The VA-API drivers the hardware encoder is reached through, Intel's and
+# Mesa's. Recommends, since a machine may have its driver from elsewhere; with
+# none the agent codes H.264 by libx264.
 recommends = "va-driver-all"
 # Where the unit reads its listening address and its allowlist from; a conffile,
 # so an operator's values survive an upgrade.

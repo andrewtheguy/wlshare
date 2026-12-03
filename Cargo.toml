@@ -1,10 +1,10 @@
 # The daemon, with the RFB protocol it speaks inside it, is the package at the
 # root; beside it the bytes of its private extensions, `wlshare-proto`, which
 # the zDesk gateway depends on too (see docs/architecture.md); what the daemon
-# shares with the encoding agent, `wlshare-core`, the hardware H.264 encoder
-# and the agent's link; the agent, `wlshare-enc-agent`, experimental; and
-# libvpx's bindings, `wlshare-vpx-sys`, for the daemon's VP9 encoder
-# (src/vp9/). The FLAC coding is sound-flac and the Opus coding sound-opus,
+# shares with the encoding agent, `wlshare-core`, the video's encoders and
+# the agent's link; the agent, `wlshare-enc-agent`, experimental; and
+# libvpx's bindings, `wlshare-vpx-sys`, for the VP9 encoder there
+# (wlshare-core's src/vp9.rs). The FLAC coding is sound-flac and the Opus coding sound-opus,
 # each its own repository.
 #
 # All are default members, so a plain `cargo test` and `cargo clippy` on the
@@ -45,8 +45,9 @@ path = "src/main.rs"
 # and writes them with too.
 wlshare-proto = { path = "crates/wlshare-proto" }
 # What the daemon shares with the encoding agent (`wlshare-enc-agent`): the
-# hardware H.264 encoder through libva, and the link to an agent that lends
-# another machine's.
+# video's encoders, H.264 by the hardware through libva and by libx264 and
+# VP9 at 4:4:4 by libvpx, and the link to an agent that codes them on
+# another machine.
 wlshare-core = { path = "crates/wlshare-core" }
 anyhow.workspace = true
 log.workspace = true
@@ -127,15 +128,6 @@ pipewire = { version = "0.10", features = ["v0_3_49"] }
 # builds against FFmpeg 7.1 (trixie) and 8 (Ubuntu 26.04), which removed the
 # avfft.h that 7.1's bindings include.
 ffmpeg-sys-next = { version = "9.0", default-features = false, features = ["avcodec"] }
-# The H.264 encoders the video stream and the tiles' regions are coded by
-# (h264/): libx264 through its own API, which takes a quantizer on every
-# picture where libavcodec's wrapper fixes it at open, linked from the system's
-# libx264. The GPU's, through libva itself, is `wlshare-core`'s.
-x264-sys = "0.2.3"
-# VP9 at 4:4:4 (vp9/), the video of a client that asks for it in that codec:
-# libvpx through its own API, linked from the system's libvpx as libx264 is,
-# its bindings this workspace's own, generated against the headers installed.
-wlshare-vpx-sys = { path = "crates/wlshare-vpx-sys" }
 # The conversion from the framebuffer's pixels to the NV12 the H.264
 # encoders take: pure Rust, AVX2 or NEON chosen at run time.
 yuv = { version = "0.8", features = ["professional_mode"] }

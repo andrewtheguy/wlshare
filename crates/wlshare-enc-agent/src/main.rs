@@ -1,22 +1,25 @@
-//! `wlshare-enc-agent`: lend this machine's hardware H.264 encoder to a
-//! wlshare daemon on a machine that has none. Experimental.
+//! `wlshare-enc-agent`: code a wlshare daemon's video on this machine, for a
+//! daemon on another. Experimental.
 //!
-//! The agent looks for its encoder once, at startup, as a daemon does
-//! ([`vaapi::find`]), and with none does not start: an agent is a GPU, not
-//! another processor to run libx264 on, and it links no software encoder.
-//! A stream the daemon asks for in HEVC at 4:4:4 gets a mock ([`hevc`]), in
-//! the place of the hardware encoder of it that is not written yet: its
-//! frames are records of what it was handed and no stream, and no session
-//! asks for one. Then it listens, for connections
-//! from where it was told its daemon is and nowhere else (`--allow`, which
-//! has no default), and every one that proves the pre-shared key is one
-//! stream ([`serve`]), for one daemon at a time, whose streams share a VA
-//! display. The key is a file, generated on a first start, which the
-//! daemon's `[enc_agent]` table needs a copy of.
+//! A daemon set to an agent codes none of its video itself: every stream is
+//! the agent's, coded by the encoders the daemon has ([`wlshare_core`]) and
+//! chosen as the daemon would choose them. H.264 by the hardware encoder,
+//! which the agent looks for once, at startup, as a daemon does
+//! ([`vaapi::find`]), where it has one and the daemon's `video_encoder`
+//! prefers it, and by libx264 ([`x264`]) where it has none or the daemon
+//! prefers software; VP9 at 4:4:4 by libvpx ([`encoders`]). A stream the daemon
+//! asks for in HEVC at 4:4:4 gets a mock, in the place of the
+//! hardware encoder of it that is not written yet: its frames are records of
+//! what it was handed and no stream, and no session asks for one. Then it
+//! listens, for connections from where it was told its daemon is and nowhere
+//! else (`--allow`, which has no default), and every one that proves the
+//! pre-shared key is one stream ([`serve`]), for one daemon at a time, whose
+//! hardware streams share a VA display. The key is a file, generated on a
+//! first start, which the daemon's `[enc_agent]` table needs a copy of.
 //!
 //! It is for two machines with a fast link of their own between them: a
-//! virtual machine or container with no GPU and the host it runs on, or a
-//! sibling of it there, that has the host's encoder; or a machine wired to a
+//! virtual machine or container and the host it runs on, or a sibling of it
+//! there, that has the host's GPU or processors to spare; or a machine wired to a
 //! LAN and another on it, the LAN faster than gigabit, or gigabit where the
 //! daemon packs its pictures ([`wlshare_core::agent::pack`]), which the
 //! agent reads as it reads any without being told.
@@ -29,21 +32,19 @@
 
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use anyhow::Context as _;
 use clap::Parser;
 use log::info;
-use wlshare_core::agent::{allow::Net, link, serve, shared};
-use wlshare_core::h264::{Backend, vaapi};
-use wlshare_core::hevc;
+use wlshare_core::agent::{allow::Net, encoders, link, serve, shared};
+use wlshare_core::h264::{vaapi, x264};
 
 #[derive(Parser, Debug)]
 #[command(
     name = "wlshare-enc-agent",
     version,
-    about = "Lends this machine's hardware H.264 encoder to a wlshare daemon on another (experimental)",
-    long_about = "Lends this machine's hardware H.264 encoder, through VA-API, to a wlshare daemon on a machine that has none. The daemon names this one in its [enc_agent] table and holds a copy of the key file. For two machines with a fast link of their own: a virtual machine or container and its host, or a sibling there, that has the host's GPU, or two wired machines on a LAN, gigabit or faster, the daemon packing its pictures on their way. --allow says where the daemon is, and a connection from anywhere else is closed unanswered, as is one with another key: name the daemon's own address, since an agent that allows a whole network lets every machine on it try the key. One daemon at a time: while one has a stream open, nobody is let in from any other address. Experimental: the pictures cross the network in the clear, so this is for a trusted LAN, or inside a tunnel."
+    about = "Codes a wlshare daemon's video on this machine, for a daemon on another (experimental)",
+    long_about = "Codes a wlshare daemon's video on this machine, for a daemon on another: every stream the daemon would have coded, by the encoders it would have coded it by. H.264 by this machine's hardware encoder, through VA-API, where it has one and the daemon prefers the hardware, and by libx264 otherwise; VP9 at 4:4:4 by libvpx. The daemon names this one in its [enc_agent] table and holds a copy of the key file. For two machines with a fast link of their own: a virtual machine or container and its host, or a sibling there, or two wired machines on a LAN, gigabit or faster, the daemon packing its pictures on their way. --allow says where the daemon is, and a connection from anywhere else is closed unanswered, as is one with another key: name the daemon's own address, since an agent that allows a whole network lets every machine on it try the key. One daemon at a time: while one has a stream open, nobody is let in from any other address. Experimental: the pictures cross the network in the clear, so this is for a trusted LAN, or inside a tunnel."
 )]
 struct Args {
     /// The address and port to listen on for daemons.
@@ -77,9 +78,21 @@ fn main() -> anyhow::Result<()> {
     .unwrap_or_else(|e| e.exit());
     let key = key(&args.key_file.unwrap_or_else(default_key_file))?;
 
-    let (device, low_power) = vaapi::find(vaapi::moves_its_quantizer).context(
-        "this machine has no hardware H.264 encoder to lend (RUST_LOG=debug says what was tried)",
-    )?;
+    // The hardware where there is some, for a daemon that prefers it; and
+    // with none, libx264 for every H.264 stream, as a daemon on a machine
+    // with none has.
+    let hardware = vaapi::find(vaapi::moves_its_quantizer);
+    if hardware.is_some() {
+        info!(
+            "H.264 by that hardware for a daemon that prefers it and by libx264 at {} for one that does not; VP9 at 4:4:4 by libvpx",
+            x264::PRESET
+        );
+    } else {
+        info!(
+            "no hardware H.264 encoder here (RUST_LOG=debug says what was tried): H.264 by libx264 at {}; VP9 at 4:4:4 by libvpx",
+            x264::PRESET
+        );
+    }
     let places = match &args.shared_memory {
         Some(path) => {
             let region = shared::Region::open(path).context("the shared memory")?;
@@ -103,38 +116,12 @@ fn main() -> anyhow::Result<()> {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    // A display for the daemon the agent is coding for, opened as it takes
-    // its first H.264 stream and closed with its last stream: its streams
-    // share it, as a session's share theirs, and none waits on the driver
-    // being loaded again. A stream in HEVC at 4:4:4 opens none, its
-    // encoder being a mock until the hardware's is written.
     serve::serve(
         listener,
         key.into(),
         args.allow,
         places,
-        Arc::new(move || {
-            let device = device.clone();
-            let display = std::sync::Mutex::new(None::<Arc<vaapi::Display>>);
-            Ok(Arc::new(move |codec, coded| {
-                Ok(match codec {
-                    link::Codec::H264 => {
-                        let display = {
-                            let mut display = display.lock().unwrap_or_else(|e| e.into_inner());
-                            match &*display {
-                                Some(opened) => opened.clone(),
-                                None => display
-                                    .insert(Arc::new(vaapi::Display::open(&device)?))
-                                    .clone(),
-                            }
-                        };
-                        Box::new(vaapi::Stream::open(display, low_power, coded)?)
-                            as Box<dyn Backend>
-                    }
-                    link::Codec::Hevc => Box::new(hevc::Mock::open(coded)?),
-                })
-            }) as Arc<serve::Streams>)
-        }),
+        encoders::encoders(hardware),
     );
     Ok(())
 }

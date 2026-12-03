@@ -95,7 +95,7 @@ mod h264;
 mod rfb;
 mod sim;
 #[allow(dead_code)]
-#[path = "../src/vp9/mod.rs"]
+#[path = "../src/vp9.rs"]
 mod vp9;
 #[allow(dead_code)]
 #[path = "../src/walk.rs"]
@@ -451,7 +451,7 @@ fn main() -> Result<(), Error> {
                         Box::new(coder)
                     }
                 }
-                None => Box::new(vp9::Coder),
+                None => Box::new(vp9::Coder::new(None)),
             };
             encoder = Some(VideoEncoder::new(&mut *coder, w, h)?);
             asked_key = true;

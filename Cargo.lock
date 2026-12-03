@@ -1932,8 +1932,6 @@ dependencies = [
  "wayland-protocols-wlr",
  "wlshare-core",
  "wlshare-proto",
- "wlshare-vpx-sys",
- "x264-sys",
  "xkbcommon",
  "xxhash-rust",
  "yuv",
@@ -1952,6 +1950,8 @@ dependencies = [
  "rand",
  "sha2",
  "socket2",
+ "wlshare-vpx-sys",
+ "x264-sys",
 ]
 
 [[package]]

@@ -52,7 +52,8 @@ pub struct Config {
     pub handshake_timeout_secs: u64,
     /// Which encoder codes the video stream and the tiles picture's moving
     /// regions, named as a browser's `hardwareAcceleration` is:
-    /// [`VideoEncoder::PreferHardware`] by default.
+    /// [`VideoEncoder::PreferHardware`] by default. The same with an
+    /// encoding agent or without: with one, the agent chooses by it.
     #[serde(default)]
     pub video_encoder: VideoEncoder,
     /// Whether a tiles picture that holds its dial marks every region it
@@ -61,12 +62,14 @@ pub struct Config {
     /// rules make a video of. Off by default.
     #[serde(default)]
     pub motion_debug: bool,
-    /// Experimental: another machine's hardware H.264 encoder, through the
-    /// agent it runs (`wlshare-enc-agent`), in place of this host's. Used
-    /// where the table says `enabled = true` ([`Config::agent`]); then it is
-    /// the one H.264 encoder, and a session that needs it while the agent
-    /// is away fails. VP9 at 4:4:4 is this host's libvpx with it or without,
-    /// and H.264 at 4:4:4 in three planes this host's libx264 with it.
+    /// Experimental: the video's encoding delegated to another machine,
+    /// through the agent it runs (`wlshare-enc-agent`), in place of this
+    /// host's. Used where the table says `enabled = true`
+    /// ([`Config::agent`]); then every stream is coded there, H.264, its
+    /// three planes at 4:4:4 and VP9 at 4:4:4 alike, by the encoders this
+    /// host would have used, chosen by `video_encoder`, and a session that
+    /// needs one while the agent is away fails. Not enabled, nothing is
+    /// asked of the agent.
     pub enc_agent: Option<EncAgent>,
     /// The desktop name in ServerInit.
     #[serde(default = "default_name")]
@@ -130,13 +133,14 @@ pub struct Password {
 #[derive(Debug, Default, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum VideoEncoder {
-    /// A hardware encoder: the encoding agent's where `[enc_agent]` is
-    /// enabled, with no fallback; else this host's through VA-API where the
-    /// daemon finds one at startup, and libx264 where it finds none.
+    /// A hardware H.264 encoder through VA-API where the machine that codes
+    /// has one, and libx264 where it has none: this host, found at startup,
+    /// or the encoding agent where `[enc_agent]` is enabled, found at the
+    /// agent's.
     #[default]
     PreferHardware,
-    /// libx264 and libvpx on this host, the hardware not looked for. Not
-    /// with an enabled agent, which codes on its GPU.
+    /// libx264, the hardware not looked for: on this host, or on the
+    /// encoding agent where `[enc_agent]` is enabled.
     PreferSoftware,
 }
 
@@ -210,8 +214,7 @@ impl Config {
 
     /// What the types cannot say: a rate that is a rate, a timeout a handshake
     /// can finish inside, one answer to the question of who may connect, and
-    /// an agent somewhere a connection can be made to, and no agent asked
-    /// to code what is to be software.
+    /// an agent somewhere a connection can be made to.
     fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.max_fps > 0, "max_fps must be at least 1");
         anyhow::ensure!(
@@ -230,10 +233,6 @@ impl Config {
             wlshare_core::agent::client::Agent::check(&agent.address)
                 .context("the [enc_agent] table's address")?;
         }
-        anyhow::ensure!(
-            self.agent().is_none() || self.video_encoder == VideoEncoder::PreferHardware,
-            "video_encoder = \"prefer-software\" with the [enc_agent] table enabled: the agent codes on its GPU; set video_encoder to \"prefer-hardware\" or the agent's enabled to false"
-        );
         Ok(())
     }
 
@@ -420,9 +419,8 @@ mod tests {
     }
 
     /// The hardware is preferred unless the key says software, by the
-    /// names a browser's `hardwareAcceleration` has; software with an agent
-    /// enabled, which codes on its GPU, is refused, and with one set off is
-    /// not.
+    /// names a browser's `hardwareAcceleration` has, with an agent enabled
+    /// or without.
     #[test]
     fn the_video_encoder_prefers_the_hardware_unless_told() {
         let c: Config = toml::from_str("").unwrap();
@@ -432,22 +430,15 @@ mod tests {
         assert_eq!(c.video_encoder, VideoEncoder::PreferSoftware);
         assert!(toml::from_str::<Config>("video_encoder = \"hardware\"").is_err());
         assert!(toml::from_str::<Config>("hardware_h264 = true").is_err());
-        let with = |enabled: bool, encoder: &str| -> Config {
-            toml::from_str(&format!(
-                "video_encoder = \"{encoder}\"\n[enc_agent]\nenabled = {enabled}\naddress = \"gpu.lan:5990\""
-            ))
-            .unwrap()
-        };
-        let why = format!(
-            "{:#}",
-            with(true, "prefer-software").validate().unwrap_err()
-        );
-        assert!(
-            why.contains("prefer-software") && why.contains("[enc_agent]"),
-            "{why}"
-        );
-        with(false, "prefer-software").validate().unwrap();
-        with(true, "prefer-hardware").validate().unwrap();
+        for enabled in [false, true] {
+            for encoder in ["prefer-software", "prefer-hardware"] {
+                let c: Config = toml::from_str(&format!(
+                    "video_encoder = \"{encoder}\"\n[enc_agent]\nenabled = {enabled}\naddress = \"gpu.lan:5990\""
+                ))
+                .unwrap();
+                c.validate().unwrap();
+            }
+        }
     }
 
     #[test]

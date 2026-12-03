@@ -35,16 +35,14 @@ an encoding agent's among them; HEVC would keep it in one stream.
 
 ## A hardware encoder at 4:4:4 on the encoding agent
 
-The agent codes by its machine's hardware alone
-([The encoding agent](architecture.md#the-encoding-agent)), and its link
-has a second codec beside H.264 for a picture at 4:4:4, the picture's
-three planes across the link: HEVC's Main 4:4:4 at eight bits. No encoder
-of it is written. A mock stands in its place (`wlshare-core`'s `hevc.rs`),
-its frames records of what it was handed and no stream, and no session
-opens a stream in it, the wire having no codec for HEVC. A client's VP9 at
-4:4:4 is libvpx on the daemon's own processor, with the agent enabled too,
-and `video_encoder = "prefer-software"` with the agent enabled is refused,
-the agent being for its GPU.
+The agent codes every stream of a daemon set to it, by the encoders the
+daemon has: H.264 by its hardware or libx264, VP9 at 4:4:4 by libvpx
+([The encoding agent](architecture.md#the-encoding-agent)). Its link has a
+codec beside those for a hardware encoder at 4:4:4, the picture's three
+planes across the link: HEVC's Main 4:4:4 at eight bits. No encoder of it
+is written. A mock stands in its place (`wlshare-core`'s `hevc.rs`), its
+frames records of what it was handed and no stream, and no session opens a
+stream in it, the wire having no codec for HEVC.
 
 - **A hardware encoder at 4:4:4 in the mock's place**, HEVC's (above), on
   the same link: it opens where the mock does and takes the picture the
@@ -53,11 +51,36 @@ the agent being for its GPU.
 - **A codec on the wire for it.** A client asks for the video in HEVC at
   4:4:4 as it asks for VP9 by `WLS9`: a codec in `wlshare-proto`, the
   protocol's version with it, and a coder in the daemon that opens the
-  agent's stream, or its own hardware's. The client's choice of codec
+  agent's stream where the daemon is set to one and its own hardware's
+  where not. The client's choice of codec
   stays a choice of codec, with no key of its own. Until then nothing
-  reaches the mock but its tests.
-- **What `prefer-software` beside an enabled agent means** is decided
-  then, against what the agent codes.
+  reaches the mock but its tests. A daemon not set to an agent asks none
+  for it, whether or not its own machine has the encoder.
+
+## Falling back from an agent that is away
+
+A daemon set to an agent codes nothing itself: with the agent away, or
+failing a frame, a session that needs a stream ends, and the next one asks
+the agent again ([The encoding agent](architecture.md#the-encoding-agent)).
+Every encoder the agent codes by is the daemon's too, so the daemon could
+code a stream itself while its agent is away, as it would with no agent.
+
+- **A stream moved to the daemon's own encoder, and back.** Where a stream
+  cannot be opened on the agent, or fails a frame there, the daemon opens
+  it on its own encoder of the codec, chosen by `video_encoder` as at
+  startup, and asks the agent again later. A stream moved either way is a
+  new encoder with no reference behind it, so its next frame is a
+  keyframe, as a stream made again at a new size is: owed at the moment
+  of the move, on the stream the walk was running, so the client's decoder
+  starts again from it; for three planes, of every plane. A frame that
+  failed on the agent is coded again on the daemon's own encoder before
+  the session's frame is sent, and the walk is not told of it as a frame
+  late on the link. What it costs is the daemon's encoders found and tried
+  at startup beside the agent, a hardware encoder's display held or opened
+  when a stream falls back, and the daemon's own processor coding what the
+  agent had spared it. It is a larger change than routing every stream to
+  the agent, chiefly for the keyframe a stream owes wherever it moves, and
+  is not built yet.
 
 ## The encoding agent's rows, uncompressed
 

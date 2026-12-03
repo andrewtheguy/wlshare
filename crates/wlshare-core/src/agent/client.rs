@@ -30,13 +30,14 @@ use std::time::Duration;
 use anyhow::Context as _;
 
 use crate::agent::link::{
-    Codec, FRAME_HEAD, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MAX_SIDE, Mac as _, PROOF, Request,
-    Role, SPAN_HEAD, Span, Timed, hello, keepalive, nonce, open_request, places, proof, read_coded,
-    read_hello, read_opened, read_placed, read_proof, read_seen,
+    Codec, Coding, FRAME_HEAD, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MAX_SIDE, Mac as _, PROOF,
+    Request, Role, SPAN_HEAD, Span, Timed, hello, keepalive, nonce, open_request, places, proof,
+    read_coded, read_hello, read_opened, read_placed, read_proof, read_seen,
 };
 use crate::agent::pack::Packed;
 use crate::agent::shared::{Picture, Region};
 use crate::agent::zerocopy::ZeroCopy;
+use crate::h264::x264::Samples;
 use crate::h264::{Backend, Format, Planes, most_coded};
 
 /// How long a connection to the agent may take to open.
@@ -98,6 +99,10 @@ pub struct Agent {
     /// Whether the rows that cross the connection are copied as they are,
     /// none packed.
     copies: bool,
+    /// Whether the agent codes H.264 by its hardware where it has some, as
+    /// the daemon's `video_encoder` at `prefer-hardware` asks, or on its
+    /// processor.
+    hardware: bool,
     /// The address the name was last found at, every clone's: none until a
     /// stream looks, and none again once a stream could not be opened there.
     found: Arc<Mutex<Option<SocketAddr>>>,
@@ -120,6 +125,7 @@ impl Agent {
             key: key.into(),
             shared: None,
             copies: false,
+            hardware: true,
             found: Arc::default(),
         }
     }
@@ -134,6 +140,20 @@ impl Agent {
     /// Whether the rows that cross the connection are copied as they are.
     pub fn copies(&self) -> bool {
         self.copies
+    }
+
+    /// The agent, asked to code H.264 on its processor, by libx264, even
+    /// where it has a hardware encoder: the daemon's `video_encoder` at
+    /// `prefer-software`.
+    pub fn software(mut self) -> Self {
+        self.hardware = false;
+        self
+    }
+
+    /// Whether the agent is asked to code H.264 by its hardware where it
+    /// has some.
+    pub fn prefers_hardware(&self) -> bool {
+        self.hardware
     }
 
     /// The agent, sharing `region` with this daemon: its streams' pictures
@@ -255,9 +275,24 @@ impl Stream {
     /// A stream in `codec` over a coded picture of `size` on `agent`: both
     /// sides even for H.264 ([`Planes::coded_size`]).
     pub fn open(agent: &Agent, codec: Codec, size: (usize, usize)) -> anyhow::Result<Self> {
+        Self::open_of(agent, codec, Samples::Luma, size)
+    }
+
+    /// [`Self::open`], of pictures whose luma holds `samples`, which the
+    /// agent's libx264 is set for: a plane of H.264 at 4:4:4 in three.
+    pub fn open_of(
+        agent: &Agent,
+        codec: Codec,
+        samples: Samples,
+        size: (usize, usize),
+    ) -> anyhow::Result<Self> {
+        let coding = Coding {
+            hardware: agent.hardware,
+            samples,
+        };
         let opened = agent
             .at()
-            .and_then(|address| Self::open_at(agent, &address, codec, size));
+            .and_then(|address| Self::open_at(agent, &address, codec, coding, size));
         if opened.is_err() {
             agent.forget();
         }
@@ -269,6 +304,7 @@ impl Stream {
         agent: &Agent,
         address: &SocketAddr,
         codec: Codec,
+        coding: Coding,
         (width, height): (usize, usize),
     ) -> anyhow::Result<Self> {
         let format = codec.format();
@@ -300,6 +336,7 @@ impl Stream {
             .map_or(0, |region| region.len() as u64);
         let asked = Request {
             codec,
+            coding,
             size: (width, height),
             shared,
         };
