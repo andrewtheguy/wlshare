@@ -32,7 +32,7 @@ use anyhow::Context as _;
 use crate::agent::link::{
     Codec, Coding, FRAME_HEAD, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MAX_SIDE, Mac as _, PROOF,
     Request, Role, SPAN_HEAD, Span, Timed, hello, keepalive, nonce, open_request, places, proof,
-    read_coded, read_hello, read_opened, read_placed, read_proof, read_seen,
+    read_coded, read_hello, read_opened, read_placed, read_proved, read_seen,
 };
 use crate::agent::pack::Packed;
 use crate::agent::shared::{Picture, Region};
@@ -296,6 +296,33 @@ impl Stream {
         samples: Samples,
         size: (usize, usize),
     ) -> anyhow::Result<Self> {
+        Self::open_coded(agent, codec, samples, size)?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "the encoding agent at {} codes no {codec}, as it said",
+                agent.address
+            )
+        })
+    }
+
+    /// [`Self::open`], or `None` where the agent says it codes no `codec`
+    /// ([`crate::agent::link::Codes`]), the connection closed having asked
+    /// for no stream: an agent away, or failing to open the stream, is an
+    /// error as it is for [`Self::open`].
+    pub fn open_if_coded(
+        agent: &Agent,
+        codec: Codec,
+        size: (usize, usize),
+    ) -> anyhow::Result<Option<Self>> {
+        Self::open_coded(agent, codec, Samples::Luma, size)
+    }
+
+    /// [`Self::open_if_coded`], of pictures whose luma holds `samples`.
+    fn open_coded(
+        agent: &Agent,
+        codec: Codec,
+        samples: Samples,
+        size: (usize, usize),
+    ) -> anyhow::Result<Option<Self>> {
         let coding = Coding {
             hardware: agent.hardware,
             samples,
@@ -310,14 +337,14 @@ impl Stream {
         opened.with_context(|| format!("the encoding agent at {}", agent.address))
     }
 
-    /// [`Self::open`], at the address the agent's name was found at.
+    /// [`Self::open_coded`], at the address the agent's name was found at.
     fn open_at(
         agent: &Agent,
         address: &SocketAddr,
         codec: Codec,
         coding: Coding,
         (width, height): (usize, usize),
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<Option<Self>> {
         let format = codec.format();
         anyhow::ensure!(
             width <= MAX_SIDE && height <= MAX_SIDE,
@@ -333,10 +360,15 @@ impl Stream {
             .write_all(&hello(&ours))
             .context("sending the hello")?;
         let theirs = read_hello(&mut timed)?;
-        let its = read_proof(&mut timed)?;
+        let (its, codes) = read_proved(&mut timed)?;
         proof(&agent.key, Role::Agent, &ours, &theirs)?
             .verify_slice(&its)
             .map_err(|_| anyhow::anyhow!("its key is not this daemon's"))?;
+        if !codes.codes(codec) {
+            // Closed here having asked for nothing, which the agent takes
+            // for no stream.
+            return Ok(None);
+        }
         let proved: [u8; PROOF] = proof(&agent.key, Role::Daemon, &ours, &theirs)?
             .finalize()
             .into_bytes()
@@ -383,7 +415,7 @@ impl Stream {
             }
         };
         let sends = ZeroCopy::new(&link).context("sending zero-copy")?;
-        Ok(Self {
+        Ok(Some(Self {
             link,
             format,
             rows,
@@ -393,7 +425,7 @@ impl Stream {
             sends,
             failed: false,
             within: FRAME_WITHIN,
-        })
+        }))
     }
 }
 

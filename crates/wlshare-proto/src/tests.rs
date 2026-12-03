@@ -4,6 +4,7 @@ use super::*;
 fn the_encodings_are_their_ascii_names() {
     assert_eq!(ENCODING_VIDEO, i32::from_be_bytes(*b"WLSV"));
     assert_eq!(ENCODING_444, i32::from_be_bytes(*b"WLS4"));
+    assert_eq!(ENCODING_HEVC_444, i32::from_be_bytes(*b"WLH4"));
     assert_eq!(ENCODING_HELD, i32::from_be_bytes(*b"WLSD"));
     assert_eq!(ENCODING_LOSSLESS, i32::from_be_bytes(*b"WLSL"));
     assert_eq!(ENCODING_TILES, i32::from_be_bytes(*b"WLST"));
@@ -20,6 +21,7 @@ fn every_encoding_here_is_private() {
     for e in [
         ENCODING_VIDEO,
         ENCODING_444,
+        ENCODING_HEVC_444,
         ENCODING_TILES,
         ENCODING_DENSITY,
         ENCODING_OUTPUTS,

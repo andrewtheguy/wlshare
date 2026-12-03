@@ -23,8 +23,6 @@ mod libva;
 mod syntax;
 #[cfg(target_os = "linux")]
 pub mod vaapi;
-#[cfg(target_os = "macos")]
-pub mod videotoolbox;
 pub mod x264;
 
 /// The frame rate a stream's level is figured at: twice wlshare's default

@@ -4300,6 +4300,10 @@ mod tests {
     }
 
     impl VideoStream for FakeStream {
+        fn codec(&self) -> wlshare_proto::video::Codec {
+            wlshare_proto::video::Codec::H264
+        }
+
         fn read_bgrx(
             &mut self,
             pixels: &[u8],

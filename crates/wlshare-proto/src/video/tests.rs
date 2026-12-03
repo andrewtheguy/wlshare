@@ -1,33 +1,71 @@
 use super::*;
 
 #[test]
-fn a_frame_header_is_the_length() {
-    assert_eq!(frame_header(0x0102_0304), [1, 2, 3, 4]);
-    assert_eq!(
-        parse_frame_header(&frame_header(0x0102_0304)),
-        Ok(0x0102_0304)
-    );
+fn a_frame_header_is_the_codec_and_the_length() {
+    assert_eq!(frame_header(Codec::H264, 0x0102_0304), [0, 1, 2, 3, 4]);
+    assert_eq!(frame_header(Codec::H264Planes, 7), [1, 0, 0, 0, 7]);
+    assert_eq!(frame_header(Codec::Hevc, 7), [2, 0, 0, 0, 7]);
+    for codec in [Codec::H264, Codec::H264Planes, Codec::Hevc] {
+        assert_eq!(
+            parse_frame_header(&frame_header(codec, 0x0102_0304)),
+            Ok((codec, 0x0102_0304))
+        );
+    }
     let over = crate::MAX_BODY as u32 + 1;
     assert_eq!(
-        parse_frame_header(&frame_header(over)),
+        parse_frame_header(&frame_header(Codec::Hevc, over)),
         Err(VideoFrameError::TooLong(over as usize))
+    );
+    assert_eq!(
+        parse_frame_header(&[3, 0, 0, 0, 1]),
+        Err(VideoFrameError::NoCodec(3))
     );
 }
 
 #[test]
-fn the_list_names_the_stream_s_codec() {
-    let (video, full) = (crate::ENCODING_VIDEO, crate::ENCODING_444);
+fn the_list_names_the_picture_and_the_codecs_it_takes() {
+    let (video, full, hevc) = (
+        crate::ENCODING_VIDEO,
+        crate::ENCODING_444,
+        crate::ENCODING_HEVC_444,
+    );
     assert_eq!(full.to_be_bytes(), *b"WLS4");
-    assert_eq!(Codec::listed(&[video, 16]), Some(Codec::H264));
-    assert_eq!(Codec::listed(&[full, 16, video]), Some(Codec::H264Planes));
+    assert_eq!(hevc.to_be_bytes(), *b"WLH4");
+    assert!(crate::private(hevc));
+    assert_eq!(Picture::listed(&[video, 16]), Some(Picture::Yuv420));
+    assert_eq!(
+        Picture::listed(&[full, 16, video]),
+        Some(Picture::Yuv444 { hevc: false })
+    );
+    assert_eq!(
+        Picture::listed(&[hevc, full, 16, video]),
+        Some(Picture::Yuv444 { hevc: true })
+    );
+    // HEVC beside no 4:4:4 says nothing.
+    assert_eq!(Picture::listed(&[video, hevc]), Some(Picture::Yuv420));
     // Beside nothing it asks for nothing, as the tiles' own are.
-    assert_eq!(Codec::listed(&[16, full]), None);
-    assert_eq!(Codec::listed(&[crate::ENCODING_TILES, full]), None);
-    assert_eq!(Codec::H264.encodings(), [video]);
-    assert_eq!(Codec::H264Planes.encodings(), [video, full]);
-    for codec in [Codec::H264, Codec::H264Planes] {
-        assert_eq!(Codec::listed(&codec.encodings()), Some(codec));
+    assert_eq!(Picture::listed(&[16, full, hevc]), None);
+    assert_eq!(Picture::listed(&[crate::ENCODING_TILES, full]), None);
+    assert_eq!(Picture::Yuv420.encodings(), [video]);
+    assert_eq!(Picture::Yuv444 { hevc: false }.encodings(), [video, full]);
+    assert_eq!(
+        Picture::Yuv444 { hevc: true }.encodings(),
+        [video, full, hevc]
+    );
+    let pictures = [
+        Picture::Yuv420,
+        Picture::Yuv444 { hevc: false },
+        Picture::Yuv444 { hevc: true },
+    ];
+    for picture in pictures {
+        assert_eq!(Picture::listed(&picture.encodings()), Some(picture));
     }
+    let takes = |picture: Picture| {
+        [Codec::H264, Codec::H264Planes, Codec::Hevc].map(|codec| picture.takes(codec))
+    };
+    assert_eq!(takes(pictures[0]), [true, false, false]);
+    assert_eq!(takes(pictures[1]), [false, true, false]);
+    assert_eq!(takes(pictures[2]), [false, true, true]);
 }
 
 /// A pixel's samples as the layout's text has them, in floating point: the

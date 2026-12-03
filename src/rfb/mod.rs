@@ -126,7 +126,9 @@ pub type CoderError = Box<dyn std::error::Error + Send + Sync>;
 /// sets ahead of each keyframe's slices, 8-bit 4:2:0 BT.601 at studio swing,
 /// the picture the stream's size rounded up to even sides. H.264's at 4:4:4
 /// (`src/h264/three_planes.rs`), three of H.264's streams with a plane of
-/// the picture each, is the video's where the client asks for 4:4:4.
+/// the picture each, is the video's where the client asks for 4:4:4, unless
+/// the client takes HEVC at 4:4:4 and the daemon's encoding agent codes it,
+/// a Mac's (`crate::h264::FullChroma`).
 /// The video encoding opens a stream of its coder over the whole desktop, the
 /// tiles one for each region that moves, and a failure to open or to code is
 /// its encode's.
@@ -162,6 +164,9 @@ pub trait VideoStream: Send {
         quality: u8,
         out: &mut Vec<u8>,
     ) -> Result<bool, CoderError>;
+    /// What its frames are coded in, which the video encoding's frame says
+    /// ([`wlshare_proto::video::Codec`]): a region of the tiles is H.264's.
+    fn codec(&self) -> wlshare_proto::video::Codec;
     /// The next frame is to code the whole picture again, though no read
     /// changed it: one that refines what the frames before left, where a
     /// coder would otherwise pass over what the reads left alone. Nothing to

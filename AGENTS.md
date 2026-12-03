@@ -8,13 +8,14 @@
   private extensions' bytes), platform-independent and tested elsewhere with
   `cargo test -p wlshare-proto`; `wlshare-core` (what the daemon shares with
   the encoding agent: the video's encoders, H.264 by the hardware through
-  libva and by libx264 (`h264/`), a mock in the place of the hardware HEVC
-  encoder at 4:4:4 that is not written yet (`hevc.rs`, its frames records
-  of what it was handed and no stream, which no session asks for), and
+  libva and by libx264 (`h264/`), HEVC at 4:4:4 in hevc-wasm's shape
+  (`hevc/`, its parameter sets checked against that shape in `shape.rs`),
+  which only a Mac's hardware codes, a mock standing in for it in the tests
+  on Linux (its frames records of what it was handed and no stream), and
   both ends of the agent's link, its bytes built
   and parsed there and nowhere else), Linux, and on a Mac with Apple silicon (arm64 alone, which the crate holds
-  it to) for the agent alone: there its hardware encoder is VideoToolbox's (`h264/videotoolbox/`,
-  its bindings written by hand as libva's are), libva is not built in, the
+  it to) for the agent alone: there its hardware encoder is VideoToolbox's (`videotoolbox/`,
+  H.264 and HEVC at 4:4:4, its bindings written by hand as libva's are), libva is not built in, the
   agent takes its pictures over the network alone (no `--shared-memory`),
   and the daemon's end of the link builds for the agent's tests, sending by
   copying (`agent/copied.rs` in the place of `agent/zerocopy.rs`); and
@@ -44,10 +45,13 @@
   directions, are built and parsed there, never in the daemon or the gateway.
   The wire names a picture, and for the video H.264 at 4:2:0, or the
   picture at 4:4:4 where the client lists `WLS4` beside it (zDesk's *Video
-  4:4:4 (alpha)*), which names no codec: this version's one way of coding
-  it is H.264 in three planes (`src/h264/three_planes.rs`: each plane a
-  stream at 4:2:0 by the encoder the video has). Nothing says how any is
-  coded: the dial is the daemon's
+  4:4:4 (alpha)*), which names no codec: the daemon codes it as HEVC at
+  4:4:4 where the client lists `WLH4` too, saying it decodes hevc-wasm's
+  shape, and the daemon's encoding agent says it codes it, as only one on a
+  Mac does (`FullChroma` in `src/h264/mod.rs`), and as H.264 in three
+  planes otherwise (`src/h264/three_planes.rs`: each plane a stream at
+  4:2:0 by the encoder the video has), each frame saying which. Nothing
+  else says how any is coded: the dial is the daemon's
   (`QUALITY` in `src/rfb/mod.rs`), and its one codec setting is
   `video_encoder` (`prefer-hardware` or `prefer-software`). Encoding is
   all or nothing: with the encoding agent enabled every stream of every
@@ -109,11 +113,13 @@
   none, or failing there with `WLSHARE_REQUIRE_VAAPI` set, as a run on a
   machine that is to have one sets it; the agent's link with libx264 behind
   it on every machine, held byte for byte to it without it, and with the
-  mock behind it at 4:4:4, held to the mock without it; testdesktop2
+  mock behind it at 4:4:4 on Linux, held to the mock without it; testdesktop2
   (`../andrewserver`, the Proxmox host's Intel iGPU passed into it) is where
   VA-API's is run for real. A Mac's VideoToolbox encoder is tested against
   libavcodec through the `ffmpeg` on the path, alone and behind the agent's
-  link, passing with a word where the Mac has no hardware encoder (a
+  link, H.264 and HEVC at 4:4:4 both, HEVC's parameter sets held to
+  hevc-wasm's shape besides, passing with a word where the Mac has no
+  hardware encoder (a
   virtual machine's, a CI runner's), or failing there with
   `WLSHARE_REQUIRE_VIDEOTOOLBOX` set, as a run on a Mac with Apple silicon
   sets it.

@@ -2,9 +2,11 @@
 //! (`wlshare-enc-agent`), each a crate of its own built on this one.
 //!
 //! Today that is the video's encoders: H.264 by the hardware through VA-API
-//! and by libx264 ([`h264`]), and a mock in the place of the hardware HEVC
-//! encoder at 4:4:4 that is to come ([`hevc`]); and the link a daemon on one
-//! machine delegates its encoding over to another ([`agent`]). The daemon codes its streams by them where it is set to no
+//! and by libx264 ([`h264`]); HEVC at 4:4:4 ([`hevc`]), by a Mac's hardware
+//! through VideoToolbox, which codes H.264 there too ([`videotoolbox`]), and
+//! on Linux by nothing, a mock standing in its place in the tests; and the
+//! link a daemon on one machine
+//! delegates its encoding over to another ([`agent`]). The daemon codes its streams by them where it is set to no
 //! agent, and is the link's one end where it is set to one; the agent is the
 //! other end, in front of the same encoders, chosen as the daemon would
 //! choose them. It is here so that the agent's machine needs these libraries
@@ -22,3 +24,5 @@ compile_error!("on a Mac, wlshare-core and the encoding agent build for Apple si
 pub mod agent;
 pub mod h264;
 pub mod hevc;
+#[cfg(target_os = "macos")]
+pub mod videotoolbox;

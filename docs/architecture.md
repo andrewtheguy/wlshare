@@ -24,15 +24,16 @@ wlroots compositor ── Wayland socket ──▶ compositor thread ──▶ F
   documented layout and read back by its parser.
 - `crates/wlshare-core` is what the daemon shares with the encoding agent:
   the video's encoders, H.264 by the GPU through libva itself and by
-  libx264 through its own API (`h264/`), and a mock in the place of the
-  hardware HEVC encoder at 4:4:4, which is not written yet (`hevc.rs`); and
-  both ends of the link a daemon delegates
+  libx264 through its own API (`h264/`), HEVC at 4:4:4 in hevc-wasm's
+  shape (`hevc/`), which only a Mac's hardware codes, a mock standing in
+  for it in the tests on Linux; and both ends of the link a daemon delegates
   its encoding over to another machine (`agent/`,
   [The encoding agent](#the-encoding-agent)). It links the system's libva,
   libva-drm and libx264 and nothing else outside Rust, and nothing
   outside this repository depends on it. It builds on a Mac too, for the
-  agent alone: there its hardware encoder is VideoToolbox's
-  (`h264/videotoolbox/`, its bindings written out by hand as libva's are),
+  agent alone: there its hardware encoder is VideoToolbox's, H.264 and
+  HEVC at 4:4:4 (`videotoolbox/`, its bindings written out by hand as
+  libva's are),
   libva is not built in, and it links libx264 and the system's frameworks
   ([On a Mac](#on-a-mac)).
 - `crates/wlshare-enc-agent` is the encoding agent, experimental: a binary
@@ -398,7 +399,7 @@ not version the extensions is not one it can speak them to.
 
 A private encoding, `WLSV` (`0x574c5356`), for the zDesk gateway: the whole
 desktop as one stream, H.264 at 4:2:0 or the picture at 4:4:4, H.264 in
-three planes, for a client that would rather
+three planes or HEVC at 4:4:4, for a client that would rather
 have a picture that moves than one that is lossless. While the framebuffer is within its video
 ceiling, zDesk lists it for every browser on a target with
 `subtype = "wlshare"` whose picture is the video, and passes each frame to the
@@ -419,19 +420,23 @@ client, though they may happen to work on one.
 A client that lists it gets it instead of a standard pixel encoding, wherever
 in the list it is. One thing beside it in the list says what the stream is to
 be: `WLS4` (`0x574c5334`) asks for the picture at 4:4:4, and without it the
-stream is H.264 at 4:2:0. `WLS4` names no codec: the stream at 4:4:4 is
-this version's one way of coding it, H.264 in three planes
-([below](#as-h264-at-444-in-three-planes)), so that another, a hardware
-encoder's HEVC at 4:4:4 where the host has one and the client decodes it
-([roadmap](roadmap.md#texts-colour-on-the-whole-desktop-stream)), can be
-chosen under the same choice of the client's. How any is
+stream is H.264 at 4:2:0. `WLS4` names no codec: the daemon codes the
+picture at 4:4:4 as H.264 in three planes
+([below](#as-h264-at-444-in-three-planes)), or as HEVC at 4:4:4 where the
+client lists `WLH4` (`0x574c4834`) beside it too, saying it decodes the one
+shape of HEVC hevc-wasm decodes, and the daemon's encoding agent says it
+codes that, as only one on a Mac does
+([below](#as-hevc-at-444-from-a-macs-agent)). Which is the daemon's
+choice, made again as each stream opens, and each frame says which, so the
+client opens the decoder it needs. How any is
 coded is wlshare's, and the gateway has no setting for it. Each pixel update
-is then one rectangle covering the whole framebuffer, whose body is a length
-word and one frame:
+is then one rectangle covering the whole framebuffer, whose body is the
+frame's codec, its length and the frame:
 
 ```text
+u8           the codec: 0 H.264, 1 H.264 in three planes, 2 HEVC at 4:4:4
 u32 length   the frame's bytes
-u8[length]   one H.264 access unit, Annex B, or the three planes'
+u8[length]   one access unit, Annex B, or the three planes'
              access units behind their lengths
 ```
 
@@ -445,8 +450,8 @@ where the startup finds one, libx264 at its `superfast` preset, its motion
 searched over 128 pixels, through its own API otherwise, found once and the
 same for every session.
 `src/rfb/video.rs` is the framebuffer's pixels in and the frame out in the
-rectangle's framing, which is `wlshare-proto`'s `video` module — the length
-word and its ceiling. What a frame holds is fixed:
+rectangle's framing, which is `wlshare-proto`'s `video` module — the
+codec's byte, the length word and its ceiling. What a frame holds is fixed:
 
 - **8-bit 4:2:0, BT.601 at studio swing**, converted from the framebuffer's
   `B, G, R, X` and declared in the stream's VUI, so a decoder converts back
@@ -664,6 +669,61 @@ plane's stream back with a libavcodec decoder of its own and put the pixels
 together by the protocol's text: libx264's on every machine, and the
 hardware's where there is one, testdesktop2's for real.
 
+### As HEVC at 4:4:4, from a Mac's agent
+
+A client that lists `WLH4` beside `WLS4` and the encoding says it decodes
+HEVC at 4:4:4 in the one shape hevc-wasm decodes, the shape a High
+Performance Mac's Screen Sharing sends; zDesk lists it where its page runs
+the gateway's hevc-wasm, or where the browser's own decoder takes HEVC at
+4:4:4, on any browser but Safari (below). A daemon set to an encoding agent
+then asks the agent for a stream of it as the video's stream opens, and the
+agent says, before it is asked, whether it codes it
+([The encoding agent](#the-encoding-agent)): one on a Mac whose
+VideoToolbox codes it does ([On a Mac](#on-a-mac)), and is sent the
+picture at 4:4:4, three whole planes at the desktop's own size, converted
+as BT.601 at studio swing; one that does not is asked for no stream of it,
+and the picture is coded in three planes of H.264 as for a client that
+takes no HEVC. So is it, with no HEVC asked for, where the daemon's
+`video_encoder` is `prefer-software`, a Mac's HEVC being its hardware's
+alone, or where the picture has more luma samples than level 6.2 allows
+(35,651,584), past which hevc-wasm decodes nothing, though no side is past
+the agent's 8192. A daemon set to no agent codes none, whatever the client
+lists: no encoder of it is written for Linux, whose hardware encoders
+found so far code other shapes
+([HEVC at 4:4:4 in hevc-wasm's shape](video-performance.md#hevc-at-444-in-hevc-wasms-shape)).
+The choice is made as each stream opens, at every new size and keyframe a
+stream starts over at, so an agent replaced by another may change it on a
+running session: each frame says its codec, and the first in another is a
+keyframe of it.
+
+It is best effort, a picture for the clients it is known to work on, and
+nothing is added to make it work on more. Safari is out of scope, and every
+browser on an iPhone or an iPad with it, all of them WebKit: its WebCodecs
+decoder takes HEVC at 4:4:4 and hands each picture back at 4:2:0, the colour
+the stream is for lost
+([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)),
+so zDesk lists no `WLH4` for it, and it is sent the three planes of H.264,
+which keep the colour. That stays so until a Safari in general use decodes
+HEVC at 4:4:4 whole
+([HEVC 4:4:4 on Safari](roadmap.md#hevc-444-on-safari)).
+
+Each frame is one access unit, Annex B: Main 4:4:4 at eight bits
+(`general_profile_idc` 4, `chroma_format_idc` 3) of the desktop's size
+exactly, BT.601 at studio swing in its VUI, its VPS, SPS and PPS ahead of
+every IDR, at the quantizer the walk asks, the 1–100 dial on HEVC's QP as
+on H.264's, 40 down to 16. Its shape is hevc-wasm's: one slice a picture,
+coded as a wavefront; I and P pictures, each referring to short-term ones
+alone, none reordered; IDR and trailing pictures alone; and none of the
+tools hevc-wasm refuses — scaling lists, asymmetric motion partitions, PCM,
+strong intra smoothing, sign data hiding, transform skip, weighted
+prediction, transquant bypass, tiles, dependent slices, a list's
+modification, temporal motion vector prediction, or extensions of the SPS
+or PPS. A stream of another shape decodes in libavcodec and is refused in
+the page, so the encoder's tests hold every IDR's parameter sets to it
+(`wlshare-core`'s `hevc/shape.rs`) beside decoding its frames with
+libavcodec, and the daemon's tests hold its choice to an agent that says
+it codes HEVC, by the mock, and to one that does not.
+
 ### Capturing what the encoder is handed
 
 A daemon started with `--capture-frames DIR` writes, for every session, what
@@ -836,24 +896,28 @@ and, over it, the encoder a daemon on its own machine would have had
 for frame at the quantizer each was asked at, and through libx264 byte for
 byte the stream the daemon's own would have made.
 
-- **Every codec, and a mock at 4:4:4.** A client's video at 4:4:4 (`WLS4`,
+- **Every codec, and HEVC at 4:4:4 where it is said.** A client's video
+  at 4:4:4 (`WLS4`,
   [As H.264 at 4:4:4, in three planes](#as-h264-at-444-in-three-planes)) is
   three of the agent's H.264 streams, one a plane, each told whether it is
-  a colour difference's. The link has a codec beside H.264 for a hardware
-  encoder at 4:4:4: HEVC's Main 4:4:4 at eight bits, the profile a Mac's
-  VideoToolbox and NVIDIA's NVENC both code
-  ([HEVC at 4:4:4 in hardware](video-performance.md#hevc-at-444-in-hardware))
-  and Intel's low-power encoder has as `VAProfileHEVCMain444`. The daemon
-  names the codec as it opens a stream, the picture crosses at 4:4:4, three
-  whole planes at the desktop's own size, a rectangle any whole pixels, and
-  each frame is asked at HEVC's quantizer, 0 to 51. That encoder is not
-  written yet. In its place the agent has a mock (`wlshare-core`'s
-  `hevc.rs`), whose frame is a record of what it was handed and no stream:
-  the profile it stands for, what was asked of the frame, how many of the
-  picture's blocks changed, and a digest of its every sample. No session
-  opens a stream in it. It is there so that the link at 4:4:4, its
-  pictures packed, copied and shared, is tested as that encoder will use
-  it ([roadmap](roadmap.md#texts-colour-on-the-whole-desktop-stream)).
+  a colour difference's; or, for a client that takes HEVC at 4:4:4
+  ([As HEVC at 4:4:4, from a Mac's agent](#as-hevc-at-444-from-a-macs-agent)),
+  one stream of HEVC's Main 4:4:4 at eight bits where the agent codes it,
+  which a Mac's VideoToolbox does in the shape hevc-wasm decodes. After
+  its proof of the key, and before the daemon asks for anything, the agent
+  sends a byte of the codecs it codes beyond H.264, HEVC's bit set where it
+  found that encoder at startup; a daemon whose agent codes none of the
+  codec it would ask for closes the connection having asked for no stream,
+  and the agent lets it go, and refuses with a word a request for a codec it
+  said it does not code. For HEVC the picture crosses at 4:4:4, three whole
+  planes at the desktop's own size, a rectangle any whole pixels, and each
+  frame is asked at HEVC's quantizer, 0 to 51. On Linux the tests put a
+  mock behind the link in its place (`wlshare-core`'s `hevc/`), whose frame
+  is a record of what it was handed and no stream: the profile it stands
+  for, what was asked of the frame, how many of the picture's blocks
+  changed, and a digest of its every sample, so that the link at 4:4:4,
+  its pictures packed, copied and shared, and the daemon's choice of it, are
+  tested where no encoder of it is; no agent's binary codes by it.
 
 - **TCP, a connection a stream.** A picture is megabytes and every byte of it
   matters: a hole in a picture is coded as garbage, and a lost access unit
@@ -1150,7 +1214,7 @@ that codes as the agent's binary does, over the connection and through
 shared memory, and hold its frames, byte for byte, to libx264's on the
 daemon's own side of the link, its three planes' with each plane's setting,
 through damage, frames of none, refinements and keyframes, and decode them
-with libavcodec, and the mock of the hardware's HEVC behind it the same, at
+with libavcodec, and the mock standing in for HEVC behind it the same, at
 4:4:4, held to the mock's on the daemon's own side; they hold every stream of a daemon set to an agent to the agent,
 told the daemon's `video_encoder`; the hardware behind an agent both ways,
 where the machine has one.
@@ -1166,8 +1230,8 @@ checks of both; arm64 alone, `wlshare-core` refusing to build for an
 Intel Mac), for a daemon in a Linux guest on it or wired to it: the
 link's bytes are the same, and a
 daemon cannot tell a Mac's agent from a Linux one's. Its hardware encoder
-is VideoToolbox's (`wlshare-core`'s `h264/videotoolbox/`), found at
-startup as VA-API's is, by three frames of noise whose quantizer is to
+is VideoToolbox's (`wlshare-core`'s `videotoolbox/`), H.264's and HEVC's
+at 4:4:4, each found at startup as VA-API's is, by three frames of noise whose quantizer is to
 move their bytes, and its software encoder Homebrew's libx264 at the
 daemon's settings. What differs:
 
@@ -1209,6 +1273,24 @@ daemon's settings. What differs:
   the daemon says is a region is coded by libx264, whatever
   `video_encoder` says, and only the desktop's video, at 4:2:0 or in three
   planes at 4:4:4, by VideoToolbox.
+- **HEVC at 4:4:4 in hevc-wasm's shape.** The same low-latency session
+  with a base quantizer on every frame codes it: Main 4:4:4
+  (`HEVC_Main444_AutoLevel`, a profile the SDK names no constant for), its
+  picture `444v`, biplanar at 4:4:4 with U and V interleaved, written from
+  the daemon's three planes as it is copied into the pool's buffer, the
+  colour as H.264's. The default session is not the shape — scaling lists
+  on, which hevc-wasm refuses, and VideoToolbox refuses the property that
+  would turn them off — and low-latency mode is: one slice coded as a
+  wavefront, I and P pictures, none of the tools it refuses
+  ([measured](video-performance.md#hevc-at-444-in-hevc-wasms-shape)). The
+  agent's trial of it at startup codes three frames of noise at three
+  quantizers, as H.264's, and holds the first IDR's parameter sets to
+  hevc-wasm's shape; a Mac that fails it codes no HEVC, and says so to every
+  daemon, which codes the picture at 4:4:4 in three planes in its place. Its
+  pictures are of any size, odd sides among them, which HEVC's conformance
+  window crops to. Every daemon's HEVC stream of the video is
+  VideoToolbox's, `video_encoder` notwithstanding, there being no encoder
+  of it on the processor.
 - **Over the network alone.** There is no memory shared with a Mac: the
   agent is not given any, and a daemon that asks to share some is told the
   agent takes its pictures over the network. The daemon's end of the link
@@ -1219,8 +1301,9 @@ daemon's settings. What differs:
   `TCP_RXT_CONNDROPTIME` where Linux has `TCP_USER_TIMEOUT`.
 
 Its tests decode VideoToolbox's frames with libavcodec, through the
-`ffmpeg` on the path, and hold the agent's libx264 byte for byte to libx264
-without it; on a Mac with no hardware encoder (a virtual machine) the
+`ffmpeg` on the path, H.264's and HEVC's, each IDR of HEVC's held to
+hevc-wasm's shape besides, and hold the agent's libx264 byte for byte to
+libx264 without it; on a Mac with no hardware encoder (a virtual machine) the
 hardware's pass with a word, or fail with `WLSHARE_REQUIRE_VIDEOTOOLBOX`
 set. Two of the agent's tests of whom it lets in need loopback's 127.0.0.2,
 which a Mac has not, and run on Linux alone.

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "What wlshare's binaries share: the video's encoders (H.264 by VA-API and libx264, a mock of the hardware HEVC encoder at 4:4:4), and the link a daemon delegates its encoding over to another machine"
+description = "What wlshare's binaries share: the video's encoders (H.264 by VA-API, libx264 and VideoToolbox, HEVC at 4:4:4 by VideoToolbox), and the link a daemon delegates its encoding over to another machine"
 
 # The library the daemon and the encoding agent are both built on, and nothing
 # outside this workspace depends on. It links the system's libva and

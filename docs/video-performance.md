@@ -24,7 +24,9 @@ beside the three planes below
 [H.264 at 4:4:4 in three planes](#h264-at-444-in-three-planes). What hardware
 encoders of HEVC at 4:4:4 code, a Mac's and NVIDIA's, and whether each
 machine decodes the other's, is
-[HEVC at 4:4:4 in hardware](#hevc-at-444-in-hardware).
+[HEVC at 4:4:4 in hardware](#hevc-at-444-in-hardware), and whether a
+Mac's codes the one shape hevc-wasm decodes in the page is
+[HEVC at 4:4:4 in hevc-wasm's shape](#hevc-at-444-in-hevc-wasms-shape).
 
 The video, the window, the walk and the mixed of every section here are of
 the clip the samples had until 2026-12-01, explosions on black and about 60% black
@@ -1014,6 +1016,111 @@ these streams: what browsers make of HEVC at
 4:4:4 is the decoders' table of
 [HEVC at 4:4:4 in software](#hevc-at-444-in-software), on other streams.
 Intel's `VAProfileHEVCMain444`, the roadmap's, was not among the machines.
+
+## HEVC at 4:4:4 in hevc-wasm's shape
+
+Measured on 2026-12-03. hevc-wasm decodes HEVC in a page whose browser's
+decoder takes no 4:4:4 (Chrome on a GPU without it, for one), but only the
+one shape of stream a High Performance Mac's Screen Sharing sends: 4:4:4 at
+8 bits, one slice a picture with its rows of coding tree blocks as a
+wavefront, I and P pictures with short-term references, and none of
+scaling lists, weighted prediction, reference list modification, temporal
+motion vector prediction, sign hiding, transform skip or the rest it
+refuses by name. The question was whether a Mac's hardware encoder, reached
+through VideoToolbox's API as an encoding agent would reach it, codes that
+shape. It does, in low-latency mode
+(`kVTVideoEncoderSpecification_EnableLowLatencyRateControl`), the mode the
+agent's H.264 encoder already opens for its quantizer on every frame
+([The encoding agent](architecture.md#the-encoding-agent)), and it does not
+otherwise: the session's default, the stream of
+[HEVC at 4:4:4 in hardware](#hevc-at-444-in-hardware), has scaling lists,
+which hevc-wasm refuses at the first unit. In that mode every stream tried,
+eight desktop samples at four quantizers and five other sizes, decodes in
+hevc-wasm's native harness to libavcodec's frames byte for byte, and a
+sample of them the same in its WebAssembly module in Chrome. What it costs
+and what picture it gives for its bytes is not measured.
+
+**How.** The M2 Max of the section above, macOS 27.2.1, VideoToolbox's
+own API from Swift, hardware required, `HEVC_Main444_AutoLevel`, real time,
+no frame reordering, from the biplanar 4:4:4 buffer at full range.
+hevc-wasm at `c978315`, six commits past its release 0.0.18, its
+native harness `hevc-bench`, the decoder crate the WebAssembly module is
+built from, on four threads; libavcodec FFmpeg 9.0.2's. A stream passes
+when `hevc-bench` decodes all of it and each picture's MD5 is
+libavcodec's. The samples are eight of `frame-samples`
+(terminal at 1280x800 and 1920x1080, browser, drag, video and uncover at
+1920x1080, browser at 2880x1800@2, drag at 3840x2160@2), converted to
+full-range BT.709 4:4:4, each at quantizers 18, 30, 42 and 51 handed in on
+every frame (`kVTEncodeFrameOptionKey_BaseFrameQP`, which the session says
+it takes) with an IDR asked at frames 0 and 60; and the browser's first 30
+frames scaled to 1366x768, 1281x721, 640x360, 130x66 and 5120x2880, sizes
+the coding tree blocks do not divide and one above 4K, at quantizer 30. The
+probes, the run and the streams at quantizer 30 are the artifacts'
+`bench/hevc-wasm-shape-20261203/`.
+
+**The shape, by setting.** testsrc2 at 1920x1080, 30 frames:
+
+| | Scaling lists | Weighted prediction | List modification | hevc-wasm |
+|---|---|---|---|---|
+| The session's default | on | on | present | refused, scaling lists |
+| `QuantizationScalingMatrixPreset` 0 | the session refuses the setting | | | refused |
+| Low-latency mode | off | off | absent | decodes, libavcodec's frames |
+| Low-latency mode, a quantizer on every frame | off | off | absent | decodes, libavcodec's frames |
+| Screen Sharing's, captured 2026-10-12 | off | off | absent | decodes |
+
+The encoder's session lists `QuantizationScalingMatrixPreset` and
+`EnableWeightedPrediction` among its properties, neither in the SDK's
+headers; it refuses the first (`kVTPropertyNotSupportedErr`), and the
+second, off already, leaves the default session's stream as it was. In
+low-latency mode the stream's every other field hevc-wasm reads is
+Screen Sharing's: Main 4:4:4 (`general_profile_idc` 4), 32x32 coding tree
+blocks, the wavefront with an entry point a row, one slice a picture,
+temporal motion vector prediction enabled in the SPS and off in every
+slice, no AMP, sign hiding or transform skip, full range flagged.
+
+NVIDIA's streams of the section above, at 8 bits on the T4 and the L4
+(`hevc_nvenc -preset p4 -tune ull -bf 0`), are not the shape: hevc-wasm
+refuses each at its first unit for asymmetric motion partitions, and they
+have transform skip on and no wavefront besides, their coding tree blocks
+32x32 in one slice. NVENC was not tried at other settings.
+
+**The samples.** Every stream decodes, every picture libavcodec's:
+
+| Sample | Pictures | Bytes at 18 | at 30 | at 42 | at 51 |
+|---|---|---|---|---|---|
+| terminal-1280x800 | 120 | 482,509 | 295,955 | 127,876 | 31,013 |
+| terminal-1920x1080 | 120 | 620,251 | 387,136 | 166,956 | 41,222 |
+| browser-1920x1080 | 120 | 5,887,430 | 3,572,979 | 1,517,499 | 439,300 |
+| drag-1920x1080 | 120 | 269,486 | 166,412 | 94,959 | 48,963 |
+| video-1920x1080 | 120 | 19,706,003 | 3,709,682 | 625,944 | 194,244 |
+| uncover-1920x1080 | 48 | 388,120 | 242,325 | 116,773 | 38,362 |
+| browser-2880x1800@2 | 120 | 17,802,519 | 9,579,673 | 3,901,873 | 1,747,217 |
+| drag-3840x2160@2 | 120 | 594,506 | 365,426 | 199,170 | 123,619 |
+
+The browser's 30 frames at 1366x768, 1281x721, 640x360, 130x66 and
+5120x2880 decode the same, cropped to their size by the stream's
+conformance window. The bytes are a stream's at a fixed quantizer and are
+not set against anything here: the samples' other streams in this document
+are at the dial's quantizers, not these.
+
+**In Chrome.** The WebAssembly module itself, built from the same commit
+(`./build.sh`), in Chrome 158 on the same Mac with a fresh profile, the
+page cross-origin isolated: the module in a decode worker with a pool of
+four threads, as zDesk's page runs it, a unit at a time, each picture's
+SHA-256 (`crypto.subtle`) held to that of libavcodec's frame. A sample of
+the streams above, every sample's at quantizer 30 (terminal, browser,
+video, uncover and drag at 1920x1080, browser at 2880x1800@2, drag at
+3840x2160@2) and the browser at 1281x721 and 5120x2880, decodes to
+libavcodec's frames, every picture; the default session's stream is
+refused for its scaling lists, as natively. The page's times a picture
+are not given: the machine was not idle. The page and its run are the
+artifacts' `bench/hevc-wasm-shape-20261203/browser/`.
+
+**What it leaves.** The encoder's time a frame at each size, the bytes and
+the picture against H.264 in three planes and the tiles at the dial's
+quantizers, the module's time a picture in a browser on an idle machine,
+the streams outside the sample in the browser, a browser other than
+Chrome, and a Mac other than the M2 Max or a macOS other than 27.2.1.
 
 ## The processor ahead of the bytes
 

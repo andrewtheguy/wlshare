@@ -19,6 +19,7 @@ pub type CFArrayRef = *const c_void;
 pub type CFDictionaryRef = *const c_void;
 pub type CFMutableDictionaryRef = *mut c_void;
 pub type CFNumberType = CFIndex;
+pub type CFStringEncoding = u32;
 
 pub type CVReturn = i32;
 pub type CVPixelBufferRef = *mut c_void;
@@ -58,8 +59,16 @@ pub const kCFNumberSInt32Type: CFNumberType = 3;
 /// `kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange`, `'420v'`: NV12 at
 /// studio swing.
 pub const kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange: OSType = u32::from_be_bytes(*b"420v");
+/// `kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange`, `'444v'`: a luma
+/// plane and a plane of U and V by turns, both the picture's size, at
+/// studio swing.
+pub const kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange: OSType = u32::from_be_bytes(*b"444v");
 /// `kCMVideoCodecType_H264`, `'avc1'`.
 pub const kCMVideoCodecType_H264: CMVideoCodecType = u32::from_be_bytes(*b"avc1");
+/// `kCMVideoCodecType_HEVC`, `'hvc1'`.
+pub const kCMVideoCodecType_HEVC: CMVideoCodecType = u32::from_be_bytes(*b"hvc1");
+/// `kCFStringEncodingUTF8`.
+pub const kCFStringEncodingUTF8: CFStringEncoding = 0x0800_0100;
 /// `kCVAttachmentMode_ShouldPropagate`.
 pub const kCVAttachmentMode_ShouldPropagate: u32 = 1;
 /// `kVTEncodeInfo_FrameDropped`.
@@ -91,6 +100,11 @@ unsafe extern "C" {
         value: *const c_void,
     ) -> CFNumberRef;
     pub fn CFBooleanGetValue(boolean: CFBooleanRef) -> Boolean;
+    pub fn CFStringCreateWithCString(
+        allocator: CFAllocatorRef,
+        string: *const std::ffi::c_char,
+        encoding: CFStringEncoding,
+    ) -> CFStringRef;
     pub fn CFArrayGetCount(array: CFArrayRef) -> CFIndex;
     pub fn CFArrayGetValueAtIndex(array: CFArrayRef, index: CFIndex) -> *const c_void;
 }
@@ -152,6 +166,14 @@ unsafe extern "C" {
         destination: *mut c_void,
     ) -> OSStatus;
     pub fn CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+        description: CMFormatDescriptionRef,
+        index: usize,
+        set: *mut *const u8,
+        size: *mut usize,
+        count: *mut usize,
+        nal_header_length: *mut i32,
+    ) -> OSStatus;
+    pub fn CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
         description: CMFormatDescriptionRef,
         index: usize,
         set: *mut *const u8,
