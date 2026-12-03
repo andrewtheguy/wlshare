@@ -93,6 +93,19 @@
   to the mock without it; testdesktop2
   (`../andrewserver`, the Proxmox host's Intel iGPU passed into it) is where
   the hardware's is run for real.
+- Of all the daemon's pictures, the video at H.264 4:2:0 (`WLSV` with
+  neither `WLS9` nor `WLS4`, zDesk's *Video*) is the base: the one meant to
+  work on every browser, desktop and mobile alike (Safari on an iPhone or an
+  iPad among them), and the one whose working there comes first. A browser
+  whose decoder takes no H.264 is an edge case not accommodated: nothing is
+  added or kept for one. Every other picture, the lossless ones included,
+  is not the base: the lossy ones — VP9 at 4:4:4 (`WLS9`), H.264 at 4:4:4
+  in three planes (`WLS4`) and the progressive tiles (`WLST` on a walked
+  list) — are not promised on a mobile client, Safari on iOS among them:
+  one may work there, but a change to it is not held back for one, and one
+  that fails there is greyed or left as it is, not fixed at the base's
+  expense; and the lossless ones are not meant for a mobile client, though
+  they may happen to work on one.
 - The lossless pictures — the lossless tiles (`WLSL`: every changed tile
   exact, planar where the desktop is still and the median predictor's
   residuals where it moves, no H.264 stream; zDesk's *Fully lossless
@@ -101,11 +114,10 @@
   H.264 regions where it moves, coded as the video is: by the encoding
   agent where one is configured, else the hardware through VA-API, else
   libx264; "settle" alone is the step of a still tile's WebP) — are not
-  meant for a mobile client or
-  a page zDesk flags as tight on memory (`tight_memory`: an iPhone, an iPad,
-  or a browser that reports 4 GB or less). Nothing in them accommodates one,
-  not its decoder's speed, its memory, its screen or its link, and a change to
-  them weighs none of those.
+  meant for a mobile client or a page zDesk flags as tight on memory
+  (`tight_memory`: an iPhone, an iPad, or a browser that reports 4 GB or
+  less), though they may happen to work on one. A change to them does not
+  weigh such a client's decoder speed, its memory, its screen or its link.
 - A feature the mainstream Wayland protocols give no easy way to is built on
   sway's IPC (`src/sway.rs`, `docs/sway.md`), since every sway command can be
   sent at run time, and is absent on other compositors, the client told so.
