@@ -35,7 +35,6 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::Context as _;
 use log::info;
 
 use super::{Backend, FPS, Format, Planes};
@@ -175,6 +174,10 @@ fn ok(status: i32, what: &str) -> anyhow::Result<()> {
     anyhow::ensure!(status == noErr, "VideoToolbox: {what} ({status})");
     Ok(())
 }
+
+/// How many times a frame that is to be an IDR is coded before it is given
+/// up as none made, where VideoToolbox declines to force one.
+const IDR_TRIES: usize = 3;
 
 /// What the session's output callback was handed for the frame waited on.
 #[derive(Default)]
@@ -320,13 +323,20 @@ impl Stream {
             // A session opens at sizes its encoder refuses on the first frame
             // (past 4096x2160 on an M2 Max), so one frame is coded now and
             // thrown away, the size refused here rather than mid-session; the
-            // first frame asked for is an IDR all the same.
+            // first frame asked for is an IDR all the same. A frame not made
+            // proves nothing, and is refused as one that fails.
             let blank = Planes::new(Format::Nv12, u16::try_from(width)?, u16::try_from(height)?);
-            stream
-                .code(&blank, true, 26, &mut Vec::new())
-                .with_context(|| {
-                    format!("VideoToolbox's hardware encoder codes no {width}x{height} picture")
-                })?;
+            let made = stream.code(&blank, true, 26, &mut Vec::new());
+            let refused = |why: String| {
+                anyhow::anyhow!(
+                    "VideoToolbox's hardware encoder codes no {width}x{height} picture: {why}"
+                )
+            };
+            match made {
+                Ok(true) => {}
+                Ok(false) => return Err(refused("it made no frame of it".into())),
+                Err(e) => return Err(refused(format!("{e:#}"))),
+            }
             stream.idr_owed = true;
             Ok(stream)
         }
@@ -518,31 +528,29 @@ impl Backend for Stream {
         // this frame or not: a frame failed or not made leaves it owed, and
         // so does a P frame made where VideoToolbox declined to force one,
         // which is not sent, the client not to be handed a frame it may have
-        // no reference for.
+        // no reference for. A declined IDR is asked for again at once, a few
+        // times: the daemon sends no frame again until the desktop changes,
+        // and a still one would be left blank.
         let keyframe = keyframe || self.idr_owed;
         let start = out.len();
-        let made = self.code(planes, keyframe, qp, out);
-        match made {
-            Ok(true) if keyframe => {
-                if super::nal_types(&out[start..]).contains(&5) {
+        for _ in 0..if keyframe { IDR_TRIES } else { 1 } {
+            match self.code(planes, keyframe, qp, out) {
+                Err(e) => {
+                    self.idr_owed = true;
+                    return Err(e);
+                }
+                Ok(made) if !keyframe => return Ok(made),
+                Ok(true) if super::nal_types(&out[start..]).contains(&5) => {
                     self.idr_owed = false;
-                    Ok(true)
-                } else {
+                    return Ok(true);
+                }
+                Ok(_) => {
                     out.truncate(start);
                     self.idr_owed = true;
-                    Ok(false)
                 }
             }
-            Ok(true) => Ok(true),
-            Ok(false) => {
-                self.idr_owed |= keyframe;
-                Ok(false)
-            }
-            Err(e) => {
-                self.idr_owed = true;
-                Err(e)
-            }
         }
+        Ok(false)
     }
 }
 
