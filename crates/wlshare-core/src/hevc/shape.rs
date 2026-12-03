@@ -450,17 +450,28 @@ mod tests {
     }
 
     /// The SPS is read through its VUI to its extension flag, which hevc-wasm
-    /// refuses set: each SPS it decodes, its last flag set, is refused for it.
+    /// refuses set: each SPS it decodes, its extension flag set, is refused
+    /// for it. The flag is found by the RBSP's own end, not by the reading
+    /// under test: it is the SPS's last syntax element where it is clear, so
+    /// the bit before the trailing bits' stop bit, the RBSP's last one.
     #[test]
     fn an_sps_with_an_extension_is_refused() {
         for (name, sps, _) in DECODED {
             let mut read = Bits::of(&unit(&[sps])[4..]).unwrap();
+            let bytes = read.bytes.clone();
+            let last = bytes.iter().rposition(|&byte| byte != 0).unwrap();
+            let stop = last * 8 + 7 - bytes[last].trailing_zeros() as usize;
+            let flag = stop - 1;
+            assert_eq!(bytes[flag / 8] >> (7 - flag % 8) & 1, 0, "{name}: clear");
             assert_eq!(check_sps(&mut read), Ok(()), "{name}");
-            let flag = read.at - 1;
-            let mut bytes = read.bytes;
-            bytes[flag / 8] |= 0x80 >> (flag % 8);
+            assert_eq!(read.at, stop, "{name}: read as far as the flag");
+            let mut extended = bytes;
+            extended[flag / 8] |= 0x80 >> (flag % 8);
             assert_eq!(
-                check_sps(&mut Bits { bytes, at: 0 }),
+                check_sps(&mut Bits {
+                    bytes: extended,
+                    at: 0
+                }),
                 Err("the stream uses an SPS extension".into()),
                 "{name}"
             );
