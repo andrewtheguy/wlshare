@@ -19,34 +19,68 @@ H.264 encoder a machine already has, or libx264
 an encoding agent's among them; HEVC would keep it in one stream. `WLS4`
 names no codec, so that HEVC can be chosen under it.
 
-- **HEVC 4:4:4.** `VAProfileHEVCMain444` on Intel's low-power encoder, from
-  Ice Lake: a second set of the headers and parameter buffers the daemon
-  hands libva for H.264, not a second design. NVIDIA has no VA-API encoder
-  and would be a backend of its own over NVENC, which codes it on a T4 and
-  an L4, as a Mac's VideoToolbox does, each decoding the others' at
-  1920x1080 and 3840x2160, the sizes tried
-  ([HEVC at 4:4:4 in hardware](video-performance.md#hevc-at-444-in-hardware));
-  AMD has no 4:4:4 encoder at all. In software it is not an option: libx265
-  costs nine times the progressive tiles' processor
-  ([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)).
-  The encoder is `wlshare-core`'s, as every encoder is, so it is the
-  daemon's own and an encoding agent's alike
-  ([The encoding agent](architecture.md#the-encoding-agent)): on the agent's
-  link it takes the place of the mock that stands for it today
-  (`wlshare-core`'s `hevc.rs`), the codec beside H.264's the link already
-  has, its picture three whole planes, named as the stream opens.
+- **HEVC 4:4:4 on a Mac's encoding agent.** A Mac's hardware encoder,
+  through VideoToolbox in the low-latency mode the agent's H.264 encoder
+  already opens there, with a quantizer on every frame, codes HEVC at 4:4:4
+  in the one shape hevc-wasm decodes, the shape a High Performance Mac's
+  Screen Sharing sends: every desktop sample tried decodes in it to
+  libavcodec's frames
+  ([HEVC at 4:4:4 in hevc-wasm's shape](video-performance.md#hevc-at-444-in-hevc-wasms-shape)).
+  So a browser whose own decoder takes no HEVC at 4:4:4 or loses its
+  colour (Chrome on Windows; Safari's WebCodecs, a 4:2:0 picture until
+  WebKit's fix of 2026-11-20 ships,
+  [the browsers](video-performance.md#hevc-at-444-in-software)) decodes it
+  all the same where its zDesk gateway serves hevc-wasm.
+  The daemon runs on Linux alone, so this is a session's whose daemon is
+  set to an agent on a Mac ([The encoding agent](architecture.md#the-encoding-agent)),
+  and no other's. The encoder is `wlshare-core`'s VideoToolbox backend,
+  beside its H.264 (`h264/videotoolbox/`), built for a Mac alone: on the
+  agent's link it takes the place there of the mock that stands for it
+  today (`wlshare-core`'s `hevc.rs`), the codec beside H.264's the link
+  already has, its picture three whole planes, named as the stream opens.
+  The agent says as the link opens whether it codes HEVC, which only a
+  Mac's does. Its stream is tested against libavcodec as every encoder's
+  is, and its parameter sets and slice headers held to hevc-wasm's shape
+  besides, since a stream of another shape decodes in libavcodec and is
+  refused in the page.
 - **Chosen, with the three planes to fall back on.** A client keeps asking
   for the picture at 4:4:4 by `WLS4`, with no codec of its own to choose;
-  beside it, it says whether its decoder takes HEVC at 4:4:4, which a
-  browser does only where its machine's decoder does. The daemon codes the
-  picture as HEVC where the encoder that codes its streams, its own or its
-  agent's, has the hardware for it and the client said so, and as H.264 in
-  three planes otherwise, every client that decodes H.264 being sent one or
-  the other. The frame says which, so the page opens the decoder it needs,
-  and a stream that changes codec starts over at a keyframe. What it costs
-  is a pseudo-encoding and the frame's word in `wlshare-proto`, the
-  protocol's version with them, and zDesk's page decoding both behind the
-  one choice.
+  beside it, it says whether it decodes HEVC at 4:4:4 in hevc-wasm's shape,
+  which zDesk's page does where its gateway serves hevc-wasm or the
+  browser's own decoder takes HEVC at 4:4:4 and keeps its colour. The
+  daemon codes the picture as HEVC where its agent is a Mac's and the
+  client said so, and as H.264 in three planes otherwise, every client that
+  decodes H.264 being sent one or the other. The frame says which, so the
+  page opens the decoder it needs, and a stream that changes codec starts
+  over at a keyframe. What it costs is a pseudo-encoding and the frame's
+  word in `wlshare-proto`, the protocol's version with them, and zDesk's
+  page decoding both behind the one choice.
+
+### Under consideration
+
+#### HEVC 4:4:4 on Linux and a Mac alike
+
+HEVC at 4:4:4 from whatever hardware encoder codes a session's streams, the
+daemon's own on Linux or its agent's, Linux's or a Mac's.
+`VAProfileHEVCMain444` on Intel's low-power encoder, from Ice Lake: a
+second set of the headers and parameter buffers the daemon hands libva for
+H.264, not a second design. NVIDIA has no VA-API encoder and would be a
+backend of its own over NVENC, which codes it on a T4 and an L4, as a Mac's
+VideoToolbox does, each decoding the others' at 1920x1080 and 3840x2160,
+the sizes tried
+([HEVC at 4:4:4 in hardware](video-performance.md#hevc-at-444-in-hardware));
+AMD has no 4:4:4 encoder at all. In software it is not an option: libx265
+costs nine times the progressive tiles' processor
+([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)).
+What holds it back is the decoder: NVENC's streams, as they were made, are
+not hevc-wasm's shape, refused for their asymmetric motion partitions, with
+transform skip on and no wavefront besides
+([HEVC at 4:4:4 in hevc-wasm's shape](video-performance.md#hevc-at-444-in-hevc-wasms-shape)),
+and Intel's was not tried. A stream hevc-wasm refuses reaches only a
+browser whose own decoder takes HEVC at 4:4:4, a client's second word
+beside the Mac's, and two encoders more for it. It is taken up if a Linux
+host's hardware is found to code hevc-wasm's shape, or hevc-wasm comes to
+take another.
 
 ## Falling back from an agent that is away
 

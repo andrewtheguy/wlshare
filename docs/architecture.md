@@ -421,8 +421,8 @@ in the list it is. One thing beside it in the list says what the stream is to
 be: `WLS4` (`0x574c5334`) asks for the picture at 4:4:4, and without it the
 stream is H.264 at 4:2:0. `WLS4` names no codec: the stream at 4:4:4 is
 this version's one way of coding it, H.264 in three planes
-([below](#as-h264-at-444-in-three-planes)), so that another, a hardware
-encoder's HEVC at 4:4:4 where the host has one and the client decodes it
+([below](#as-h264-at-444-in-three-planes)), so that another, HEVC at 4:4:4
+from an encoding agent on a Mac where the client decodes it
 ([roadmap](roadmap.md#texts-colour-on-the-whole-desktop-stream)), can be
 chosen under the same choice of the client's. How any is
 coded is wlshare's, and the gateway has no setting for it. Each pixel update
@@ -840,20 +840,20 @@ byte the stream the daemon's own would have made.
   [As H.264 at 4:4:4, in three planes](#as-h264-at-444-in-three-planes)) is
   three of the agent's H.264 streams, one a plane, each told whether it is
   a colour difference's. The link has a codec beside H.264 for a hardware
-  encoder at 4:4:4: HEVC's Main 4:4:4 at eight bits, the profile a Mac's
-  VideoToolbox and NVIDIA's NVENC both code
-  ([HEVC at 4:4:4 in hardware](video-performance.md#hevc-at-444-in-hardware))
-  and Intel's low-power encoder has as `VAProfileHEVCMain444`. The daemon
-  names the codec as it opens a stream, the picture crosses at 4:4:4, three
-  whole planes at the desktop's own size, a rectangle any whole pixels, and
-  each frame is asked at HEVC's quantizer, 0 to 51. That encoder is not
-  written yet. In its place the agent has a mock (`wlshare-core`'s
-  `hevc.rs`), whose frame is a record of what it was handed and no stream:
-  the profile it stands for, what was asked of the frame, how many of the
-  picture's blocks changed, and a digest of its every sample. No session
-  opens a stream in it. It is there so that the link at 4:4:4, its
-  pictures packed, copied and shared, is tested as that encoder will use
-  it ([roadmap](roadmap.md#texts-colour-on-the-whole-desktop-stream)).
+  encoder at 4:4:4: HEVC's Main 4:4:4 at eight bits, which a Mac's
+  VideoToolbox codes in the shape hevc-wasm decodes in the page
+  ([HEVC at 4:4:4 in hevc-wasm's shape](video-performance.md#hevc-at-444-in-hevc-wasms-shape)).
+  The daemon names the codec as it opens a stream, the picture crosses at
+  4:4:4, three whole planes at the desktop's own size, a rectangle any
+  whole pixels, and each frame is asked at HEVC's quantizer, 0 to 51.
+  That encoder, a Mac's alone, is not written yet. In its place the agent
+  has a mock (`wlshare-core`'s `hevc.rs`), whose frame is a record of
+  what it was handed and no stream: the profile it stands for, what was
+  asked of the frame, how many of the picture's blocks changed, and a
+  digest of its every sample. No session opens a stream in it. It is there
+  so that the link at 4:4:4, its pictures packed, copied and shared, is
+  tested as that encoder will use it
+  ([roadmap](roadmap.md#texts-colour-on-the-whole-desktop-stream)).
 
 - **TCP, a connection a stream.** A picture is megabytes and every byte of it
   matters: a hole in a picture is coded as garbage, and a lost access unit
