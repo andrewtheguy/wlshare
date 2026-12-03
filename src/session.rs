@@ -393,6 +393,12 @@ pub async fn run(
         result = session.pump(reader, writer) => result,
         ended = superseded(&mut seats, id, beside) => Err(ended?),
     };
+    // Its encoders first, which may hold an encoding agent's places in the
+    // memory the two share, three for a stream in three planes: a session
+    // taking this one's place opens its own while the threads below are
+    // joined, and finds them free.
+    session.video = None;
+    session.tiles = None;
     // However the session ended — the client left, an error, or a takeover
     // cancelling the loop mid-write — the capture it may still hold is closed
     // here rather than by dropping `session`: closing joins PipeWire's thread,

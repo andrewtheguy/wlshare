@@ -34,7 +34,9 @@ filling the screen is the whole picture every frame. At 1920×1080 that is
 times that, 3 Gbit/s; packed, about half of it at 1920×1080 and under
 two fifths at 3840×2160 where it packs as the video measured did. A link
 that cannot carry it has the frame rate fall, and a frame that takes five
-seconds ends the session.
+seconds ends the session. In H.264 at 4:4:4 (zDesk's *H.264 4:4:4
+(alpha)*) a frame is three, one for each of the picture's planes, coded one
+after another and each given its own five seconds.
 
 It is not for Wi-Fi, a link between sites, or the internet. The pictures
 cross the link in the clear, packed or not: the key the two machines share
@@ -393,8 +395,10 @@ had. A resized
 desktop's stream takes the place its old one lets go. So give it room for
 the streams that are open at once: 64 MiB holds twenty 1920×1080
 pictures or five 3840×2160 ones, plenty for a session or two. A session in
-H.264 at 4:4:4 (zDesk's *H.264 4:4:4 (alpha)*) has three pictures for its
-video, one a plane, so a 3840×2160 desktop's takes 37 MB of it.
+H.264 at 4:4:4 has three pictures for its video, one a plane, so a
+3840×2160 desktop's takes 37 MB of it, and two such displays side by side
+(zDesk's second display asks for the codec the first has) take 75 MB, more
+than 64 MiB holds: give that 128 MiB.
 
 1. **On the host, the file.** It has to be readable and writable by the
    agent's account and no other, and to stay the same file while the agent
