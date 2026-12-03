@@ -106,7 +106,12 @@ The watch races the whole session, not the gaps in it. A session runs its
 message loop against the takeover in one `select!`, so a client that has stopped
 reading its socket is cut off in the middle of the write that is blocking on it,
 rather than holding its capture and its task open for as long as it refuses to
-read. Client ids only ever go up, which is what lets a session decide by
+read. A frame it is encoding is not cut off: the encode blocks its worker, and
+the session ends once it returns. Its encoders go first then, before its
+PipeWire threads are joined, so an encoding agent's places in shared memory
+are free again as soon as can be. Until then the new session's streams are
+placed beside the old ones; a handoff that waited for them was judged not
+worth its code, since a refusal costs one connect. Client ids only ever go up, which is what lets a session decide by
 comparison instead of by acknowledgement: an active id above its own is a
 connection that joined after it, whether or not it ever saw itself there. That
 is the answer to the other end of the race — two connections whose joins are

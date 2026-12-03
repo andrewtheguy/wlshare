@@ -398,7 +398,10 @@ pictures or five 3840×2160 ones, plenty for a session or two. A session in
 H.264 at 4:4:4 has three pictures for its video, one a plane, so a
 3840×2160 desktop's takes 37 MB of it, and two such displays side by side
 (zDesk's second display asks for the codec the first has) take 75 MB, more
-than 64 MiB holds: give that 128 MiB.
+than 64 MiB holds: give that 128 MiB. A connection that takes the desktop
+over from another can find the old session's pictures still there for the
+frame it was coding, so in 64 MiB a 3840×2160 desktop in H.264 at 4:4:4 can
+be refused that once, and the next connection goes through.
 
 1. **On the host, the file.** It has to be readable and writable by the
    agent's account and no other, and to stay the same file while the agent
