@@ -12,8 +12,8 @@
   encoder at 4:4:4 that is not written yet (`hevc.rs`, its frames records
   of what it was handed and no stream, which no session asks for), and
   both ends of the agent's link, its bytes built
-  and parsed there and nowhere else), Linux, and on a Mac for the agent
-  alone: there its hardware encoder is VideoToolbox's (`h264/videotoolbox/`,
+  and parsed there and nowhere else), Linux, and on a Mac with Apple silicon (arm64 alone, which the crate holds
+  it to) for the agent alone: there its hardware encoder is VideoToolbox's (`h264/videotoolbox/`,
   its bindings written by hand as libva's are), libva is not built in, the
   agent takes its pictures over the network alone (no `--shared-memory`),
   and the daemon's end of the link builds for the agent's tests, sending by
@@ -71,7 +71,8 @@
   packer of the agent's pictures (`agent/pack.rs`), for AVX2 and BMI2; and the release builds each suite (Debian trixie, Ubuntu 26.04) and
   architecture in Docker on its architecture's native runner, and the agent
   for a Mac with Apple silicon, a tarball, on a macOS runner
-  (`scripts/build-macos-agent.sh`).
+  (`scripts/build-macos-agent.sh`), for macOS 15 and later
+  (`MACOSX_DEPLOYMENT_TARGET` in `.cargo/config.toml`).
   Linking the daemon and its tests needs `libpam0g-dev` and
   `libxkbcommon-dev`, and building it needs
   `libpipewire-0.3-dev`, `libspa-0.2-dev` and `libclang-dev` for the audio

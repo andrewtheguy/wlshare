@@ -235,8 +235,8 @@ by default and lossless, the video measured in about half of the bytes at
 agent, `wlshare-enc-agent`, a package of its own, which codes every picture
 wlshare would have — H.264, and its three planes at 4:4:4 — with the same
 encoders, chosen by the same `video_encoder`: its hardware where it has
-some, else libx264. A Mac with Apple silicon runs it too, for a Linux guest
-on it, network only, its hardware VideoToolbox's. With the agent
+some, else libx264. A Mac with Apple silicon and macOS 15 or later runs it too, for a Linux
+guest on it, network only, its hardware VideoToolbox's. With the agent
 enabled everything is coded there, and with it not enabled nothing is. It is
 not for Wi-Fi or a link between sites: the pictures cross unencrypted,
 megabytes each before they are packed.

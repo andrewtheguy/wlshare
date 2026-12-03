@@ -1154,8 +1154,12 @@ rectangles, packed, copied and shared.
 
 #### On a Mac
 
-The agent builds and runs on a Mac with Apple silicon, for a daemon in a
-Linux guest on it or wired to it: the link's bytes are the same, and a
+The agent builds and runs on a Mac with Apple silicon and macOS 15 or
+later (`MACOSX_DEPLOYMENT_TARGET` in `.cargo/config.toml`: as old as the
+Homebrew libx264 it links is built for, which `scripts/build-macos-agent.sh`
+checks of both; arm64 alone, `wlshare-core` refusing to build for an
+Intel Mac), for a daemon in a Linux guest on it or wired to it: the
+link's bytes are the same, and a
 daemon cannot tell a Mac's agent from a Linux one's. Its hardware encoder
 is VideoToolbox's (`wlshare-core`'s `h264/videotoolbox/`), found at
 startup as VA-API's is, by three frames of noise whose quantizer is to
@@ -1164,7 +1168,7 @@ daemon's settings. What differs:
 
 - **Every frame at its quantizer, by `BaseFrameQP`.** VideoToolbox's rate
   control is off for a session whose every frame carries a base quantizer
-  (`kVTEncodeFrameOptionKey_BaseFrameQP`, macOS 12 onward), and every slice
+  (`kVTEncodeFrameOptionKey_BaseFrameQP`), and every slice
   of the frame is coded at it, as ffmpeg's `trace_headers` reads them back;
   VideoToolbox may still move a macroblock's about it, which it has no way
   to turn off. A picture smaller than the frames it codes (the daemon's

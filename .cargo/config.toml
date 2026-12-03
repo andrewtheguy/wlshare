@@ -1,0 +1,5 @@
+# The oldest macOS the encoding agent runs on (its build for a Mac; ignored
+# elsewhere): macOS 15, Sequoia, as old as the Homebrew libx264 it links is
+# built for. scripts/build-macos-agent.sh checks the binary against it.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "15.0"

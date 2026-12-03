@@ -162,7 +162,7 @@ and, for the hardware, the driver on the machine it runs on.
 
 ### On a Mac
 
-The agent runs on a Mac with Apple silicon and macOS 12 or later, for a
+The agent runs on a Mac with Apple silicon and macOS 15 (Sequoia) or later, for a
 daemon in a Linux guest on it (UTM, Parallels, VMware Fusion, or anything
 else on Apple's Virtualization framework) or on another machine wired to
 it. H.264 is coded by the Mac's hardware encoder, through VideoToolbox,

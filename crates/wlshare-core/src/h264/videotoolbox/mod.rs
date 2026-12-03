@@ -4,7 +4,7 @@
 //!
 //! **Every frame at the quantizer it is handed.** VideoToolbox's rate
 //! control is turned off for a session by a base quantizer on every frame
-//! (`kVTEncodeFrameOptionKey_BaseFrameQP`, macOS 12 onward), which is the
+//! (`kVTEncodeFrameOptionKey_BaseFrameQP`), which is the
 //! frame's: the macroblocks' may still be moved about it inside the frame,
 //! which VideoToolbox does not let be turned off. An encoder that does not
 //! say it takes one (`SupportsBaseFrameQP`) is no encoder for wlshare's
