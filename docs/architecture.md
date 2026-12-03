@@ -939,11 +939,15 @@ byte the stream the daemon's own would have made.
   to under 3.9 MB each, 31% of their bytes: the video measured is 38% and
   1120 Mbit/s, where the wire alone has time for 25 of its 30 frames a
   second and each is packed and coded in the same time, so fewer are made,
-  and a 3840×2160 screen a video fills wants a faster link. At
-  4:4:4, twice the samples, a 1920×1080 picture is 6.4 MB packed at its
-  worst, and one fits a gigabit link where it packs to 62% of its bytes or
-  less, the video measured 35%, about 520 Mbit/s; at 3840×2160 that video
-  is 1.6 Gbit/s
+  and a 3840×2160 screen a video fills wants a faster link. H.264's
+  three planes at 4:4:4 are three pictures at 4:2:0, packed as the
+  video's: the 1920×1080 video measured crossed in 1.6 times its bytes at
+  4:2:0, about 570 Mbit/s at 30 frames a second
+  ([measured](video-performance.md#h264-at-444-in-three-planes)). A
+  picture in three whole planes, the HEVC mock's, twice the samples, is
+  6.4 MB packed at its worst at 1920×1080, and fits a gigabit link where it
+  packs to 62% of its bytes or less; VP9's pictures of the video measured
+  packed to 35%
   ([measured](video-performance.md#lossless-packing-for-a-444-agent-link)). A stream's
   rows cross packed or copied where its picture is not in shared memory,
   and not at all where it is; nothing is agreed, each row saying which it

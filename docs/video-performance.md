@@ -1549,8 +1549,10 @@ and the studies before it `bench/agent-link-20261129/`.
 A picture at 4:4:4 carries its chroma whole on the agent's link, twice the
 luma's samples, and this is how they are packed (`agent/pack.rs`). It was
 measured on 2026-12-01, on the pictures of VP9 at 4:4:4 coded by libvpx
-on the agent; every picture at 4:4:4 is packed the same, the mock's of the
-hardware HEVC encoder's among them. Luma stays as it is. Each chroma plane is packed
+on the agent; every picture in three whole planes is packed the same, the
+mock's of the hardware HEVC encoder's among them. H.264's three planes at
+4:4:4 are not: each is a picture at 4:2:0, packed as the video's
+([Through an encoding agent](#h264-at-444-in-three-planes)). Luma stays as it is. Each chroma plane is packed
 apart, predicted from the row above it smoothed: a sample less
 `avg(avg(above-left, above-right), above)`, where `avg` rounds up, which is
 `(UL + 2U + UR + 3) >> 2` and two `pavgb`, a row's ends taking the sample

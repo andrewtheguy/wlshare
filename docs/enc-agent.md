@@ -264,20 +264,18 @@ second, are its megabits a second.
 
 A picture at 4:4:4 carries the colour whole: three planes the desktop's
 size where 4:2:0 has one and a half. In H.264 it is three pictures at
-4:2:0, one a plane, each with colour of its own that is flat: packed, that
-colour is a byte a row, so the three come to about what the three planes
-do alone; copied ([`compress = false`](#turning-it-off)), it crosses whole,
-three times H.264 at 4:2:0's, 9.3 MB a 1920×1080 picture and 37.3 MB a
-3840×2160 one. The same video at 4:4:4, three whole planes a picture,
-packed to 2.16 MB a 1920×1080 picture, 519 Mbit/s at 30 frames a second, and to 6.62 MB,
-1.59 Gbit/s, at 3840×2160; other clips came to 427–537 Mbit/s and
-1.58–1.88 Gbit/s
-([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#lossless-packing-for-a-444-agent-link)).
-So a gigabit link has room for such a video at 1920×1080, but not for every
-picture: at its worst a 1920×1080 picture at 4:4:4 packs to about 6.4 MB,
-1.5 Gbit/s at 30 frames a second, so a desktop of noisy colour can be past
-what a gigabit link carries, and 3840×2160 at 4:4:4 wants 2.5 Gbit/s or
-more.
+4:2:0, one a plane, each packed as the video's pictures are, with colour of
+its own that is flat and packs to nearly nothing; copied
+([`compress = false`](#turning-it-off)), it crosses whole, three times
+H.264 at 4:2:0's, 9.3 MB a 1920×1080 picture and 37.3 MB a 3840×2160 one.
+Packed, a 1920×1080 video sample playing full screen crossed in 1.6 times
+its bytes at 4:2:0, about 2.4 MB a picture, 570 Mbit/s at 30 frames a
+second
+([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#h264-at-444-in-three-planes)).
+So a gigabit link has room for such a video at 1920×1080, but less to spare
+than at 4:2:0, and a picture of noisier colour packs less; 3840×2160 at
+4:4:4 was not measured packed, and at four times the pixels wants a faster
+link than gigabit.
 
 It costs wlshare's machine one to two milliseconds of its processor for a
 whole 1920×1080 picture of that video, and the agent's a little more to
