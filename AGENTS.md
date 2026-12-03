@@ -53,7 +53,9 @@
   all or nothing: with the encoding agent enabled every stream of every
   picture is coded there (H.264 at 4:2:0, its three planes at 4:4:4, the
   tiles' regions), with no fallback, the agent choosing its
-  encoders by `video_encoder` as the daemon would and at the same settings;
+  encoders by `video_encoder` as the daemon would and at the same settings,
+  but for a Mac's agent, which codes the tiles' regions by libx264 whatever
+  it says (the link says which streams are regions);
   with it not enabled nothing is asked of it, whatever the daemon's own
   machine lacks. Everything is built for its target's baseline, with no CPU floor:
   a wider instruction set is used only where the processor says at run time it

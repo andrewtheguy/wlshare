@@ -3,7 +3,8 @@
 //! prefers it ([`Coding::hardware`]), else by libx264, set for what the
 //! pictures' luma holds; and HEVC at 4:4:4 by the mock that stands in the
 //! place of the hardware encoder of it. The hardware is VA-API's on Linux
-//! and VideoToolbox's on a Mac.
+//! and VideoToolbox's on a Mac, where the tiles' regions are libx264's all
+//! the same.
 
 use std::sync::Arc;
 
@@ -56,8 +57,10 @@ pub fn encoders(hardware: Option<Hardware>) -> Arc<Open> {
                     };
                     Box::new(vaapi::Stream::open(display, *low_power, coded)?) as Box<dyn Backend>
                 }
+                // Not the tiles' regions, whose shapes VideoToolbox refuses
+                // some of ([`crate::agent::link::REGION`]).
                 #[cfg(target_os = "macos")]
-                (Codec::H264, Some(found)) if coding.hardware => {
+                (Codec::H264, Some(found)) if coding.hardware && !coding.region => {
                     Box::new(videotoolbox::Stream::open(found, coded)?) as Box<dyn Backend>
                 }
                 (Codec::H264, _) => Box::new(x264::Stream::open(coded, coding.samples)?),
@@ -165,7 +168,24 @@ mod tests {
     #[test]
     fn a_macs_agent_codes_by_libx264_for_a_daemon_preferring_software() {
         let hardware = crate::h264::videotoolbox::find();
-        let (units, _) = through(&Agent::new(agent(hardware), KEY.to_vec()).software());
+        coded_by_libx264(&Agent::new(agent(hardware), KEY.to_vec()).software());
+    }
+
+    /// A region of the tiles is coded by libx264 on the Mac, byte for byte,
+    /// for a daemon that prefers the hardware all the same, hardware or
+    /// none: VideoToolbox refuses some of the shapes a region can be.
+    #[test]
+    fn a_macs_agent_codes_the_tiles_regions_by_libx264() {
+        let hardware = crate::h264::videotoolbox::find();
+        let agent = Agent::new(agent(hardware), KEY.to_vec()).regions();
+        assert!(agent.prefers_hardware());
+        coded_by_libx264(&agent);
+    }
+
+    /// The stream `agent` codes ([`through`]) is byte for byte the one
+    /// libx264 codes on this Mac without it.
+    fn coded_by_libx264(agent: &Agent) {
+        let (units, _) = through(agent);
         let (w, h) = (322u16, 182u16);
         let mut direct = x264::Stream::open((w.into(), h.into()), x264::Samples::Luma).unwrap();
         let mut planes = Planes::new(Format::Nv12, w, h);

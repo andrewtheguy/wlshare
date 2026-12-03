@@ -806,7 +806,11 @@ encoder at startup as a daemon does, the shader one first; the daemon says
 with every stream whether its `video_encoder` prefers the hardware, and the
 agent codes H.264 by its hardware where it has some and the daemon prefers
 it, and by libx264 where it has none or the daemon is at
-`prefer-software`. What it delegates is the processor's work as much as
+`prefer-software`. The daemon says too whether a stream is one of the
+tiles' regions, whose size follows what moves and so is any shape, which
+a hardware encoder takes less well than a desktop's: a Mac's agent codes
+those by libx264 whatever the daemon prefers ([On a Mac](#on-a-mac)).
+What it delegates is the processor's work as much as
 the GPU's: a guest with no GPU hands its H.264 to a host that has one, and
 a guest short of processors hands its libx264 to a host with processors to
 spare.
@@ -964,7 +968,8 @@ byte the stream the daemon's own would have made.
   built and parsed there, big-endian, and laid out in that module: each end's
   hello (`WLEA`, the link's version, the random), the agent's proof, the
   daemon's proof, the codec (H.264, or HEVC at 4:4:4), its
-  flags (the hardware preferred, a plane of colour differences), the coded
+  flags (the hardware preferred, a plane of colour differences, a region
+  of the tiles), the coded
   picture's size and the length of the memory it shares with the agent, the
   agent's status, and where they share memory
   the places the daemon's streams hold there and where in it the agent put
@@ -1194,6 +1199,12 @@ daemon's settings. What differs:
   stream codes one blank frame as it opens and throws it away: a picture too
   large is refused there, saying its size, and the agent answers the stream
   with that.
+- **The tiles' regions by libx264.** A region's size follows what moves,
+  and VideoToolbox refuses some of the shapes it can be, wide and short
+  above all (3840×64 on an M2 Max, where 2560×16 is taken): every stream
+  the daemon says is a region is coded by libx264, whatever
+  `video_encoder` says, and only the desktop's video, at 4:2:0 or in three
+  planes at 4:4:4, by VideoToolbox.
 - **Over the network alone.** There is no memory shared with a Mac: the
   agent is not given any, and a daemon that asks to share some is told the
   agent takes its pictures over the network. The daemon's end of the link

@@ -1880,7 +1880,9 @@ impl Session {
                     }
                     drop(fb);
                     // Opening a VA-API device blocks, as coding does.
+                    // Its streams said to be the tiles' regions.
                     let coder = tokio::task::block_in_place(|| self.config.h264.coder())
+                        .map(crate::h264::Coder::for_regions)
                         .with_context(|| {
                             format!(
                                 "opening the H.264 encoder ({}) for the tiles picture",

@@ -165,9 +165,11 @@ and, for the hardware, the driver on the machine it runs on.
 The agent runs on a Mac with Apple silicon and macOS 15 (Sequoia) or later, for a
 daemon in a Linux guest on it (UTM, Parallels, VMware Fusion, or anything
 else on Apple's Virtualization framework) or on another machine wired to
-it. H.264 is coded by the Mac's hardware encoder, through VideoToolbox,
-for a daemon whose `video_encoder` prefers the hardware, and by libx264 for
-one that prefers software. It takes its pictures over the network alone:
+it. The desktop's video is coded by the Mac's hardware encoder, through
+VideoToolbox, for a daemon whose `video_encoder` prefers the hardware, and
+by libx264 for one that prefers software. The tiles' H.264 regions (zDesk's
+*Settles to lossless*) are coded by libx264 either way: their size follows
+what moves, and VideoToolbox refuses some of the shapes they can be. It takes its pictures over the network alone:
 there is no `--shared-memory` on a Mac, and a daemon with `shared_memory`
 set is told so and gets no stream.
 

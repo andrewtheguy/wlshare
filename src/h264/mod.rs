@@ -265,6 +265,17 @@ pub enum Coder {
 }
 
 impl Coder {
+    /// This coder for the tiles' regions: on an encoding agent, each stream
+    /// said to be a region, which a Mac's agent codes by libx264 whatever
+    /// `video_encoder` says ([`wlshare_core::agent::link::REGION`]); here,
+    /// as it is.
+    pub fn for_regions(self) -> Self {
+        match self {
+            Self::Remote(agent) => Self::Remote(agent.regions()),
+            coder => coder,
+        }
+    }
+
     /// An encoder over a `coded` picture, both sides even, of `samples`,
     /// which libx264 alone follows, here or on the agent.
     fn backend(
@@ -1087,7 +1098,8 @@ pub(crate) mod tests {
     /// code it here: the trial's H.264 and the three planes' each told
     /// whether `video_encoder` prefers the hardware, and the planes'
     /// which of them are colour differences, so the agent's libx264 is set
-    /// for them as this machine's would be.
+    /// for them as this machine's would be; and a stream of the tiles' told
+    /// it is a region, which a Mac's agent codes by libx264.
     #[test]
     fn an_agent_is_asked_for_every_stream_as_the_daemon_would_code_it() {
         use std::sync::Mutex;
@@ -1111,7 +1123,11 @@ pub(crate) mod tests {
             let lent = remote::Agent::new(address.clone(), KEY.to_vec());
             let encoder = Encoder::find(hardware, Some(lent)).unwrap();
             let planes = ThreePlanes(encoder.coder().unwrap()).open(64, 48).unwrap();
-            let coding = |samples| Coding { hardware, samples };
+            let coding = |samples| Coding {
+                hardware,
+                samples,
+                region: false,
+            };
             assert_eq!(
                 *asked.lock().unwrap(),
                 [
@@ -1123,6 +1139,19 @@ pub(crate) mod tests {
                 "hardware preferred: {hardware}"
             );
             drop(planes);
+            // The tiles' coder asks for each of its streams as a region.
+            asked.lock().unwrap().clear();
+            let region = encoder.coder().unwrap().for_regions().open(64, 48).unwrap();
+            let region_coding = Coding {
+                region: true,
+                ..coding(Luma)
+            };
+            assert_eq!(
+                *asked.lock().unwrap(),
+                [(Codec::H264, region_coding)],
+                "hardware preferred: {hardware}"
+            );
+            drop(region);
         }
     }
 

@@ -41,7 +41,7 @@
 //! to be the same release. The agent sends its proof, 32 bytes; the daemon its
 //! own, the codec, a byte ([`Codec`]: 0 for H.264, 1 for HEVC at 4:4:4), a
 //! byte of flags for how it is coded ([`HARDWARE`],
-//! [`COLOUR_DIFFERENCES`]), the coded picture's width and height, each
+//! [`COLOUR_DIFFERENCES`], [`REGION`]), the coded picture's width and height, each
 //! `u16`, and the length of the
 //! memory it shares with the agent, a `u64`, none for 0
 //! ([`crate::agent::shared`]); the agent answers with a status byte, [`OK`]
@@ -115,7 +115,7 @@ const MAGIC: [u8; 4] = *b"WLEA";
 
 /// The link's version, which both ends must share: any change to its bytes
 /// is another.
-pub const VERSION: u16 = 10;
+pub const VERSION: u16 = 11;
 
 /// A hello's random.
 pub const NONCE: usize = 32;
@@ -202,6 +202,12 @@ pub const HARDWARE: u8 = 1;
 /// plane of H.264 at 4:4:4 in three, which libx264 searches to a fraction of
 /// a pixel ([`Samples::ColourDifference`]). H.264's alone.
 pub const COLOUR_DIFFERENCES: u8 = 2;
+/// A request's flag: the stream is one of the tiles' regions, a rectangle of
+/// the desktop where it moves, and not the desktop's video. A Mac's agent
+/// codes a region by libx264 whatever [`HARDWARE`] says, since VideoToolbox
+/// refuses pictures of some shapes a region can be (3840x64); a Linux one as
+/// any other stream. H.264's alone.
+pub const REGION: u8 = 4;
 
 /// How long a handshake may take, its first byte to its last: at the agent
 /// until the key is proved, and at the daemon until the agent has opened its
@@ -520,6 +526,8 @@ pub struct Coding {
     pub hardware: bool,
     /// What the pictures' luma holds ([`COLOUR_DIFFERENCES`]).
     pub samples: Samples,
+    /// The stream is one of the tiles' regions ([`REGION`]).
+    pub region: bool,
 }
 
 impl Coding {
@@ -530,18 +538,23 @@ impl Coding {
                 Samples::Luma => 0,
                 Samples::ColourDifference => COLOUR_DIFFERENCES,
             }
+            | if self.region { REGION } else { 0 }
     }
 
     /// The coding a request's flags name, for a stream in `codec`: an error
     /// for a flag that is none, or none of the codec's.
     fn of(byte: u8, codec: Codec) -> anyhow::Result<Self> {
         anyhow::ensure!(
-            byte & !(HARDWARE | COLOUR_DIFFERENCES) == 0,
+            byte & !(HARDWARE | COLOUR_DIFFERENCES | REGION) == 0,
             "flags {byte:#04x} name no coding"
         );
         anyhow::ensure!(
             codec == Codec::H264 || byte & COLOUR_DIFFERENCES == 0,
             "a stream in {codec} is no plane of colour differences"
+        );
+        anyhow::ensure!(
+            codec == Codec::H264 || byte & REGION == 0,
+            "a stream in {codec} is no region of the tiles"
         );
         Ok(Self {
             hardware: byte & HARDWARE != 0,
@@ -550,6 +563,7 @@ impl Coding {
             } else {
                 Samples::Luma
             },
+            region: byte & REGION != 0,
         })
     }
 }
@@ -900,6 +914,7 @@ mod tests {
             coding: Coding {
                 hardware: true,
                 samples: Samples::Luma,
+                region: false,
             },
             size: (1920, 1080),
             shared: 64 << 20,
@@ -920,6 +935,7 @@ mod tests {
             coding: Coding {
                 hardware: false,
                 samples: Samples::ColourDifference,
+                region: false,
             },
             size: (1920, 1080),
             shared: 0,
@@ -930,9 +946,26 @@ mod tests {
             read_open_request(&mut &request[..]).unwrap(),
             (proof, plane)
         );
+        let region = Request {
+            codec: Codec::H264,
+            coding: Coding {
+                hardware: true,
+                samples: Samples::Luma,
+                region: true,
+            },
+            size: (3840, 64),
+            shared: 0,
+        };
+        let request = open_request(&proof, region);
+        assert_eq!(request[PROOF..PROOF + 2], [0, 5]);
+        assert_eq!(
+            read_open_request(&mut &request[..]).unwrap(),
+            (proof, region)
+        );
         let software = Coding {
             hardware: false,
             samples: Samples::Luma,
+            region: false,
         };
         let hevc = Request {
             codec: Codec::Hevc,
@@ -952,8 +985,9 @@ mod tests {
             read_open_request(&mut &other[..]).unwrap_err().to_string()
         };
         assert!(why(0, 2).contains("2 names no codec"));
-        assert!(why(1, 4).contains("name no coding"));
+        assert!(why(1, 8).contains("name no coding"));
         assert!(why(1, COLOUR_DIFFERENCES).contains("HEVC at 4:4:4 is no plane"));
+        assert!(why(1, REGION).contains("HEVC at 4:4:4 is no region"));
 
         // The places its streams hold, each where it starts and its length.
         let held = [0x1000..0x5000, 0x10_0000..0x10_2000];

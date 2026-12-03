@@ -103,6 +103,8 @@ pub struct Agent {
     /// the daemon's `video_encoder` at `prefer-hardware` asks, or on its
     /// processor.
     hardware: bool,
+    /// Whether its streams are the tiles' regions ([`crate::agent::link::REGION`]).
+    regions: bool,
     /// The address the name was last found at, every clone's: none until a
     /// stream looks, and none again once a stream could not be opened there.
     found: Arc<Mutex<Option<SocketAddr>>>,
@@ -126,6 +128,7 @@ impl Agent {
             shared: None,
             copies: false,
             hardware: true,
+            regions: false,
             found: Arc::default(),
         }
     }
@@ -147,6 +150,13 @@ impl Agent {
     /// `prefer-software`.
     pub fn software(mut self) -> Self {
         self.hardware = false;
+        self
+    }
+
+    /// The agent, its streams the tiles' regions, each a rectangle of the
+    /// desktop where it moves ([`crate::agent::link::REGION`]).
+    pub fn regions(mut self) -> Self {
+        self.regions = true;
         self
     }
 
@@ -289,6 +299,7 @@ impl Stream {
         let coding = Coding {
             hardware: agent.hardware,
             samples,
+            region: agent.regions,
         };
         let opened = agent
             .at()
