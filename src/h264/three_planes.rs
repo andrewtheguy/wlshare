@@ -1157,6 +1157,34 @@ mod tests {
         frames_decode_to_the_picture(&h264::sharing_agent(Encoder::X264), 8.0, 0);
     }
 
+    /// A stream made again, as a resized desktop's is, takes the places in
+    /// the memory a daemon shares with its agent that the old stream's three
+    /// planes let go, in memory with room for three planes and no more: the
+    /// old stream dropped first, as the session does, the new one is opened
+    /// in its place and codes; with the old one still held, there is no room.
+    #[test]
+    fn a_stream_made_again_takes_the_places_its_old_one_lets_go() {
+        let plane = wlshare_core::agent::shared::picture_bytes(Format::Nv12, (W + 1, H + 1));
+        let mut coder = ThreePlanes(h264::sharing_agent_of(3 * plane as u64).coder().unwrap());
+        let pixels = picture(pixel);
+        for _ in 0..2 {
+            let mut held = VideoEncoder::new(&mut coder, W as u16, H as u16).unwrap();
+            held.read(&pixels, W * 4, None).unwrap();
+            assert!(held.encode(false, 90, &mut Vec::new()).unwrap());
+            assert!(
+                VideoEncoder::new(&mut coder, W as u16, H as u16).is_err(),
+                "a second stream found room beside the first"
+            );
+            // As `restart_video` does: the old stream ended, then the new one
+            // asked for, a pixel smaller each way.
+            drop(held);
+            let mut again = VideoEncoder::new(&mut coder, (W - 2) as u16, (H - 2) as u16)
+                .expect("the old stream's places");
+            again.read(&pixels, W * 4, None).unwrap();
+            assert!(again.encode(false, 90, &mut Vec::new()).unwrap());
+        }
+    }
+
     /// The hardware's three planes through an agent, as a daemon with no GPU
     /// is sent them and as one that shares memory with the agent has them
     /// read where it wrote them, decode to the picture as the hardware's at
