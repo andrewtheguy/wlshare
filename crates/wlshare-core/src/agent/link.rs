@@ -266,9 +266,13 @@ pub fn keepalive(stream: &TcpStream) -> std::io::Result<()> {
             .with_interval(KEEPALIVE / 2 / PROBES)
             .with_retries(PROBES),
     )?;
-    // Bytes sent and never acknowledged: retransmitted for so long and no
-    // longer, the connection then dropped. Linux's `TCP_USER_TIMEOUT`, and
-    // on a Mac agent its `TCP_RXT_CONNDROPTIME`, in seconds.
+    // Bytes sent and never acknowledged: retransmitted for so long, the
+    // connection then dropped. Linux's `TCP_USER_TIMEOUT`; and on a Mac
+    // agent its `TCP_RXT_CONNDROPTIME`, in seconds, which is a threshold and
+    // no deadline: macOS looks at it as its retransmission timer fires, and
+    // drops the connection at the first firing past it, which may be some
+    // seconds later. A frame in flight is held to its own limit whatever
+    // this does ([`FRAME_WITHIN`], by [`Timed`]).
     #[cfg(target_os = "linux")]
     return socket.set_tcp_user_timeout(Some(KEEPALIVE));
     #[cfg(target_os = "macos")]

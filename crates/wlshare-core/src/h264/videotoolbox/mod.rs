@@ -193,9 +193,9 @@ pub struct Stream {
     pool: CVPixelBufferPoolRef,
     size: (usize, usize),
     pts: i64,
-    /// The next frame is an IDR whatever it is asked as: a frame failed, so
-    /// the client's decoder may hold a picture the encoder's references are
-    /// not.
+    /// The next frame is an IDR whatever it is asked as, until one is made:
+    /// a frame failed, so the client's decoder may hold a picture the
+    /// encoder's references are not; or an IDR asked for was not made.
     idr_owed: bool,
     /// What the output callback writes into, at an address of its own for
     /// as long as the session, which is invalidated before it is freed.
@@ -502,10 +502,15 @@ impl Backend for Stream {
         qp: u8,
         out: &mut Vec<u8>,
     ) -> anyhow::Result<bool> {
-        let keyframe = keyframe || std::mem::take(&mut self.idr_owed);
+        // An IDR owed is owed until one is made, whether it was asked for
+        // this frame or not: a frame failed or not made leaves it owed.
+        let keyframe = keyframe || self.idr_owed;
         let made = self.code(planes, keyframe, qp, out);
-        if made.is_err() {
-            self.idr_owed = true;
+        match made {
+            Ok(true) if keyframe => self.idr_owed = false,
+            Ok(true) => {}
+            Ok(false) => self.idr_owed |= keyframe,
+            Err(_) => self.idr_owed = true,
         }
         made
     }
@@ -646,16 +651,29 @@ pub(crate) mod tests {
     /// there instead where the machine is said to have one ([`required`]),
     /// with why.
     fn encoder(unexercised: &str) -> Option<Hardware> {
-        let found = find();
-        if found.is_none() {
-            let why = moves_its_quantizer(&Hardware(())).unwrap_err();
-            assert!(
-                !required(),
-                "WLSHARE_REQUIRE_VIDEOTOOLBOX is set, and no VideoToolbox H.264 encoder works on this Mac: {why:#}"
-            );
-            eprintln!("no VideoToolbox H.264 encoder on this Mac; {unexercised}");
+        let hardware = Hardware(());
+        match moves_its_quantizer(&hardware) {
+            Ok(()) => Some(hardware),
+            Err(why) => {
+                assert!(
+                    !required(),
+                    "WLSHARE_REQUIRE_VIDEOTOOLBOX is set, and no VideoToolbox H.264 encoder works on this Mac: {why:#}"
+                );
+                eprintln!("no VideoToolbox H.264 encoder on this Mac ({why:#}); {unexercised}");
+                None
+            }
         }
-        found
+    }
+
+    /// `ffmpeg` run as `command` says, its output; `None` where there is no
+    /// `ffmpeg` on the path, and a failure where it cannot be run for
+    /// another reason.
+    fn ffmpeg(command: &mut Command) -> Option<std::process::Output> {
+        match command.output() {
+            Ok(output) => Some(output),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => panic!("running ffmpeg: {e}"),
+        }
     }
 
     /// The picture of frame `t`: a ramp across luma that moves right each
@@ -711,12 +729,12 @@ pub(crate) mod tests {
     /// written through `file`; `None` where there is no `ffmpeg`.
     pub(crate) fn decode(file: &Scratch, stream: &[u8]) -> Option<Vec<u8>> {
         std::fs::write(&file.0, stream).unwrap();
-        let decoded = Command::new("ffmpeg")
-            .args(["-v", "error", "-f", "h264", "-i"])
-            .arg(&file.0)
-            .args(["-f", "rawvideo", "-pix_fmt", "nv12", "pipe:1"])
-            .output()
-            .ok()?;
+        let decoded = ffmpeg(
+            Command::new("ffmpeg")
+                .args(["-v", "error", "-f", "h264", "-i"])
+                .arg(&file.0)
+                .args(["-f", "rawvideo", "-pix_fmt", "nv12", "pipe:1"]),
+        )?;
         assert!(
             decoded.status.success(),
             "{}",
@@ -853,16 +871,17 @@ pub(crate) mod tests {
         }
         let file = Scratch::new("quantizers");
         std::fs::write(&file.0, &bytes).unwrap();
-        let Ok(run) = Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "trace", "-f", "h264", "-i"])
-            .arg(&file.0)
-            .args(["-c", "copy", "-bsf:v", "trace_headers", "-f", "null", "-"])
-            .output()
-        else {
+        let Some(run) = ffmpeg(
+            Command::new("ffmpeg")
+                .args(["-hide_banner", "-loglevel", "trace", "-f", "h264", "-i"])
+                .arg(&file.0)
+                .args(["-c", "copy", "-bsf:v", "trace_headers", "-f", "null", "-"]),
+        ) else {
             eprintln!("no ffmpeg on the path; the quantizers are not read back");
             return;
         };
         let trace = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "ffmpeg failed:\n{trace}");
         // Each slice's quantizer in turn, from the picture parameter set
         // traced last before it, and the frame it is of, counted by the
         // slices that start at the first macroblock.
@@ -910,7 +929,10 @@ pub(crate) mod tests {
             if made.is_err() {
                 assert_eq!(unit, [0xAA], "nothing of a failed frame is kept");
             }
-            made.map(|_| crate::h264::nal_types(&unit).contains(&5))
+            made.map(|made| {
+                assert!(made, "a frame of the stream's picture is made");
+                crate::h264::nal_types(&unit).contains(&5)
+            })
         };
         assert!(
             frame(&mut planes, false).unwrap(),
@@ -946,6 +968,14 @@ pub(crate) mod tests {
                 "and the next a P frame"
             );
         }
+        // An IDR asked for after a failed frame is the one owed, and the
+        // frame after it a P frame.
+        assert!(frame(&mut Planes::new(Format::Nv12, 64, 64), false).is_err());
+        assert!(frame(&mut planes, true).unwrap(), "the IDR asked for");
+        assert!(
+            !frame(&mut planes, false).unwrap(),
+            "and nothing owed after it"
+        );
     }
 
     /// Several streams at once, each a thread's, as an agent's are for the

@@ -201,7 +201,9 @@ encoding agent on 192.168.64.1:5990, for a daemon at 192.168.64.2/32: experiment
 
 macOS asks the first time whether `wlshare-enc-agent` may accept incoming
 connections, where the firewall is on: allow it. Copy the key to the daemon
-([The daemon's machine](#the-daemons-machine)). To have it start at login
+([The daemon's machine](#the-daemons-machine)): on a Mac it is the file the
+first line names, `~/.config/wlshare/enc_agent.key` (or `--key-file`'s),
+readable by your account alone. To have it start at login
 and keep running, set the same two addresses, and the log's path, in
 `dev.zdesk.wlshare-enc-agent.plist`, then:
 
@@ -219,25 +221,35 @@ Homebrew upgrades libx264 in its own time, and a libx264 of a new version
 is a library of a new name: an agent that no longer starts, saying
 `Library not loaded: …/libx264.164.dylib`, wants the release built against
 the one Homebrew has now, or a build of its own. Building it on the Mac
-needs Rust, Xcode's command line tools and Homebrew's x264:
+needs Rust, Xcode's command line tools and Homebrew's x264, and the source
+of the release the guest's wlshare is, its tag `v<version>`:
 
 ```sh
+git clone --depth 1 --branch v<version> https://github.com/andrewtheguy/wlshare
+cd wlshare
 ./scripts/build-macos-agent.sh   # dist/macos/arm64/wlshare-enc-agent-macos-arm64.tar.gz
+tar xzf dist/macos/arm64/wlshare-enc-agent-macos-arm64.tar.gz -C dist/macos/arm64
+sudo install -m 755 dist/macos/arm64/wlshare-enc-agent-macos-arm64/wlshare-enc-agent /usr/local/bin/
 ```
+
+Built on the Mac, it is not quarantined. Restart the agent after, by
+`launchctl kickstart -k gui/$(id -u)/dev.zdesk.wlshare-enc-agent` where
+launchd runs it.
 
 Homebrew's libx264 may be a later build than Debian's: coded at the same
 settings, its stream is not byte for byte the one a Linux agent's would be.
 
 ## The daemon's machine
 
-Copy the agent's key to it. The agent generated the key on its first start;
-under the package's unit it is `/var/lib/wlshare-enc-agent/enc_agent.key`,
-readable by root. The daemon looks for `enc_agent.key` beside its
+Copy the agent's key to it. The agent generated the key on its first start,
+and its log's first line said where: under the package's unit it is
+`/var/lib/wlshare-enc-agent/enc_agent.key`, readable by root, and on a Mac
+`~/.config/wlshare/enc_agent.key`, your account's. The daemon looks for `enc_agent.key` beside its
 configuration file:
 
 ```sh
 # on the agent's machine
-sudo cat /var/lib/wlshare-enc-agent/enc_agent.key
+sudo cat /var/lib/wlshare-enc-agent/enc_agent.key   # on a Mac: cat ~/.config/wlshare/enc_agent.key
 # on the daemon's, as the account wlshare runs as
 install -m 600 /dev/stdin ~/.config/wlshare/enc_agent.key   # paste, then Ctrl-D
 ```
