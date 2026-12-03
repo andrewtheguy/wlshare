@@ -44,6 +44,22 @@ beside `WLH4`, and two encoders more for it. It is taken up if a Linux
 host's hardware is found to code hevc-wasm's shape, or hevc-wasm comes to
 take another.
 
+#### HEVC 4:4:4 on Safari
+
+Out of scope until a Safari in general use decodes HEVC at 4:4:4 whole.
+Safari 27.2's WebCodecs decoder, on a Mac and on an iPhone, takes the stream
+and hands each picture back at 4:2:0, NV12, losing the colour HEVC at 4:4:4
+is for
+([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)),
+so zDesk asks for no HEVC there and Safari is sent the picture at 4:4:4 as
+three planes of H.264, which keep it. WebKit asked VideoToolbox for the
+stream's own chroma from
+[327385@main](https://commits.webkit.org/327385@main) of 2026-11-20,
+which no Safari measured has. Neither hevc-wasm on Safari nor a test of
+what a decoder hands back is taken up meanwhile: the three planes already
+serve it. Once such a Safari is released and measured keeping the colour,
+zDesk stops leaving WebKit out of `WLH4`, and nothing changes here.
+
 ## Falling back from an agent that is away
 
 A daemon set to an agent codes nothing itself: with the agent away, or
