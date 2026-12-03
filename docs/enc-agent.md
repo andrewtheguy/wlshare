@@ -34,7 +34,9 @@ filling the screen is the whole picture every frame. At 1920×1080 that is
 times that, 3 Gbit/s; packed, about half of it at 1920×1080 and under
 two fifths at 3840×2160 where it packs as the video measured did. A link
 that cannot carry it has the frame rate fall, and a frame that takes five
-seconds ends the session.
+seconds ends the session. In H.264 at 4:4:4 (zDesk's *H.264 4:4:4
+(alpha)*) a frame is three, one for each of the picture's planes, coded one
+after another and each given its own five seconds.
 
 It is not for Wi-Fi, a link between sites, or the internet. The pictures
 cross the link in the clear, packed or not: the key the two machines share
@@ -49,8 +51,8 @@ Three things to know before choosing it:
   encoder, and none of VP9. A client that asks for VP9 at 4:4:4 (zDesk's
   *VP9 4:4:4 (alpha)*) has it coded by libvpx on the daemon's own
   processor, with the agent or without. One that asks for H.264 at 4:4:4 in
-  three planes has them coded by libx264 there, for now
-  ([roadmap](roadmap.md#h264-at-444-in-three-planes)).
+  three planes (zDesk's *H.264 4:4:4 (alpha)*) has them coded by the agent,
+  three streams of H.264 where the video at 4:2:0 is one.
 - **One daemon an agent.** An agent codes for one daemon at a time. Give each
   daemon an agent of its own.
 
@@ -392,7 +394,15 @@ is sent as still tiles instead, and one made smaller keeps the region it
 had. A resized
 desktop's stream takes the place its old one lets go. So give it room for
 the streams that are open at once: 64 MiB holds twenty 1920×1080
-pictures or five 3840×2160 ones, plenty for a session or two.
+pictures or five 3840×2160 ones, plenty for a session or two. A session in
+H.264 at 4:4:4 has three pictures for its video, one a plane, so a
+3840×2160 desktop's takes 37 MB of it, and two such displays side by side
+(zDesk's second display asks for the codec the first has) take 75 MB, more
+than 64 MiB holds: give that 128 MiB. A connection that takes the desktop
+over from another can find the old session's pictures still there for the
+frame it was coding, so in 64 MiB a 3840×2160 desktop in H.264 at 4:4:4 can
+be refused then. A connection made once the old session has let its
+pictures go finds room.
 
 1. **On the host, the file.** It has to be readable and writable by the
    agent's account and no other, and to stay the same file while the agent

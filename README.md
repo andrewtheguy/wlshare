@@ -235,8 +235,8 @@ measured in about half of the bytes at 1920×1080 and under two fifths at
 3840×2160).
 That machine runs the encoding agent, `wlshare-enc-agent`, a package of its
 own, which codes by its GPU alone: a client's VP9 at 4:4:4 stays libvpx on
-wlshare's own processor, and its H.264 at 4:4:4 in three planes libx264
-there, for now. It is not for Wi-Fi or a link between sites: the
+wlshare's own processor, and its H.264 at 4:4:4 in three planes is the
+agent's, three streams where the video is one. It is not for Wi-Fi or a link between sites: the
 pictures cross unencrypted, megabytes each before they are packed.
 [`docs/enc-agent.md`](docs/enc-agent.md) is how to set the two up, with a
 virtual machine and its host from start to finish.

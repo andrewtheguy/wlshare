@@ -885,6 +885,39 @@ against 81.3, 49.6 dB against 46.8): the bytes of a picture 2.8 dB finer.
 `U` and `V` cost the hardware's planes nothing like libx264's below
 refinement 3: its drag is 0.22 MB at every link.
 
+**Through an encoding agent.** The three planes coded by an agent, each
+plane a stream of its own, a connection
+([Through an encoding agent, three of its streams](architecture.md#as-h264-at-444-in-three-planes)):
+the daemon on testdesktop and the agent on testdesktop2, a guest and a
+container of one host, with kube1 and kube2 down. Each run was a 20 s
+session of the 1920x1080 video sample playing full screen at its 25 frames
+a second, so every frame changes all three planes, with the agent's
+pictures packed, copied, and in the memory the two share. Each row is
+the mean of two passes, and the processor is user and system time:
+
+| Agent's pictures | Picture | Frames | Daemon | Agent | Across the link | To the client |
+|---|---|---:|---:|---:|---:|---:|
+| packed | H.264 4:2:0 | 505.5 | 2.26 s | 2.26 s | 735 MB | 66.4 MB |
+| | three planes | 494 | 5.99 s | 5.57 s | 1177 MB (1.60×) | 76.4 MB |
+| copied | H.264 4:2:0 | 505.5 | 1.66 s | 1.37 s | 1578 MB | 66.2 MB |
+| | three planes | 505.5 | 4.92 s | 4.11 s | 4724 MB (2.99×) | 77.1 MB |
+| shared | H.264 4:2:0 | 506.5 | 1.40 s | 1.01 s | — | 66.2 MB |
+| | three planes | 507 | 4.12 s | 3.04 s | — | 77.3 MB |
+
+The three connections keep the video's frames, all but 2% of them where
+the agent's pictures are packed. The agent's GPU took 8.1 ms a frame for
+`Y`, 6.0 for `U` and 6.1 for `V`, one after another, where the 4:2:0
+video's frame took 8.2. The daemon's processor is about three times the
+video's, as it is with its own hardware, mostly the conversion into three
+planes. Packed, the planes cross in 1.6 times the video's bytes, because
+`U` and `V` are smooth and their flat chroma packs to nearly nothing.
+Copied, they cross in 3 times, chroma and all, about 1.9 Gbit/s at 25
+frames a second. The client gets 16% more bytes than for the video, on a
+sample in colour everywhere, for the finer picture.
+One connection carrying all three planes would save a plane's chroma and
+two round trips a frame. It would not get back a frame the three
+connections lose, so it is not built.
+
 ## HEVC at 4:4:4 in hardware
 
 Measured on 2026-12-02. HEVC at 4:4:4 from a hardware encoder is what the

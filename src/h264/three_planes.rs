@@ -12,7 +12,11 @@
 //! coded as the video's own stream is, by the same encoder, every frame at
 //! the quantizer its dial asks ([`super::qp`]), and decoded by a decoder of
 //! its own. So nothing of an encoder is this codec's: it is the picture's
-//! conversion and three streams open where the video has one.
+//! conversion and three streams open where the video has one. Behind an
+//! encoding agent, each is a stream of the agent's as the video's is, a
+//! connection of its own, so the agent's hardware codes the three, and what
+//! crosses the link is each plane's rows that changed, beside chroma that
+//! never does.
 //!
 //! **What a frame costs.** The desktop is converted where it changed, a row
 //! at a time, straight into the three streams' planes. `U` and `V` are
@@ -1078,18 +1082,129 @@ mod tests {
         assert_eq!(frame(&mut out), [true; 3]);
     }
 
-    /// A daemon set to an encoding agent codes its three planes by libx264
-    /// on its own machine, the agent coding none of them, and any other by
-    /// the encoder it has.
+    /// The three planes through an encoding agent are what its encoder codes
+    /// of them on the daemon's own machine, byte for byte: each plane a
+    /// stream of the agent's, its copy of the plane's picture the daemon's.
+    /// libx264 behind the agent, at the one setting a stream on the link has
+    /// whatever its samples, so the planes at home are coded at it too. A
+    /// picture, colour changed in two places a frame down the dial, a frame
+    /// of none, one that refines and a keyframe; over the connection, packed
+    /// and as they are, and through memory the two share.
     #[test]
-    fn an_agents_daemon_codes_the_planes_at_home() {
-        let agent = h264::agent(Encoder::X264);
-        assert!(matches!(agent.own(), Encoder::X264));
-        assert!(matches!(Encoder::X264.own(), Encoder::X264));
-        let hardware = Encoder::Vaapi {
-            device: "/dev/dri/renderD128".into(),
-            low_power: true,
+    fn the_planes_through_an_agent_are_its_encoders_own() {
+        for agent in [
+            h264::agent(Encoder::X264),
+            h264::copying_agent(Encoder::X264),
+            h264::sharing_agent(Encoder::X264),
+        ] {
+            let mut home = Stream::open(W as u16, H as u16, |coded, _| {
+                super::super::Coder::X264.backend(coded, Samples::Luma)
+            })
+            .unwrap();
+            let mut coder = ThreePlanes(agent.coder().unwrap());
+            let mut away = coder.open(W as u16, H as u16).unwrap();
+            let mut pixels = picture(pixel);
+            let mut frame = |pixels: &[u8], changed: Option<&[Rect]>, refine, keyframe, quality| {
+                let streams: [&mut dyn VideoStream; 2] = [&mut home, &mut *away];
+                let [home, away] = streams.map(|stream| {
+                    stream.read_bgrx(pixels, W * 4, changed).unwrap();
+                    if refine {
+                        stream.refine();
+                    }
+                    let mut frame = Vec::new();
+                    assert!(stream.encode(keyframe, quality, &mut frame).unwrap());
+                    frame
+                });
+                assert!(home == away, "the agent's planes are not the encoder's own");
+                planes_of(&home)
+            };
+            assert_eq!(frame(&pixels, None, false, false, 50), [true; 3]);
+            let mut state = 0x1234_5678u32;
+            for n in 0..8u8 {
+                let mut rects = Vec::new();
+                for _ in 0..2 {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    let rect = Rect {
+                        x: (state % 120) as u16,
+                        y: (state >> 8) as u16 % 70,
+                        width: 1 + (state >> 16) as u16 % 40,
+                        height: 1 + (state >> 24) as u16 % 28,
+                    };
+                    let [b, g, r] = (state >> 4).to_le_bytes()[..3] else {
+                        unreachable!()
+                    };
+                    paint(&mut pixels, rect, [b, g, r]);
+                    rects.push(rect);
+                }
+                assert_eq!(
+                    frame(&pixels, Some(&rects), false, false, 90 - n * 7),
+                    [true; 3]
+                );
+                frame(&pixels, Some(&[]), false, false, 100);
+                frame(&pixels, Some(&[]), n % 3 == 0, n == 5, 100);
+            }
+        }
+    }
+
+    /// The three planes through an agent decode to the picture with
+    /// libavcodec's software decoder, libx264 behind the agent on every
+    /// machine.
+    #[test]
+    fn the_planes_through_an_agent_decode_to_the_picture() {
+        frames_decode_to_the_picture(&h264::agent(Encoder::X264), 8.0, 0);
+        frames_decode_to_the_picture(&h264::sharing_agent(Encoder::X264), 8.0, 0);
+    }
+
+    /// A stream made again, as a resized desktop's is, takes the places in
+    /// the memory a daemon shares with its agent that the old stream's three
+    /// planes let go, in memory with room for three planes and no more: the
+    /// old stream dropped first, as the session does, the new one is opened
+    /// in its place and codes; with the old one still held, there is no room.
+    #[test]
+    fn a_stream_made_again_takes_the_places_its_old_one_lets_go() {
+        let plane = wlshare_core::agent::shared::picture_bytes(Format::Nv12, (W + 1, H + 1));
+        let mut coder = ThreePlanes(h264::sharing_agent_of(3 * plane as u64).coder().unwrap());
+        let pixels = picture(pixel);
+        for _ in 0..2 {
+            let mut held = VideoEncoder::new(&mut coder, W as u16, H as u16).unwrap();
+            held.read(&pixels, W * 4, None).unwrap();
+            assert!(held.encode(false, 90, &mut Vec::new()).unwrap());
+            assert!(
+                VideoEncoder::new(&mut coder, W as u16, H as u16).is_err(),
+                "a second stream found room beside the first"
+            );
+            // As `restart_video` does: the old stream ended, then the new one
+            // asked for, a pixel smaller each way.
+            drop(held);
+            let mut again = VideoEncoder::new(&mut coder, (W - 2) as u16, (H - 2) as u16)
+                .expect("the old stream's places");
+            again.read(&pixels, W * 4, None).unwrap();
+            assert!(again.encode(false, 90, &mut Vec::new()).unwrap());
+        }
+    }
+
+    /// The hardware's three planes through an agent, as a daemon with no GPU
+    /// is sent them and as one that shares memory with the agent has them
+    /// read where it wrote them, decode to the picture as the hardware's at
+    /// home do. Passes with a word where this machine has no encoder.
+    #[test]
+    fn hardware_planes_through_an_agent_decode_to_the_picture() {
+        let Some(hardware) =
+            h264::hardware("the hardware's three planes behind an agent are not exercised")
+        else {
+            return;
         };
-        assert!(matches!(hardware.own(), Encoder::Vaapi { .. }));
+        let Encoder::Vaapi { device, low_power } = &hardware else {
+            unreachable!("the hardware is VA-API's")
+        };
+        let again = Encoder::Vaapi {
+            device: device.clone(),
+            low_power: *low_power,
+        };
+        for encoder in [h264::agent(hardware), h264::sharing_agent(again)] {
+            frames_decode_to_the_picture(&encoder, 10.0, 2);
+        }
     }
 }

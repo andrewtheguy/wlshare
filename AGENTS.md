@@ -36,8 +36,8 @@
   4:4:4 where the client lists `WLS9` beside it, or H.264 at 4:4:4 in three
   planes where it lists `WLS4` (zDesk's *H.264 4:4:4 (alpha)*;
   `src/h264/three_planes.rs`: each plane a
-  stream at 4:2:0 by the encoder the video has, on the daemon's own machine
-  with an encoding agent or without), and nothing of how any is
+  stream at 4:2:0 by the encoder the video has, an encoding agent's
+  where the daemon is set to one), and nothing of how any is
   coded: the dial is the daemon's
   (`QUALITY` in `src/rfb/mod.rs`), and its one codec setting is
   `video_encoder` (`prefer-hardware` or `prefer-software`). Everything is built for its target's baseline, with no CPU floor:
