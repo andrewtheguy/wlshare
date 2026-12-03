@@ -550,30 +550,46 @@ impl Backend for Stream {
         // frame again until the desktop changes, so a frame not made would
         // leave a still one showing what it was before, where a failure is
         // said.
-        let keyframe = keyframe || self.idr_owed;
-        let start = out.len();
-        for _ in 0..TRIES {
-            match self.code(planes, keyframe, qp, out) {
-                Err(e) => {
-                    self.idr_owed = true;
-                    return Err(e);
-                }
-                Ok(true) if !keyframe => return Ok(true),
-                Ok(true) if super::nal_types(&out[start..]).contains(&5) => {
-                    self.idr_owed = false;
-                    return Ok(true);
-                }
-                Ok(_) => {
-                    out.truncate(start);
-                    self.idr_owed = true;
-                }
-            }
-        }
-        anyhow::bail!(
-            "VideoToolbox made no {} {TRIES} times running",
-            if keyframe { "IDR" } else { "frame" }
-        )
+        let mut idr_owed = self.idr_owed;
+        let made = retried(&mut idr_owed, keyframe, out, |keyframe, out| {
+            self.code(planes, keyframe, qp, out)
+        });
+        self.idr_owed = idr_owed;
+        made
     }
+}
+
+/// A frame coded by `code` into `out` ([`Backend::frame`]), an IDR where
+/// `keyframe` or `idr_owed` says, coded again where none is made or an IDR
+/// is not, [`TRIES`] times at most. `idr_owed` is left owed where the frame
+/// fails, and cleared where an IDR is made.
+fn retried(
+    idr_owed: &mut bool,
+    keyframe: bool,
+    out: &mut Vec<u8>,
+    mut code: impl FnMut(bool, &mut Vec<u8>) -> anyhow::Result<bool>,
+) -> anyhow::Result<bool> {
+    let keyframe = keyframe || *idr_owed;
+    let start = out.len();
+    for _ in 0..TRIES {
+        match code(keyframe, out) {
+            Err(e) => {
+                *idr_owed = true;
+                return Err(e);
+            }
+            Ok(true) if !keyframe => return Ok(true),
+            Ok(true) if super::nal_types(&out[start..]).contains(&5) => {
+                *idr_owed = false;
+                return Ok(true);
+            }
+            Ok(_) => out.truncate(start),
+        }
+    }
+    *idr_owed = true;
+    anyhow::bail!(
+        "VideoToolbox made no {} {TRIES} times running",
+        if keyframe { "IDR" } else { "frame" }
+    )
 }
 
 impl Drop for Stream {
@@ -705,6 +721,63 @@ unsafe fn annex_b(sample: CMSampleBufferRef, out: &mut Vec<u8>) -> Result<(), St
 pub(crate) mod tests {
     use super::*;
     use std::process::Command;
+
+    /// The frames [`retried`] codes by a coder that makes, call by call,
+    /// what `made` says (nothing, or a NAL unit of the type), with
+    /// `idr_owed` as it starts: the keyframe asked of each call, and what
+    /// each frame came to.
+    fn retried_by(
+        idr_owed: &mut bool,
+        frames: &[bool],
+        made: &[Option<u8>],
+    ) -> (Vec<bool>, Vec<Result<bool, String>>) {
+        let (mut asked, mut results, mut calls) = (Vec::new(), Vec::new(), made.iter());
+        for &keyframe in frames {
+            let mut out = Vec::new();
+            let result = retried(idr_owed, keyframe, &mut out, |keyframe, out| {
+                asked.push(keyframe);
+                Ok(match calls.next().expect("a call past the script") {
+                    None => false,
+                    Some(nal) => {
+                        out.extend_from_slice(&[0, 0, 0, 1, *nal, 0x80]);
+                        true
+                    }
+                })
+            });
+            results.push(result.map_err(|e| format!("{e:#}")));
+        }
+        (asked, results)
+    }
+
+    /// A P frame made on its retry owes no IDR: the next frame is a P frame.
+    #[test]
+    fn a_p_frame_made_on_its_retry_leaves_no_idr_owed() {
+        let mut idr_owed = false;
+        let (asked, results) =
+            retried_by(&mut idr_owed, &[false, false], &[None, Some(1), Some(1)]);
+        assert_eq!(asked, [false, false, false]);
+        assert_eq!(results, [Ok(true), Ok(true)]);
+        assert!(!idr_owed);
+    }
+
+    /// A frame made nothing of [`TRIES`] times fails, and owes an IDR,
+    /// which a P frame made in its place does not pay and the next retry
+    /// does.
+    #[test]
+    fn a_frame_never_made_fails_and_owes_an_idr_until_one_is_made() {
+        let mut idr_owed = false;
+        let mut made = vec![None; TRIES];
+        made.extend([Some(1), Some(5), Some(1)]);
+        let (asked, results) = retried_by(&mut idr_owed, &[false, false, false], &made);
+        assert!(asked[..TRIES].iter().all(|&k| !k));
+        assert_eq!(asked[TRIES..], [true, true, false]);
+        assert_eq!(
+            results[0],
+            Err(format!("VideoToolbox made no frame {TRIES} times running"))
+        );
+        assert_eq!(results[1..], [Ok(true), Ok(true)]);
+        assert!(!idr_owed);
+    }
 
     /// The encoder these tests run on: `None`, with a word, on a Mac with
     /// none that works, which `unexercised` says the cost of; and a failure
