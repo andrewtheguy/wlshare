@@ -1036,16 +1036,18 @@ otherwise: the session's default, the stream of
 [HEVC at 4:4:4 in hardware](#hevc-at-444-in-hardware), has scaling lists,
 which hevc-wasm refuses at the first unit. In that mode every stream tried,
 eight desktop samples at four quantizers and five other sizes, decodes in
-hevc-wasm to libavcodec's frames byte for byte. What it costs and what
-picture it gives for its bytes is not measured.
+hevc-wasm's native harness to libavcodec's frames byte for byte, and a
+sample of them the same in its WebAssembly module in Chrome. What it costs
+and what picture it gives for its bytes is not measured.
 
 **How.** The M2 Max of the section above, macOS 27.2.1, VideoToolbox's
 own API from Swift, hardware required, `HEVC_Main444_AutoLevel`, real time,
 no frame reordering, from the biplanar 4:4:4 buffer at full range.
-hevc-wasm at 0.0.17, its native harness `hevc-bench`, the decoder crate the
-WebAssembly module is built from, on four threads; libavcodec FFmpeg
-9.0.2's. A stream passes when `hevc-bench` decodes all of it and each
-picture's MD5 is libavcodec's. The samples are eight of `frame-samples`
+hevc-wasm at `c978315`, six commits past its release 0.0.18, its
+native harness `hevc-bench`, the decoder crate the WebAssembly module is
+built from, on four threads; libavcodec FFmpeg 9.0.2's. A stream passes
+when `hevc-bench` decodes all of it and each picture's MD5 is
+libavcodec's. The samples are eight of `frame-samples`
 (terminal at 1280x800 and 1920x1080, browser, drag, video and uncover at
 1920x1080, browser at 2880x1800@2, drag at 3840x2160@2), converted to
 full-range BT.709 4:4:4, each at quantizers 18, 30, 42 and 51 handed in on
@@ -1101,11 +1103,24 @@ conformance window. The bytes are a stream's at a fixed quantizer and are
 not set against anything here: the samples' other streams in this document
 are at the dial's quantizers, not these.
 
+**In Chrome.** The WebAssembly module itself, built from the same commit
+(`./build.sh`), in Chrome 158 on the same Mac with a fresh profile, the
+page cross-origin isolated: the module in a decode worker with a pool of
+four threads, as zDesk's page runs it, a unit at a time, each picture's
+SHA-256 (`crypto.subtle`) held to that of libavcodec's frame. A sample of
+the streams above, every sample's at quantizer 30 (terminal, browser,
+video, uncover and drag at 1920x1080, browser at 2880x1800@2, drag at
+3840x2160@2) and the browser at 1281x721 and 5120x2880, decodes to
+libavcodec's frames, every picture; the default session's stream is
+refused for its scaling lists, as natively. The page's times a picture
+are not given: the machine was not idle. The page and its run are the
+artifacts' `bench/hevc-wasm-shape-20261203/browser/`.
+
 **What it leaves.** The encoder's time a frame at each size, the bytes and
 the picture against H.264 in three planes and the tiles at the dial's
-quantizers, the WebAssembly module itself in a browser (the harness runs
-its decoder crate natively), and a Mac other than the M2 Max or a macOS
-other than 27.2.1.
+quantizers, the module's time a picture in a browser on an idle machine,
+the streams outside the sample in the browser, a browser other than
+Chrome, and a Mac other than the M2 Max or a macOS other than 27.2.1.
 
 ## The processor ahead of the bytes
 
