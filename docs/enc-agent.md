@@ -55,7 +55,8 @@ Three things to know before choosing it:
 - **All or nothing.** With the agent enabled, every picture the daemon
   codes is coded there: H.264, the default video and the tiles' regions;
   and the video at 4:4:4 (zDesk's *Video 4:4:4 (alpha)*), H.264 in three
-  planes, three streams where the video at 4:2:0 is one. With it not enabled, the agent is asked
+  planes, three streams where the video at 4:2:0 is one, or one stream of
+  HEVC by a Mac's agent ([On a Mac](#on-a-mac)). With it not enabled, the agent is asked
   for nothing, whatever the daemon's machine lacks.
 - **The same encoders either way.** The agent has the daemon's encoders and
   chooses between them as the daemon would: H.264 by its hardware encoder,
@@ -173,6 +174,18 @@ what moves, and VideoToolbox refuses some of the shapes they can be. It takes it
 there is no `--shared-memory` on a Mac, and a daemon with `shared_memory`
 set is told so and gets no stream.
 
+It codes the video at 4:4:4 as HEVC too, by the same hardware, where
+VideoToolbox codes it in the shape the page's hevc-wasm decodes, which the
+agent tries as it starts and logs: one stream of the whole picture in
+place of three planes of H.264, for a client that takes it (zDesk on
+Chrome, Edge or Firefox on a desktop, decoding it natively or through
+hevc-wasm; never Safari, whose decoder hands HEVC at 4:4:4 back at 4:2:0).
+A daemon that prefers software asks for none, the Mac's HEVC being its
+hardware's alone, nor does one whose desktop has more luma samples than
+HEVC's level 6.2 allows: those, and every other client, are sent the
+three planes. It is best effort
+([As HEVC at 4:4:4, from a Mac's agent](architecture.md#as-hevc-at-444-from-a-macs-agent)).
+
 Each [release](https://github.com/andrewtheguy/wlshare/releases) has
 `wlshare-enc-agent-macos-arm64.tar.gz`: the binary, a launchd agent to run
 it with, and this guide. It links libx264 from [Homebrew](https://brew.sh),
@@ -197,6 +210,8 @@ wlshare-enc-agent --listen 192.168.64.1:5990 --allow 192.168.64.2/32
 ```
 generated a key into /Users/me/.config/wlshare/enc_agent.key: the daemon's [enc_agent] table needs a copy of the file
 hardware H.264: VideoToolbox
+hardware HEVC at 4:4:4: VideoToolbox
+HEVC at 4:4:4 by VideoToolbox, in the shape hevc-wasm decodes
 H.264 by that hardware for a daemon that prefers it and by libx264 at superfast for one that does not
 encoding agent on 192.168.64.1:5990, for a daemon at 192.168.64.2/32: experimental, the pictures in the clear
 ```
