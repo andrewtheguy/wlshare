@@ -156,8 +156,9 @@ configuration (a 1.1, a 1.7) reaches the daemon rounded to 1/256.
 What is left of the lossless picture, planar where the desktop is still and
 the median predictor's residuals where it moves
 ([On a lossless list, every tile exact](architecture.md#the-tiles-encoding)).
-They are for a desktop client on a LAN, never a phone, a tablet or a page zDesk
-flags as tight on memory, none of which they accommodate, so a client decoder
+They are for a desktop client on a LAN, not meant for a phone, a tablet or a
+page zDesk flags as tight on memory, though they may happen to work on one,
+so a client decoder
 that takes more memory or more of the processor than RDP's planar codec is no
 cost against them. Where the desktop is still they are already about a ninth of the
 held picture's bytes or less; where it moves the planar runs it had were 6

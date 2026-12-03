@@ -403,6 +403,18 @@ ceiling, zDesk lists it for every browser on a target with
 `subtype = "wlshare"` whose picture is the video, and passes each frame to the
 browser as it came. A client that does not list it is unchanged.
 
+The stream at H.264 4:2:0, with neither codec beside it below, is the base
+of all the daemon's pictures: the one meant to work on every browser,
+desktop and mobile alike, Safari on an iPhone or an iPad among them, and
+the one whose working there comes first. A browser whose decoder takes no
+H.264 is an edge case not accommodated. Every other picture, the lossless
+ones included, is not the base. The lossy ones — this stream as VP9 or in
+three planes, and the progressive tiles ([below](#the-tiles-encoding)) —
+are not promised on a mobile client: one may work there, but none is held
+back or fixed there at the base's expense, and zDesk greys one a browser
+refuses. The lossless tiles, still or moving, are not meant for a mobile
+client, though they may happen to work on one.
+
 A client that lists it gets it instead of a standard pixel encoding, wherever
 in the list it is. One thing beside it in the list says what the stream is to
 be: `WLS9` (`0x574c5339`) asks for it as VP9 at 4:4:4
@@ -1544,10 +1556,12 @@ the picture.
   PROGRESSIVE, as a Windows host draws its desktop where it has no H.264,
   and copies and the cache as above. It has no stream by design: the page
   draws it with the module that composes an RDP host's pipeline alone, no
-  video decoder beside it, light enough for a phone, a tablet or a page
-  short of memory, where a stream for each region would put up to four
-  decoders beside the module, as an RDP host's mixed pipeline does, and
-  leave a browser with no H.264 decoder without the picture. So on a slow
+  video decoder beside it, where a stream for each region would put up to
+  four decoders beside the module, as an RDP host's mixed pipeline does.
+  Being light is not a promise to a phone, a tablet or a page short of
+  memory, nor is it for a browser with no H.264 decoder: the base picture
+  for every browser is the video at 4:2:0
+  ([The video encoding](#the-video-encoding)). So on a slow
   link and a large desktop its frame rate falls, as the host's does without
   H.264, where streams would hold it up
   ([measured, and not taken](tiles-performance.md#a-walked-lists-streams-not-taken)).
