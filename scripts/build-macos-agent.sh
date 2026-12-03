@@ -9,8 +9,9 @@
 # runs on needs `brew install x264` too, and a binary that links anything
 # else past the system's own (libSystem, libiconv and the four frameworks
 # VideoToolbox is reached through) stops the build here, as does one built
-# for another macOS than .cargo/config.toml says, or linking a libx264 built
-# for a newer one.
+# for another macOS than .cargo/config.toml says. The libx264 it is built
+# against is not shipped, and its macOS is the build machine's: the Mac it
+# runs on has Homebrew's for its own.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -44,20 +45,14 @@ otool -L "${BIN}"
   exit 1
 }
 
-# The oldest macOS it runs on, MACOSX_DEPLOYMENT_TARGET in .cargo/config.toml:
-# the binary's, and no newer one for the libx264 it links.
+# The oldest macOS it runs on, MACOSX_DEPLOYMENT_TARGET in .cargo/config.toml.
 minos() { otool -l "$1" | awk '/LC_BUILD_VERSION/ { found = 1 } found && $1 == "minos" { print $2; exit }'; }
 MINIMUM=$(sed -n 's/^MACOSX_DEPLOYMENT_TARGET = "\(.*\)"$/\1/p' .cargo/config.toml)
-LIBX264=$(otool -L "${BIN}" | awk '/libx264/ { print $1 }')
 [ "$(minos "${BIN}")" = "${MINIMUM}" ] || {
   echo "build-macos-agent.sh: the agent is built for macOS $(minos "${BIN}"), not ${MINIMUM}" >&2
   exit 1
 }
-[ "$(printf '%s\n' "$(minos "${LIBX264}")" "${MINIMUM}" | sort -V | tail -1)" = "${MINIMUM}" ] || {
-  echo "build-macos-agent.sh: ${LIBX264} needs macOS $(minos "${LIBX264}"), newer than ${MINIMUM}" >&2
-  exit 1
-}
-echo "for macOS ${MINIMUM} and later (libx264's: $(minos "${LIBX264}"))"
+echo "for macOS ${MINIMUM} and later"
 
 OUT=dist/macos/arm64
 NAME=wlshare-enc-agent-macos-arm64
