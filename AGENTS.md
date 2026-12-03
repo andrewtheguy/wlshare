@@ -8,9 +8,7 @@
   private extensions' bytes), platform-independent and tested elsewhere with
   `cargo test -p wlshare-proto`; `wlshare-core` (what the daemon shares with
   the encoding agent: the video's encoders, H.264 by the hardware through
-  libva and by libx264 (`h264/`), VP9 at 4:4:4 by libvpx (`vp9.rs`), a mock
-  in the place of the hardware HEVC encoder at 4:4:4 that is not written yet
-  (`hevc.rs`, its frames records of what it was handed and no stream), and
+  libva and by libx264 (`h264/`), VP9 at 4:4:4 by libvpx (`vp9.rs`), and
   both ends of the agent's link, its bytes built
   and parsed there and nowhere else), Linux only; `wlshare-enc-agent` (the
   experimental encoding agent, which a daemon on another machine delegates
@@ -96,8 +94,7 @@
   the machine has a VA-API encoder, its test passing with a word where it has
   none, or failing there with `WLSHARE_REQUIRE_VAAPI` set, as a run on a
   machine that is to have one sets it; the agent's link with libx264 and
-  libvpx behind it on every machine, held byte for byte to each without it,
-  and with the mock behind it at 4:4:4, held to the mock without it;
+  libvpx behind it on every machine, held byte for byte to each without it;
   testdesktop2
   (`../andrewserver`, the Proxmox host's Intel iGPU passed into it) is where
   the hardware's is run for real.

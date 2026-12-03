@@ -7,10 +7,7 @@
 //! which the agent looks for once, at startup, as a daemon does
 //! ([`vaapi::find`]), where it has one and the daemon's `video_encoder`
 //! prefers it, and by libx264 ([`x264`]) where it has none or the daemon
-//! prefers software; VP9 at 4:4:4 by libvpx ([`encoders`]). A stream the daemon
-//! asks for in HEVC at 4:4:4 gets a mock, in the place of the
-//! hardware encoder of it that is not written yet: its frames are records of
-//! what it was handed and no stream, and no session asks for one. Then it
+//! prefers software; VP9 at 4:4:4 by libvpx ([`encoders`]). Then it
 //! listens, for connections from where it was told its daemon is and nowhere
 //! else (`--allow`, which has no default), and every one that proves the
 //! pre-shared key is one stream ([`serve`]), for one daemon at a time, whose
@@ -62,7 +59,7 @@ struct Args {
     /// Memory shared with the daemon's machine, which its pictures are
     /// written into rather than sent: the file the daemon's virtual machine's
     /// ivshmem-plain device is backed by, read and written by this account
-    /// alone. The daemon's [enc_agent] table names its own end, the device.
+    /// alone. The daemon's `[enc_agent]` table names its own end, the device.
     #[arg(long, value_name = "FILE", env = "SHARED_MEMORY")]
     shared_memory: Option<PathBuf>,
 }

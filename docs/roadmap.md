@@ -29,33 +29,16 @@ an encoding agent's among them; HEVC would keep it in one stream.
   stream for the rest. In software it is not an option: libx265 costs nine
   times the progressive tiles' processor
   ([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)).
-  Behind an encoding agent it takes the stream at 4:4:4 the link already
-  has, a mock its encoder (below): the picture's three planes, the codec
-  named as the stream opens.
-
-## A hardware encoder at 4:4:4 on the encoding agent
-
-The agent codes every stream of a daemon set to it, by the encoders the
-daemon has: H.264 by its hardware or libx264, VP9 at 4:4:4 by libvpx
-([The encoding agent](architecture.md#the-encoding-agent)). Its link has a
-codec beside those for a hardware encoder at 4:4:4, the picture's three
-planes across the link: HEVC's Main 4:4:4 at eight bits. No encoder of it
-is written. A mock stands in its place (`wlshare-core`'s `hevc.rs`), its
-frames records of what it was handed and no stream, and no session opens a
-stream in it, the wire having no codec for HEVC.
-
-- **A hardware encoder at 4:4:4 in the mock's place**, HEVC's (above), on
-  the same link: it opens where the mock does and takes the picture the
-  mock takes, through VA-API where the agent's GPU has
-  `VAProfileHEVCMain444`, and over NVENC where it is NVIDIA's.
-- **A codec on the wire for it.** A client asks for the video in HEVC at
-  4:4:4 as it asks for VP9 by `WLS9`: a codec in `wlshare-proto`, the
-  protocol's version with it, and a coder in the daemon that opens the
-  agent's stream where the daemon is set to one and its own hardware's
-  where not. The client's choice of codec
-  stays a choice of codec, with no key of its own. Until then nothing
-  reaches the mock but its tests. A daemon not set to an agent asks none
-  for it, whether or not its own machine has the encoder.
+  The encoder is `wlshare-core`'s, as every encoder is, so it is the
+  daemon's own and an encoding agent's alike
+  ([The encoding agent](architecture.md#the-encoding-agent)): on the agent's
+  link a codec beside VP9's, its picture the three whole planes VP9's
+  already crosses as, named as the stream opens. A client asks for it as
+  it asks for VP9 by `WLS9`: a codec in `wlshare-proto`, the protocol's
+  version with it, the client's choice of codec staying a choice of codec,
+  with no key of its own. A daemon set to an agent has it coded there, and
+  one not set to an agent on its own machine, whether or not the agent's
+  has the encoder.
 
 ## Falling back from an agent that is away
 

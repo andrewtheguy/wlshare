@@ -25,8 +25,7 @@ wlroots compositor ── Wayland socket ──▶ compositor thread ──▶ F
 - `crates/wlshare-core` is what the daemon shares with the encoding agent:
   the video's encoders, H.264 by the GPU through libva itself and by
   libx264 through its own API (`h264/`), VP9 at 4:4:4 by libvpx (`vp9.rs`)
-  and a mock in the place of the hardware HEVC encoder at 4:4:4, which is
-  not written yet (`hevc.rs`); and both ends of the link a daemon delegates
+  and both ends of the link a daemon delegates
   its encoding over to another machine (`agent/`,
   [The encoding agent](#the-encoding-agent)). It links the system's libva,
   libva-drm, libx264 and libvpx and nothing else outside Rust, and nothing
@@ -883,26 +882,17 @@ and, over it, the encoder a daemon on its own machine would have had
 for frame at the quantizer each was asked at, and through libx264 or
 libvpx byte for byte the stream the daemon's own would have made.
 
-- **Every codec, and a mock at 4:4:4.** A client's VP9 at 4:4:4 (`WLS9`,
+- **Every codec.** A client's VP9 at 4:4:4 (`WLS9`,
   [As VP9 at 4:4:4](#as-vp9-at-444)) is one of the agent's streams, coded
-  by its libvpx; a client's H.264 at 4:4:4 in three planes (`WLS4`,
+  by its libvpx: the daemon names the codec as it opens the stream, the
+  picture crosses at 4:4:4, three whole planes at the desktop's own size, a
+  rectangle any whole pixels, and each frame is asked at VP9's quantizer, 0
+  to 63. A client's H.264 at 4:4:4 in three planes (`WLS4`,
   [As H.264 at 4:4:4, in three planes](#as-h264-at-444-in-three-planes)) is
   three of its H.264 streams, one a plane, each told whether it is a colour
-  difference's. The link has a codec beside them for the
-  hardware's at 4:4:4: HEVC's Main 4:4:4 at eight bits, the profile a Mac's
-  VideoToolbox and NVIDIA's NVENC both code
-  ([HEVC at 4:4:4 in hardware](video-performance.md#hevc-at-444-in-hardware))
-  and Intel's low-power encoder has as `VAProfileHEVCMain444`. The daemon
-  names the codec as it opens a stream, the picture crosses at 4:4:4, three
-  whole planes at the desktop's own size, a rectangle any whole pixels, and
-  each frame is asked at HEVC's quantizer, 0 to 51. That encoder is not
-  written yet. In its place the agent has a mock (`wlshare-core`'s
-  `hevc.rs`), whose frame is a record of what it was handed and no stream:
-  the profile it stands for, what was asked of the frame, how many of the
-  picture's blocks changed, and a digest of its every sample. No session
-  opens a stream in it, the wire having no codec for HEVC. It is there so
-  that the link at 4:4:4 is tested as that encoder will use it
-  ([roadmap](roadmap.md#a-hardware-encoder-at-444-on-the-encoding-agent)).
+  difference's. A hardware encoder at 4:4:4, HEVC's, would be a codec
+  beside them on the same link
+  ([roadmap](roadmap.md#texts-colour-on-the-whole-desktop-stream)).
 
 - **TCP, a connection a stream.** A picture is megabytes and every byte of it
   matters: a hole in a picture is coded as garbage, and a lost access unit
@@ -1012,7 +1002,7 @@ libvpx byte for byte the stream the daemon's own would have made.
 - **The link's bytes** are `wlshare-core`'s (`agent/link.rs`), both ends
   built and parsed there, big-endian, and laid out in that module: each end's
   hello (`WLEA`, the link's version, the random), the agent's proof, the
-  daemon's proof, the codec (H.264, HEVC at 4:4:4 or VP9 at 4:4:4), its
+  daemon's proof, the codec (H.264, or VP9 at 4:4:4), its
   flags (the hardware preferred, a plane of colour differences), the coded
   picture's size and the length of the memory it shares with the agent, the
   agent's status, and where they share memory
@@ -1194,9 +1184,7 @@ that codes as the agent's binary does, over the connection and through
 shared memory, and hold its frames, byte for byte, to libx264's on the
 daemon's own side of the link, its three planes' with each plane's setting,
 and to libvpx's, through damage, frames of none, refinements and
-keyframes, and decode them with libavcodec, and the mock of the hardware's
-HEVC behind it the same, at 4:4:4, held to the mock's on the daemon's own
-side; they hold every stream of a daemon set to an agent to the agent,
+keyframes, and decode them with libavcodec; they hold every stream of a daemon set to an agent to the agent,
 told the daemon's `video_encoder`; the hardware behind an agent both ways,
 where the machine has one.
 `wlshare-core` holds the pictures at 4:4:4 too, of odd sizes and

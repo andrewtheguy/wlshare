@@ -686,12 +686,12 @@ mod tests {
     /// picture is sent zero-copy where the account may pin it, and copied
     /// from then on, loopback having copied it ([`crate::agent::zerocopy`]).
     /// Its rows cross packed. And each again in memory the two ends share,
-    /// the stream's planes being its picture there; and each in HEVC and in
-    /// VP9 at 4:4:4, its picture three planes coded at the desktop's own size
-    /// and its rectangles of any numbers.
+    /// the stream's planes being its picture there; and each in VP9 at
+    /// 4:4:4, its picture three planes coded at the desktop's own size and
+    /// its rectangles of any numbers.
     #[test]
     fn the_agents_picture_is_the_daemons() {
-        for codec in [Codec::H264, Codec::Hevc, Codec::Vp9] {
+        for codec in [Codec::H264, Codec::Vp9] {
             for shared in [false, true] {
                 the_agents_picture_is_the_daemons_at(codec, 149, 89, shared);
                 let across = Planes::new(codec.format(), 128, 70);
@@ -1494,7 +1494,7 @@ mod tests {
         link.read_exact(&mut status).unwrap();
         assert_eq!(status[0], OK);
         let link = TcpStream::connect(&address).unwrap();
-        assert!(by_hand_in(&link, 3, 64, 48).is_err(), "no codec, no word");
+        assert!(by_hand_in(&link, 2, 64, 48).is_err(), "no codec, no word");
     }
 
     /// A stream the shared memory has no room for, its places held, is
