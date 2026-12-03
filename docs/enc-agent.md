@@ -401,7 +401,8 @@ H.264 at 4:4:4 has three pictures for its video, one a plane, so a
 than 64 MiB holds: give that 128 MiB. A connection that takes the desktop
 over from another can find the old session's pictures still there for the
 frame it was coding, so in 64 MiB a 3840×2160 desktop in H.264 at 4:4:4 can
-be refused that once, and the next connection goes through.
+be refused then. A connection made once the old session has let its
+pictures go finds room.
 
 1. **On the host, the file.** It has to be readable and writable by the
    agent's account and no other, and to stay the same file while the agent
