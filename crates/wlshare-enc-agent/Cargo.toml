@@ -70,5 +70,4 @@ assets = [
     ["../../packaging/wlshare-enc-agent.service", "usr/lib/systemd/system/", "644"],
     ["../../packaging/wlshare-enc-agent.sysusers", "usr/lib/sysusers.d/wlshare-enc-agent.conf", "644"],
     ["../../packaging/wlshare-enc-agent.default", "etc/default/wlshare-enc-agent", "644"],
-    ["../../docs/enc-agent.md", "usr/share/doc/wlshare-enc-agent/", "644"],
 ]

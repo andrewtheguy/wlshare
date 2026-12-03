@@ -2,7 +2,8 @@
 #
 #   systemctl enable --now wlshare-enc-agent
 #
-# docs/enc-agent.md, in /usr/share/doc/wlshare-enc-agent, has the rest.
+# https://github.com/andrewtheguy/wlshare/blob/main/docs/enc-agent.md has the
+# rest.
 
 # Where the agent listens: an address of this machine and a port of your
 # choosing, which the daemon's [enc_agent] table names.
