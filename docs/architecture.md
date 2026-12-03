@@ -1167,7 +1167,11 @@ daemon's settings. What differs:
   (`kVTEncodeFrameOptionKey_BaseFrameQP`, macOS 12 onward), and every slice
   of the frame is coded at it, as ffmpeg's `trace_headers` reads them back;
   VideoToolbox may still move a macroblock's about it, which it has no way
-  to turn off. An encoder that does not say it takes one
+  to turn off. A picture smaller than the frames it codes (the daemon's
+  trial's 64×64 is coded in a 192×96 frame, cropped) has the rest of the
+  frame coded as the encoder likes, at QP 51: the daemon's decoder reads
+  the quantizer of only the macroblocks the picture shows, so the trial
+  holds the picture's own to the QP asked. An encoder that does not say it takes one
   (`SupportsBaseFrameQP`) is passed over, and libx264 codes every stream.
 - **Low-latency mode where there is one** (`EnableLowLatencyRateControl`):
   no frame reordered or looked ahead of, every frame after an IDR a P frame

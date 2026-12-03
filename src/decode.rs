@@ -148,29 +148,31 @@ impl Decoder {
 
     /// Decode one access unit, as [`Self::decode`] does, and return the QP of
     /// each of its picture's macroblocks, as the decoder read them: the
-    /// picture's and each block's delta from it. For a decoder made
-    /// [`Self::with_qps`].
+    /// picture's and each block's delta from it. Only the macroblocks the
+    /// picture shows are taken: an encoder that codes a small picture in a
+    /// larger frame and crops it (VideoToolbox's) codes the rest as it likes.
+    /// For a decoder made [`Self::with_qps`].
     pub fn qps(&mut self, unit: &[u8]) -> anyhow::Result<Vec<i32>> {
         // SAFETY: the side data is read within the block count and offsets
         // libavutil laid it out with.
-        self.params(unit, |params, data| unsafe {
+        self.params(unit, |params, data, (width, height)| unsafe {
             (0..params.nb_blocks as usize)
                 .map(|block| {
-                    let at =
-                        data.add(params.blocks_offset + block * params.block_size) as *const Block;
-                    params.qp + (*at).delta_qp
+                    &*(data.add(params.blocks_offset + block * params.block_size) as *const Block)
                 })
+                .filter(|block| block.src_x < width && block.src_y < height)
+                .map(|block| params.qp + block.delta_qp)
                 .collect()
         })
     }
 
     /// Decode one unit and hand `read` what the decoder says its picture was
     /// coded at: libavutil's parameters, and where they lie, the blocks'
-    /// after them.
+    /// after them; and the picture's width and height, as cropped.
     fn params<T>(
         &mut self,
         unit: &[u8],
-        read: impl FnOnce(&Params, *const u8) -> T,
+        read: impl FnOnce(&Params, *const u8, (i32, i32)) -> T,
     ) -> anyhow::Result<T> {
         let len = i32::try_from(unit.len())?;
         // SAFETY: as `decode`'s; the side data is libavutil's own, read as
@@ -193,7 +195,8 @@ impl Decoder {
                 !side.is_null(),
                 "the decoder said no quantizer of the picture"
             );
-            let read = read(&*((*side).data as *const Params), (*side).data);
+            let size = ((*self.frame).width, (*self.frame).height);
+            let read = read(&*((*side).data as *const Params), (*side).data, size);
             ff::av_frame_unref(self.frame);
             Ok(read)
         }
