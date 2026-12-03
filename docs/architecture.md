@@ -1177,11 +1177,11 @@ daemon's settings. What differs:
   the quantizer of only the macroblocks the picture shows, so the trial
   holds the picture's own to the QP asked. An encoder that does not say it takes one
   (`SupportsBaseFrameQP`) is passed over, and libx264 codes every stream.
-- **Low-latency mode where there is one** (`EnableLowLatencyRateControl`):
+- **Low-latency mode** (`EnableLowLatencyRateControl`, in every macOS
+  the agent runs on), the one mode whose encoder takes a base quantizer:
   no frame reordered or looked ahead of, every frame after an IDR a P frame
   until another is asked, and each frame waited for before the next is
-  handed in. Out of it, where an encoder has no such mode, reordering is off
-  and only the keyframes asked for are made.
+  handed in.
 - **The stream as the others are**: High profile and CABAC, NV12 at studio
   swing, BT.601's primaries and matrix in its colour description and
   BT.709's transfer, the same curve as BT.601's under another number, the

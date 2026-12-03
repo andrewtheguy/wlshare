@@ -1,10 +1,9 @@
-//! The daemon's pictures sent to its agent where the kernel has no
-//! `MSG_ZEROCOPY`, which is everywhere but Linux: copied into the socket's
-//! buffers, as Linux's are where its kernel copies anyway
-//! (`zerocopy.rs`, which is this module on Linux). Nothing on the link
-//! changes. The daemon runs on Linux alone, so this is its end of the link
-//! built for an agent's tests elsewhere (a Mac's), which hold the agent's
-//! end to the daemon's own.
+//! The daemon's pictures sent to its agent on a Mac, whose kernel has no
+//! `MSG_ZEROCOPY`: copied into the socket's buffers, as Linux's are where
+//! its kernel copies anyway (`zerocopy.rs`, which is this module on Linux).
+//! Nothing on the link changes. The daemon runs on Linux alone, so this is
+//! its end of the link built for a Mac's agent's tests, which hold the
+//! agent's end to the daemon's own.
 
 use std::io::IoSlice;
 

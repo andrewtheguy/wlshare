@@ -255,9 +255,9 @@ impl Drop for Coding {
 }
 
 /// What a daemon that shares memory with an agent sharing none is told to
-/// do: on Linux, start the agent with the memory, or stop sharing it; off
-/// Linux (a Mac's agent), where the agent takes its pictures over the
-/// network alone, stop sharing it.
+/// do: on Linux, start the agent with the memory, or stop sharing it; on a
+/// Mac, where the agent takes its pictures over the network alone, stop
+/// sharing it.
 const SHARE_IT: &str = if cfg!(target_os = "linux") {
     "start the agent with --shared-memory, or take shared_memory out of the daemon's \
      [enc_agent] table"
@@ -797,10 +797,10 @@ mod tests {
             assert!(got == expected, "frame {n}: the agent's picture is another");
             // Only a picture large enough goes zero-copy, and only it is
             // copied by loopback all the same; where its calls may be
-            // refused, they may be copied from the first. Off Linux nothing
+            // refused, they may be copied from the first. On a Mac nothing
             // goes zero-copy.
             if sharing {
-            } else if !cfg!(target_os = "linux") {
+            } else if cfg!(target_os = "macos") {
                 assert!(!stream.zero_copy(), "frame {n}");
             } else if w * h < 1 << 20 {
                 assert!(stream.zero_copy(), "frame {n}");
@@ -1210,7 +1210,7 @@ mod tests {
     /// the next daemon's, and the first is the one kept out.
     #[test]
     #[cfg_attr(
-        not(target_os = "linux"),
+        target_os = "macos",
         ignore = "a second daemon's address is loopback's 127.0.0.2, which a Mac has not"
     )]
     fn an_agent_is_one_daemons_at_a_time() {
@@ -1257,7 +1257,7 @@ mod tests {
     /// streams.
     #[test]
     #[cfg_attr(
-        not(target_os = "linux"),
+        target_os = "macos",
         ignore = "a second daemon's address is loopback's 127.0.0.2, which a Mac has not"
     )]
     fn an_agent_lets_in_whom_it_allows_and_nobody_else() {

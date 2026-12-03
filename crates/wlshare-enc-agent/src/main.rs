@@ -96,7 +96,7 @@ fn main() -> anyhow::Result<()> {
         );
     } else {
         info!(
-            "no hardware H.264 encoder here (RUST_LOG=debug says what was tried): H.264 by libx264 at {}",
+            "no hardware H.264 encoder here: H.264 by libx264 at {}",
             x264::PRESET
         );
     }
@@ -115,7 +115,7 @@ fn main() -> anyhow::Result<()> {
         None => None,
     };
     // A Mac shares no memory with a daemon: its pictures cross the network.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     let places = None;
     let listener =
         TcpListener::bind(args.listen).with_context(|| format!("listening on {}", args.listen))?;

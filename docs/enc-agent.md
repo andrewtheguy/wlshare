@@ -194,7 +194,7 @@ wlshare-enc-agent --listen 192.168.64.1:5990 --allow 192.168.64.2/32
 
 ```
 generated a key into /Users/me/.config/wlshare/enc_agent.key: the daemon's [enc_agent] table needs a copy of the file
-hardware H.264: VideoToolbox, in low-latency mode
+hardware H.264: VideoToolbox
 H.264 by that hardware for a daemon that prefers it and by libx264 at superfast for one that does not
 encoding agent on 192.168.64.1:5990, for a daemon at 192.168.64.2/32: experimental, the pictures in the clear
 ```
@@ -649,7 +649,7 @@ daemon's:
 | --- | --- |
 | daemon: ``missing field `enabled` `` in the `[enc_agent]` table | The table has to say whether the agent is used: add `enabled = true`, or `false` to keep the table without using it. |
 | agent: `no hardware H.264 encoder here` | No VA-API H.264 encoder was found, or the account cannot open the render node, so the agent codes H.264 by libx264. Where the machine has a GPU, check `vainfo` and the driver; `RUST_LOG=debug` in the agent's environment says what was tried. |
-| agent, on a Mac: `VideoToolbox opens none that takes a quantizer on every frame` | The Mac's encoder takes no quantizer from wlshare, which a Mac with macOS before 12 or without the hardware (a virtual machine) has not: H.264 is coded by libx264. `RUST_LOG=debug` says why each try failed. |
+| agent, on a Mac: `VideoToolbox opens none that takes a quantizer on every frame` | The Mac has no hardware encoder that takes a quantizer from wlshare, as a virtual machine has none: H.264 is coded by libx264. The rest of the line says why. |
 | agent: `closed unanswered, being from nowhere this agent allows` | The connection came from an address `ALLOW` does not hold. The line starts with the address the agent saw, which is the one to allow. |
 | agent: `its key is not this agent's`, or daemon: `its key is not this daemon's` | The two key files differ. Copy the agent's again. |
 | agent: `closed unanswered, the agent being the daemon at …'s` | Another daemon has a stream open. An agent is one daemon's at a time. |

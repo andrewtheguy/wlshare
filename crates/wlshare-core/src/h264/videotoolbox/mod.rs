@@ -11,11 +11,10 @@
 //! dial, and [`find`] passes it over, every stream then libx264's.
 //!
 //! **One frame in and one out.** The session is opened in low-latency mode
-//! where the encoder has one (`EnableLowLatencyRateControl`): no frame
-//! reordered or looked ahead of, every frame after the first IDR a P frame
-//! until another is asked for; and where it has none, with reordering off
-//! and no keyframe but those asked. Each frame is waited for before
-//! [`Backend::frame`] returns.
+//! (`EnableLowLatencyRateControl`), the one mode whose encoder takes a base
+//! quantizer: no frame reordered or looked ahead of, every frame after the
+//! first IDR a P frame until another is asked for. Each frame is waited for
+//! before [`Backend::frame`] returns.
 //!
 //! **The stream as the others are.** High profile and CABAC, as VA-API's
 //! (the hardware's processor is not the host's, so nothing is given up for
@@ -36,49 +35,31 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Mutex, PoisonError};
 
-use log::{debug, info};
+use log::info;
 
 use super::{Backend, FPS, Format, Planes};
 use sys::*;
 
-/// The hardware encoder [`find`] found working: whether its sessions are
-/// opened in low-latency mode.
+/// The hardware encoder, as [`find`] found it working: what its streams are
+/// opened on.
 #[derive(Clone, Debug)]
-pub struct Hardware {
-    low_latency: bool,
-}
+pub struct Hardware(());
 
-/// Look for VideoToolbox's hardware H.264 encoder that takes a quantizer on
-/// every frame, in low-latency mode first: each tried by
-/// [`moves_its_quantizer`], and the first that works, or `None` with
-/// nothing working, the reasons logged.
+/// VideoToolbox's hardware H.264 encoder, where it takes a quantizer on
+/// every frame ([`moves_its_quantizer`]), or `None`, why logged.
 pub fn find() -> Option<Hardware> {
-    for low_latency in [true, false] {
-        let hardware = Hardware { low_latency };
-        match moves_its_quantizer(&hardware) {
-            Ok(()) => {
-                info!("hardware H.264: VideoToolbox, {}", mode(low_latency));
-                return Some(hardware);
-            }
-            Err(e) => debug!(
-                "VideoToolbox's hardware H.264, {}: {e:#}",
-                mode(low_latency)
-            ),
+    let hardware = Hardware(());
+    match moves_its_quantizer(&hardware) {
+        Ok(()) => {
+            info!("hardware H.264: VideoToolbox");
+            Some(hardware)
         }
-    }
-    info!(
-        "no hardware H.264 encoder: VideoToolbox opens none that takes a quantizer on every frame \
-         (run with RUST_LOG=debug for each attempt)"
-    );
-    None
-}
-
-/// Which way a session is opened, for the log.
-fn mode(low_latency: bool) -> &'static str {
-    if low_latency {
-        "in low-latency mode"
-    } else {
-        "out of low-latency mode"
+        Err(e) => {
+            info!(
+                "no hardware H.264 encoder: VideoToolbox opens none that takes a quantizer on every frame: {e:#}"
+            );
+            None
+        }
     }
 }
 
@@ -226,8 +207,9 @@ pub struct Stream {
 unsafe impl Send for Stream {}
 
 impl Stream {
-    /// A hardware session over a `width`×`height` picture, both even.
-    pub fn open(hardware: &Hardware, (width, height): (usize, usize)) -> anyhow::Result<Self> {
+    /// A hardware session over a `width`×`height` picture, both even, on the
+    /// encoder [`find`] found.
+    pub fn open(_: &Hardware, (width, height): (usize, usize)) -> anyhow::Result<Self> {
         anyhow::ensure!(
             width > 0 && height > 0 && width % 2 == 0 && height % 2 == 0,
             "VideoToolbox codes no {width}x{height} picture at 4:2:0"
@@ -244,12 +226,10 @@ impl Stream {
                 kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder,
                 kCFBooleanTrue,
             );
-            if hardware.low_latency {
-                specification.set(
-                    kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
-                    kCFBooleanTrue,
-                );
-            }
+            specification.set(
+                kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
+                kCFBooleanTrue,
+            );
             let source = Owned::dictionary()?;
             let format = Owned::number(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange as i32)?;
             let (width_number, height_number) = (Owned::number(w)?, Owned::number(h)?);
@@ -668,16 +648,10 @@ pub(crate) mod tests {
     fn encoder(unexercised: &str) -> Option<Hardware> {
         let found = find();
         if found.is_none() {
-            let why: Vec<_> = [true, false]
-                .into_iter()
-                .map(|low_latency| {
-                    let tried = moves_its_quantizer(&Hardware { low_latency });
-                    format!("{}: {:#}", mode(low_latency), tried.unwrap_err())
-                })
-                .collect();
+            let why = moves_its_quantizer(&Hardware(())).unwrap_err();
             assert!(
                 !required(),
-                "WLSHARE_REQUIRE_VIDEOTOOLBOX is set, and no VideoToolbox H.264 encoder works on this Mac: {why:?}"
+                "WLSHARE_REQUIRE_VIDEOTOOLBOX is set, and no VideoToolbox H.264 encoder works on this Mac: {why:#}"
             );
             eprintln!("no VideoToolbox H.264 encoder on this Mac; {unexercised}");
         }
