@@ -273,13 +273,17 @@ its bytes at 4:2:0, about 2.4 MB a picture, 570 Mbit/s at 30 frames a
 second
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#h264-at-444-in-three-planes)).
 So a gigabit link has room for such a video at 1920×1080, but less to spare
-than at 4:2:0, and a picture of noisier colour packs less; 3840×2160 at
-4:4:4 was not measured packed, and at four times the pixels wants a faster
-link than gigabit.
+than at 4:2:0, and a picture of noisier colour packs less. 3840×2160 at
+4:4:4 was not measured packed. As an estimate for a full-screen video like
+the sample, 1.6 times the 1120 Mbit/s that video packs to at 3840×2160 and
+4:2:0 is about 1.8 Gbit/s at 30 frames a second, past the 3.9 MB a picture a gigabit link carries at that
+rate, so it would want a faster link; what crosses depends on how much of
+the desktop changes, how well it packs and its frame rate, and a desktop
+where less moves needs less.
 
-It costs wlshare's machine one to two milliseconds of its processor for a
-whole 1920×1080 picture of that video, and the agent's a little more to
-unpack it, by the processor: 1.7 ms and 2.2 on an Intel i5-8400T, 1.1 and
+Packing costs wlshare's machine one to two milliseconds of its processor
+for a whole 1920×1080 picture of that video at 4:2:0, and the agent's a
+little more to unpack it, by the processor: 1.7 ms and 2.2 on an Intel i5-8400T, 1.1 and
 1.3 on an AMD EPYC 9845. It is four times that at 3840×2160, and a quarter
 of it for a scrolled page
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
