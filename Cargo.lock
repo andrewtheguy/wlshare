@@ -1950,7 +1950,6 @@ dependencies = [
  "rand",
  "sha2",
  "socket2",
- "wlshare-vpx-sys",
  "x264-sys",
 ]
 
@@ -1967,17 +1966,9 @@ dependencies = [
 
 [[package]]
 name = "wlshare-proto"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "thiserror",
-]
-
-[[package]]
-name = "wlshare-vpx-sys"
-version = "0.0.144"
-dependencies = [
- "bindgen 0.73.2",
- "pkg-config",
 ]
 
 [[package]]

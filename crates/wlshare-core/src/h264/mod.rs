@@ -80,8 +80,8 @@ pub enum Format {
     /// picture's width in pairs and half its height, the picture coded at
     /// even sides.
     Nv12,
-    /// 4:4:4, for VP9: a U plane and a V plane each
-    /// the picture's size, the picture coded at its own.
+    /// 4:4:4, for HEVC at 4:4:4: a U plane and a V plane each the
+    /// picture's size, the picture coded at its own.
     I444,
 }
 

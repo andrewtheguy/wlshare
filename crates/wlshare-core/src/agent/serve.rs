@@ -4,9 +4,10 @@
 //! Each connection has a thread of its own, the picture as the daemon last
 //! sent it, and an encoder over it, which the agent's binary opens as the
 //! daemon asks: H.264 on the VA display it opened for the daemon, or by
-//! libx264, and VP9 by libvpx. A connection that fails its
-//! handshake is closed without a word, and one whose stream fails is told
-//! why and closed, which fails the daemon's stream and its session.
+//! libx264, and HEVC at 4:4:4 by the mock of its hardware encoder. A
+//! connection that fails its handshake is closed without a word, and one
+//! whose stream fails is told why and closed, which fails the daemon's
+//! stream and its session.
 //!
 //! An agent is for the one machine that delegates its encoding to it, over a
 //! link with nothing else on it worth the name: the virtual machine beside it on
@@ -40,7 +41,7 @@ use log::{info, warn};
 use crate::agent::allow::Net;
 use crate::agent::link;
 use crate::agent::link::{
-    CODED_HEAD, Codec, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MARK, MAX_PIXELS, Mac as _, NO_FRAME,
+    CODED_HEAD, Codec, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MARK, MAX_SIDE, Mac as _, NO_FRAME,
     OPENED, Request, Role, SEEN, Span, Timed, coded_head, failed, hello, keepalive, nonce, placed,
     proof, read_hello, read_open_request, read_places,
 };
@@ -440,12 +441,7 @@ fn connection(
     let made = (|| {
         let even = format == Format::I444 || (width % 2 == 0 && height % 2 == 0);
         anyhow::ensure!(
-            width > 0
-                && height > 0
-                && even
-                && width <= codec.max_side()
-                && height <= codec.max_side()
-                && width * height <= MAX_PIXELS,
+            width > 0 && height > 0 && even && width <= MAX_SIDE && height <= MAX_SIDE,
             "a {width}x{height} picture is not one an agent codes in {codec}"
         );
         let places = match (shared, &door.places) {
@@ -691,12 +687,12 @@ mod tests {
     /// picture is sent zero-copy where the account may pin it, and copied
     /// from then on, loopback having copied it ([`crate::agent::zerocopy`]).
     /// Its rows cross packed. And each again in memory the two ends share,
-    /// the stream's planes being its picture there; and each in VP9 at
+    /// the stream's planes being its picture there; and each in HEVC at
     /// 4:4:4, its picture three planes coded at the desktop's own size and
     /// its rectangles of any numbers.
     #[test]
     fn the_agents_picture_is_the_daemons() {
-        for codec in [Codec::H264, Codec::Vp9] {
+        for codec in [Codec::H264, Codec::Hevc] {
             for shared in [false, true] {
                 the_agents_picture_is_the_daemons_at(codec, 149, 89, shared);
                 let across = Planes::new(codec.format(), 128, 70);
@@ -1489,15 +1485,6 @@ mod tests {
             let why = why(&mut link);
             assert!(why.contains(said), "{why}");
         }
-
-        // VP9 takes any side libvpx does at home, past H.264's, within the
-        // pixels any picture may have, which are refused before an encoder
-        // is opened.
-        let (_wide, status) = open_in(1, 9001, 47);
-        assert_eq!(status, OK, "a 9001x47 picture in VP9");
-        let (mut link, status) = open_in(1, 16384, 4097);
-        assert_eq!(status, FAILED, "16384x4097 is past 8192x8192's pixels");
-        assert!(why(&mut link).contains("picture"));
 
         let (mut link, status) = open_in(1, 63, 47);
         assert_eq!(status, OK);

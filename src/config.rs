@@ -65,8 +65,8 @@ pub struct Config {
     /// Experimental: the video's encoding delegated to another machine,
     /// through the agent it runs (`wlshare-enc-agent`), in place of this
     /// host's. Used where the table says `enabled = true`
-    /// ([`Config::agent`]); then every stream is coded there, H.264, its
-    /// three planes at 4:4:4 and VP9 at 4:4:4 alike, by the encoders this
+    /// ([`Config::agent`]); then every stream is coded there, H.264 and its
+    /// three planes at 4:4:4 alike, by the encoders this
     /// host would have used, chosen by `video_encoder`, and a session that
     /// needs one while the agent is away fails. Not enabled, nothing is
     /// asked of the agent.

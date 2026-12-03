@@ -280,7 +280,6 @@ fn run(
     let expected = Picture {
         width: usize::from(format.width),
         height: usize::from(format.height),
-        full_chroma: false,
     };
     let feed = Rc::new(RefCell::new(Feed {
         client,
@@ -562,7 +561,6 @@ mod tests {
         let largest = Picture {
             width: 4096,
             height: 2304,
-            full_chroma: false,
         };
         assert!(i32::try_from(largest.bytes()).is_ok());
     }

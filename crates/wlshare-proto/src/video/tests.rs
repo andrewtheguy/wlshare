@@ -16,32 +16,17 @@ fn a_frame_header_is_the_length() {
 
 #[test]
 fn the_list_names_the_stream_s_codec() {
-    let (video, vp9, planes) = (
-        crate::ENCODING_VIDEO,
-        crate::ENCODING_VP9,
-        crate::ENCODING_PLANES,
-    );
-    assert_eq!(planes.to_be_bytes(), *b"WLS4");
-    assert_eq!(Codec::listed(&[video, 16]), Ok(Some(Codec::H264)));
-    assert_eq!(Codec::listed(&[16, vp9, video]), Ok(Some(Codec::Vp9)));
-    assert_eq!(
-        Codec::listed(&[planes, 16, video]),
-        Ok(Some(Codec::H264Planes))
-    );
-    // Beside nothing each asks for nothing, as the tiles' own are.
-    assert_eq!(Codec::listed(&[16, vp9]), Ok(None));
-    assert_eq!(Codec::listed(&[16, planes, vp9]), Ok(None));
-    assert_eq!(Codec::listed(&[crate::ENCODING_TILES, vp9]), Ok(None));
-    // One stream has one codec.
-    assert_eq!(
-        Codec::listed(&[video, vp9, planes]),
-        Err(VideoListError::TwoCodecs)
-    );
+    let (video, full) = (crate::ENCODING_VIDEO, crate::ENCODING_444);
+    assert_eq!(full.to_be_bytes(), *b"WLS4");
+    assert_eq!(Codec::listed(&[video, 16]), Some(Codec::H264));
+    assert_eq!(Codec::listed(&[full, 16, video]), Some(Codec::H264Planes));
+    // Beside nothing it asks for nothing, as the tiles' own are.
+    assert_eq!(Codec::listed(&[16, full]), None);
+    assert_eq!(Codec::listed(&[crate::ENCODING_TILES, full]), None);
     assert_eq!(Codec::H264.encodings(), [video]);
-    assert_eq!(Codec::Vp9.encodings(), [video, vp9]);
-    assert_eq!(Codec::H264Planes.encodings(), [video, planes]);
-    for codec in [Codec::H264, Codec::Vp9, Codec::H264Planes] {
-        assert_eq!(Codec::listed(&codec.encodings()), Ok(Some(codec)));
+    assert_eq!(Codec::H264Planes.encodings(), [video, full]);
+    for codec in [Codec::H264, Codec::H264Planes] {
+        assert_eq!(Codec::listed(&codec.encodings()), Some(codec));
     }
 }
 

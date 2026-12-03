@@ -34,13 +34,13 @@ filling the screen is the whole picture every frame. In H.264 at 4:2:0,
 the base video, at 1920×1080 that is 3 MB a frame, about 750 Mbit/s at 30
 frames a second, and at 3840×2160 four times that, 3 Gbit/s; packed, about
 half of it at 1920×1080 and under two fifths at 3840×2160 where it packs as
-the video measured did. At 4:4:4 it is more: twice that in VP9, and three
-times in H.264's three planes until packed, 6 and 9 Gbit/s at 3840×2160
-([the figures by codec](#packed-pictures-over-the-network)). A link
+the video measured did. At 4:4:4 it is more: three times that until packed,
+9 Gbit/s at 3840×2160
+([the figures at 4:4:4](#packed-pictures-over-the-network)). A link
 that cannot carry it has the frame rate fall, and a frame that takes five
-seconds ends the session. In H.264 at 4:4:4 (zDesk's *H.264 4:4:4
-(alpha)*) a frame is three, one for each of the picture's planes, coded one
-after another and each given its own five seconds.
+seconds ends the session. At 4:4:4 (zDesk's *Video 4:4:4 (alpha)*) a frame
+is three, one for each of the picture's planes, each a picture of H.264,
+coded one after another and each given its own five seconds.
 
 It is not for Wi-Fi, a link between sites, or the internet. The pictures
 cross the link in the clear, packed or not: the key the two machines share
@@ -50,16 +50,14 @@ Three things to know before choosing it:
 
 - **All or nothing.** With the agent enabled, every picture the daemon
   codes is coded there: H.264, the default video and the tiles' regions;
-  H.264 at 4:4:4 in three planes (zDesk's *H.264 4:4:4 (alpha)*), three
-  streams of H.264 where the video at 4:2:0 is one; and VP9 at 4:4:4
-  (zDesk's *VP9 4:4:4 (alpha)*). With it not enabled, the agent is asked
+  and the video at 4:4:4 (zDesk's *Video 4:4:4 (alpha)*), H.264 in three
+  planes, three streams where the video at 4:2:0 is one. With it not enabled, the agent is asked
   for nothing, whatever the daemon's machine lacks.
 - **The same encoders either way.** The agent has the daemon's encoders and
   chooses between them as the daemon would: H.264 by its hardware encoder,
   through VA-API, where it has one and the daemon's `video_encoder` is
   `"prefer-hardware"`, its default, and by libx264 on its processor where it
-  has none or `video_encoder` is `"prefer-software"`; VP9 by libvpx. A
-  picture comes out the same whichever machine codes it.
+  has none or `video_encoder` is `"prefer-software"`. A picture comes out the same whichever machine codes it.
 - **No fallback.** A daemon set to an agent codes nothing itself. With the
   agent away, a session that needs a stream ends, and the next one tries
   the agent again. Falling back to the daemon's own encoders is
@@ -69,7 +67,7 @@ Three things to know before choosing it:
 
 ## The agent's machine
 
-Any machine codes with libx264 and libvpx, which the package brings. For
+Any machine codes with libx264, which the package brings. For
 H.264 on a GPU, it needs one with a VA-API H.264 encoder and that GPU's
 driver: Intel's (`intel-media-va-driver`, or
 `intel-media-va-driver-non-free` for some chips) or Mesa's for AMD
@@ -91,7 +89,7 @@ joins.
 Each [release](https://github.com/andrewtheguy/wlshare/releases) has the
 agent's package beside the daemon's, for Debian trixie and Ubuntu 26.04
 (resolute), on amd64 and arm64: `wlshare-enc-agent-<suite>-<arch>.deb`. It
-depends on libva, libx264 and libvpx, the encoders' libraries, and a
+depends on libva and libx264, the encoders' libraries, and a
 `systemd-sysusers` (systemd's own, on most machines) that makes the render
 group its unit runs in where the machine has none, and brings nothing else
 of the daemon's.
@@ -133,7 +131,7 @@ A working agent logs the encoders it found and where it listens:
 ```
 generated a key into /var/lib/wlshare-enc-agent/enc_agent.key: the daemon's [enc_agent] table needs a copy of the file
 hardware H.264: /dev/dri/renderD128 through VA-API, its shader encoder
-H.264 by that hardware for a daemon that prefers it and by libx264 at superfast for one that does not; VP9 at 4:4:4 by libvpx
+H.264 by that hardware for a daemon that prefers it and by libx264 at superfast for one that does not
 encoding agent on 192.168.1.20:5990, for a daemon at 192.168.1.10/32: experimental, the pictures in the clear
 ```
 
@@ -144,9 +142,9 @@ If a firewall runs on the machine, open the port to the daemon's address.
 
 ### Without the package
 
-The agent is one binary that links libva, libx264 and libvpx and nothing
-else of wlshare's. On a machine with Rust, `libva-dev`, `libx264-dev`,
-`libvpx-dev` and `libclang-dev`:
+The agent is one binary that links libva and libx264 and nothing else of
+wlshare's. On a machine with Rust, `libva-dev`, `libx264-dev` and
+`libclang-dev`:
 
 ```sh
 cargo build --release -p wlshare-enc-agent
@@ -154,8 +152,8 @@ target/release/wlshare-enc-agent --listen 192.168.1.20:5990 --allow 192.168.1.10
 ```
 
 Run this way it keeps its key in `$XDG_CONFIG_HOME/wlshare/enc_agent.key`,
-or the file `--key-file` names, and needs `libva2`, `libva-drm2`, libx264,
-libvpx and, for the hardware, the driver on the machine it runs on.
+or the file `--key-file` names, and needs `libva2`, `libva-drm2`, libx264
+and, for the hardware, the driver on the machine it runs on.
 `--allow` is repeated, or given commas, for more than one block.
 
 ## The daemon's machine
@@ -202,7 +200,7 @@ Restart the daemon (`systemctl --user restart wlshare`). Its log says which
 it found:
 
 ```
-H.264 and VP9: the agent at 192.168.1.20:5990, experimental, H.264 by its hardware where it has some, libx264 where not
+H.264: the agent at 192.168.1.20:5990, experimental, by its hardware where it has some, libx264 where not
 ```
 
 or, with the agent not answering, a warning that says why, and that sessions
@@ -264,18 +262,16 @@ packed. The agent's log, below, says what a stream's pictures packed
 to and in how many frames: the megabytes a frame, times 8 and the frames a
 second, are its megabits a second.
 
-A picture at 4:4:4 carries the colour whole. In VP9 at 4:4:4 it is three
-planes the desktop's size where 4:2:0 has one and a half, twice the bytes
-before it is packed: 6.2 MB a 1920×1080 picture and 24.9 MB a 3840×2160
-one. H.264 at 4:4:4 in three planes is three pictures at 4:2:0, one a
-plane, each with colour of its own that is flat: packed, that colour is a
-byte a row, so the three come to about what VP9's picture does; copied
-([`compress = false`](#turning-it-off)), it crosses whole, three times
-H.264 at 4:2:0's, 9.3 MB a 1920×1080 picture and 37.3 MB a 3840×2160 one.
-The same video in VP9
-at 4:4:4 packed to 2.16 MB a 1920×1080 picture, 519 Mbit/s at 30 frames a
-second, and to 6.62 MB, 1.59 Gbit/s, at 3840×2160; other clips came to
-427–537 Mbit/s and 1.58–1.88 Gbit/s
+A picture at 4:4:4 carries the colour whole: three planes the desktop's
+size where 4:2:0 has one and a half. In H.264 it is three pictures at
+4:2:0, one a plane, each with colour of its own that is flat: packed, that
+colour is a byte a row, so the three come to about what the three planes
+do alone; copied ([`compress = false`](#turning-it-off)), it crosses whole,
+three times H.264 at 4:2:0's, 9.3 MB a 1920×1080 picture and 37.3 MB a
+3840×2160 one. The same video at 4:4:4, three whole planes a picture,
+packed to 2.16 MB a 1920×1080 picture, 519 Mbit/s at 30 frames a second, and to 6.62 MB,
+1.59 Gbit/s, at 3840×2160; other clips came to 427–537 Mbit/s and
+1.58–1.88 Gbit/s
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#lossless-packing-for-a-444-agent-link)).
 So a gigabit link has room for such a video at 1920×1080, but not for every
 picture: at its worst a 1920×1080 picture at 4:4:4 packs to about 6.4 MB,
@@ -323,8 +319,7 @@ within 1%
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
 Sent as they are, a video filling a 1920×1080 screen is 750 Mbit/s at 30
 frames a second and one filling a 3840×2160 screen 3 Gbit/s in H.264 at
-4:2:0, twice that in VP9 at 4:4:4 and three times in H.264 at 4:4:4's three
-planes, every second it plays: a link that cannot keep that up has the frame rate fall, so where
+4:2:0, and three times that at 4:4:4, every second it plays: a link that cannot keep that up has the frame rate fall, so where
 in doubt leave it on. The agent takes either without being told. With
 `shared_memory` set the pictures do not cross the connection, only each
 frame's rectangles and the coded frame back, and `compress` does
@@ -384,7 +379,7 @@ is its `ALLOW`. Here the host is `192.168.1.20` on the bridge and the guest
    ```sh
    systemctl --user restart wlshare
    journalctl --user -u wlshare | grep 'the agent at'
-   # H.264 and VP9: the agent at 192.168.1.20:5990, experimental, H.264 by its hardware where it has some, libx264 where not
+   # H.264: the agent at 192.168.1.20:5990, experimental, by its hardware where it has some, libx264 where not
    ```
 
 Both run the same release of wlshare, so upgrade the two together.
@@ -427,8 +422,8 @@ memory is a file on the host. What it costs:
   write into them. The key covers the network alone.
 
 The memory is laid out by the agent, a picture a stream: in H.264 at
-4:2:0, about 3.1 MB a 1920×1080 picture and 12.4 MB a 3840×2160 one, and
-in VP9 at 4:4:4, three whole planes, twice that, 6.2 MB and 24.9 MB. A stream it has no room for
+4:2:0, about 3.1 MB a 1920×1080 picture and 12.4 MB a 3840×2160 one. A
+stream it has no room for
 is refused: its pictures are never sent over the network in the memory's
 place. The whole desktop's video stream refused ends its session, as with
 an agent that is away, and so does a tiles session's H.264 region opened
@@ -438,14 +433,12 @@ had. A resized
 desktop's stream takes the place its old one lets go. So give it room for
 the streams that are open at once: 64 MiB holds twenty 1920×1080
 pictures in H.264 at 4:2:0 or five 3840×2160 ones, plenty for a session or
-two, and two 3840×2160 desktops in VP9 at 4:4:4, 50 MB, but not one of
-7680×4320, which takes 95 MiB in VP9 at 4:4:4: give that 128 MiB. A session in
-H.264 at 4:4:4 has three pictures for its video, one a plane, so a
-3840×2160 desktop's takes 37 MB of it, and two such displays side by side
+two. A session at 4:4:4 has three pictures for its video, one a plane, so
+a 3840×2160 desktop's takes 37 MB of it, and two such displays side by side
 (zDesk's second display asks for the codec the first has) take 75 MB, more
 than 64 MiB holds: give that 128 MiB. A connection that takes the desktop
 over from another can find the old session's pictures still there for the
-frame it was coding, so in 64 MiB a 3840×2160 desktop in H.264 at 4:4:4 can
+frame it was coding, so in 64 MiB a 3840×2160 desktop at 4:4:4 can
 be refused then. A connection made once the old session has let its
 pictures go finds room.
 

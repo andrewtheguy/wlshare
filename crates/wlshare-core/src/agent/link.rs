@@ -4,14 +4,16 @@
 //!
 //! A daemon set to an agent has every stream of its video coded there and
 //! none on its own machine: the daemon converts the picture as it does for
-//! its own encoders, NV12 for H.264 and three whole planes at 4:4:4 for VP9,
-//! sends the agent what changed of it, and is sent the access unit back. The
-//! agent holds a copy of the picture and an encoder over it, chosen as the
-//! daemon would have chosen its own: H.264 by the agent's hardware
-//! ([`crate::h264::vaapi`]) where it has some and the daemon prefers it, else
-//! by libx264 ([`crate::h264::x264`]), and VP9 by libvpx ([`crate::vp9`]), at
-//! the settings the daemon's own would have, so the stream is the one the
-//! daemon would have coded, quantizer by quantizer.
+//! its own encoders, NV12 for H.264, sends the agent what changed of it, and
+//! is sent the access unit back. The agent holds a copy of the picture and an
+//! encoder over it, chosen as the daemon would have chosen its own: H.264 by
+//! the agent's hardware ([`crate::h264::vaapi`]) where it has some and the
+//! daemon prefers it, else by libx264 ([`crate::h264::x264`]), at the
+//! settings the daemon's own would have, so the stream is the one the daemon
+//! would have coded, quantizer by quantizer. A stream in HEVC at 4:4:4 is the
+//! same with three whole planes at 4:4:4 for its picture, for the hardware
+//! encoder of it that is not written yet: a mock stands in its place
+//! ([`crate::hevc`]), and no session asks for one.
 //!
 //! **TCP, a connection a stream.** A picture is megabytes and every byte of it
 //! matters: a hole in a picture is coded as garbage, and a lost access unit
@@ -37,7 +39,7 @@
 //! link's version and 32 random bytes, and reads the other's; a version that
 //! is not this one ends the connection, since both ends are wlshare and are
 //! to be the same release. The agent sends its proof, 32 bytes; the daemon its
-//! own, the codec, a byte ([`Codec`]: 0 for H.264, 1 for VP9 at 4:4:4), a
+//! own, the codec, a byte ([`Codec`]: 0 for H.264, 1 for HEVC at 4:4:4), a
 //! byte of flags for how it is coded ([`HARDWARE`],
 //! [`COLOUR_DIFFERENCES`]), the coded picture's width and height, each
 //! `u16`, and the length of the
@@ -113,7 +115,7 @@ const MAGIC: [u8; 4] = *b"WLEA";
 
 /// The link's version, which both ends must share: any change to its bytes
 /// is another.
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 10;
 
 /// A hello's random.
 pub const NONCE: usize = 32;
@@ -132,12 +134,8 @@ pub const HELLO: usize = MAGIC.len() + 2 + NONCE;
 /// hexadecimal are.
 pub const MIN_KEY: usize = 32;
 
-/// The most pixels a picture an agent takes has, in any codec: 8192×8192's,
-/// what H.264's longest sides allow, so that VP9's sides, which go further,
-/// take a desktop as wide as the request carries but no picture larger
-/// than the agent's memory and libvpx's buffers bear (a 8192×8192 one at
-/// 4:4:4 is 192 MiB of planes), checked before the encoder opens.
-pub const MAX_PIXELS: usize = 8192 * 8192;
+/// The longest side of a picture an agent takes, past any H.264 level's.
+pub const MAX_SIDE: usize = 8192;
 
 /// What a stream is coded in, which the daemon names as it asks for one,
 /// and with it the picture's format: the codecs an agent codes.
@@ -145,9 +143,9 @@ pub const MAX_PIXELS: usize = 8192 * 8192;
 pub enum Codec {
     /// H.264, its picture NV12 ([`Format::Nv12`]).
     H264,
-    /// VP9, its picture at 4:4:4 ([`Format::I444`]): profile 1, by libvpx
-    /// ([`crate::vp9`]).
-    Vp9,
+    /// HEVC, its picture at 4:4:4 ([`Format::I444`]): Main 4:4:4, whose
+    /// encoder is a mock until the hardware's is written ([`crate::hevc`]).
+    Hevc,
 }
 
 impl Codec {
@@ -155,27 +153,16 @@ impl Codec {
     pub fn format(self) -> Format {
         match self {
             Self::H264 => Format::Nv12,
-            Self::Vp9 => Format::I444,
+            Self::Hevc => Format::I444,
         }
     }
 
-    /// The longest side of a picture an agent takes in the codec, the one
-    /// the daemon's own encoder of it takes: 8192 for H.264, past any of
-    /// its levels', and for VP9 any side the request's 16 bits carry, as
-    /// libvpx takes at home, within [`MAX_PIXELS`].
-    pub fn max_side(self) -> usize {
-        match self {
-            Self::H264 => 8192,
-            Self::Vp9 => usize::from(u16::MAX),
-        }
-    }
-
-    /// The coarsest of the codec's quantizers: 51, H.264's, and 63,
-    /// VP9's.
+    /// The coarsest of the codec's quantizers: 51, H.264's and HEVC's
+    /// both.
     pub fn coarsest(self) -> u8 {
         match self {
             Self::H264 => 51,
-            Self::Vp9 => 63,
+            Self::Hevc => crate::hevc::COARSEST,
         }
     }
 
@@ -183,7 +170,7 @@ impl Codec {
     fn byte(self) -> u8 {
         match self {
             Self::H264 => 0,
-            Self::Vp9 => 1,
+            Self::Hevc => 1,
         }
     }
 
@@ -191,7 +178,7 @@ impl Codec {
     fn of(byte: u8) -> anyhow::Result<Self> {
         match byte {
             0 => Ok(Self::H264),
-            1 => Ok(Self::Vp9),
+            1 => Ok(Self::Hevc),
             other => anyhow::bail!("{other} names no codec"),
         }
     }
@@ -201,7 +188,7 @@ impl std::fmt::Display for Codec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::H264 => "H.264",
-            Self::Vp9 => "VP9 at 4:4:4",
+            Self::Hevc => "HEVC at 4:4:4",
         })
     }
 }
@@ -209,7 +196,7 @@ impl std::fmt::Display for Codec {
 /// A request's flag: the stream is coded by the agent's hardware encoder of
 /// the codec where it has one, as the daemon's `video_encoder` at
 /// `prefer-hardware` asks; without it, on the agent's processor. H.264's
-/// alone: VP9 is libvpx's either way, whatever it says.
+/// alone: HEVC is the mock's, whatever it says.
 pub const HARDWARE: u8 = 1;
 /// A request's flag: the stream's luma is a plane of colour differences, a
 /// plane of H.264 at 4:4:4 in three, which libx264 searches to a fraction of
@@ -716,8 +703,7 @@ pub struct Frame {
     pub keyframe: bool,
     /// The encoder is to look at every macroblock again.
     pub refine: bool,
-    /// The quantizer, the stream's codec's: 0 to 51, H.264's, or 0 to 63,
-    /// VP9's.
+    /// The quantizer, the stream's codec's: 0 to 51, H.264's and HEVC's.
     pub quantizer: u8,
     /// How many rectangles follow.
     pub spans: u32,
@@ -915,18 +901,18 @@ mod tests {
             hardware: false,
             samples: Samples::Luma,
         };
-        let vp9 = Request {
-            codec: Codec::Vp9,
+        let hevc = Request {
+            codec: Codec::Hevc,
             coding: software,
             size: (1921, 1081),
             shared: 0,
         };
-        let request = open_request(&proof, vp9);
+        let request = open_request(&proof, hevc);
         assert_eq!(
             request[PROOF..],
             [1, 0, 0x07, 0x81, 0x04, 0x39, 0, 0, 0, 0, 0, 0, 0, 0]
         );
-        assert_eq!(read_open_request(&mut &request[..]).unwrap(), (proof, vp9));
+        assert_eq!(read_open_request(&mut &request[..]).unwrap(), (proof, hevc));
         let why = |at: usize, byte: u8| {
             let mut other = request;
             other[PROOF + at] = byte;
@@ -934,7 +920,7 @@ mod tests {
         };
         assert!(why(0, 2).contains("2 names no codec"));
         assert!(why(1, 4).contains("name no coding"));
-        assert!(why(1, COLOUR_DIFFERENCES).contains("VP9 at 4:4:4 is no plane"));
+        assert!(why(1, COLOUR_DIFFERENCES).contains("HEVC at 4:4:4 is no plane"));
 
         // The places its streams hold, each where it starts and its length.
         let held = [0x1000..0x5000, 0x10_0000..0x10_2000];
@@ -989,7 +975,7 @@ mod tests {
         assert_eq!(both.header(), [FRAME, KEYFRAME | REFINE, 0, 0, 0, 0, 1]);
         for frame in [frame, refining, both] {
             let header = frame.header();
-            for codec in [Codec::H264, Codec::Vp9] {
+            for codec in [Codec::H264, Codec::Hevc] {
                 assert_eq!(
                     Frame::read(header[0], &mut &header[1..], codec).unwrap(),
                     frame
@@ -1002,11 +988,13 @@ mod tests {
                 .to_string()
         };
         assert!(why(9, &[0, 28, 0, 0, 0, 0], Codec::H264).contains("not a frame"));
-        // A quantizer past 51 is no H.264 one, and past 63 no VP9 one.
+        // A quantizer past 51 is neither codec's.
         assert!(why(FRAME, &[0, 52, 0, 0, 0, 0], Codec::H264).contains("no H.264 quantizer"));
-        let vp9 = Frame::read(FRAME, &mut &[0, 63, 0, 0, 0, 0][..], Codec::Vp9).unwrap();
-        assert_eq!(vp9.quantizer, 63);
-        assert!(why(FRAME, &[0, 64, 0, 0, 0, 0], Codec::Vp9).contains("no VP9 at 4:4:4 quantizer"));
+        let hevc = Frame::read(FRAME, &mut &[0, 51, 0, 0, 0, 0][..], Codec::Hevc).unwrap();
+        assert_eq!(hevc.quantizer, 51);
+        assert!(
+            why(FRAME, &[0, 52, 0, 0, 0, 0], Codec::Hevc).contains("no HEVC at 4:4:4 quantizer")
+        );
         assert!(Frame::read(FRAME, &mut &[0, 28, 0][..], Codec::H264).is_err());
 
         assert_eq!(coded_head(0x0A0B_0C0D), [OK, 0x0A, 0x0B, 0x0C, 0x0D]);

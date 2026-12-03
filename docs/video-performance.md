@@ -17,8 +17,8 @@ and what the encoding agent's link costs is
 [The encoding agent's link](#the-encoding-agents-link). HEVC at 4:4:4
 from libx265 was measured against the progressive tiles and not taken
 ([HEVC at 4:4:4 in software](#hevc-at-444-in-software)), and VP9 at 4:4:4
-from libvpx against them too, its settings and its walk, which a client
-may ask the video as
+from libvpx against them too, its settings and its walk, and not taken
+beside the three planes below
 ([VP9 at 4:4:4 in software](#vp9-at-444-in-software)). What H.264 at
 4:4:4 in three planes costs and sends, by libx264 and by the hardware, is
 [H.264 at 4:4:4 in three planes](#h264-at-444-in-three-planes). What hardware
@@ -542,10 +542,10 @@ that keeps text's colour as it does, and not against the H.264 video, whose
 4:2:0 is another picture. Which settings it is best coded with, what it
 then costs and sends beside the tiles, and whether it follows the walk.
 Over the twelve samples it takes 3.1 times the tiles' processor for 28%
-fewer bytes, and shows a desktop that moves 3 to 13 dB finer. The encoder
-is `src/vp9/`, the video of a client that lists `WLS9` beside the video
-encoding ([As VP9 at 4:4:4](architecture.md#as-vp9-at-444)), and
-`walk-sim --vp9` is what plays it here.
+fewer bytes, and shows a desktop that moves 3 to 13 dB finer. It is not
+built: H.264 at 4:4:4 in three planes costs the same processor and shows
+the desktop finer
+([H.264 at 4:4:4 in three planes](#h264-at-444-in-three-planes)).
 
 **How.** lab1 (the instance of 2026-11-28: four vCPUs of an AMD EPYC 9845,
 Zen 5, four cores of one thread, 8 GB), rebooted for the run, idle and
@@ -556,7 +556,7 @@ the processor time of the whole process and the wall time of each encode,
 over the six scenarios at 1920x1080 (120 frames, each captured frame once),
 the lower processor time of two passes, FFmpeg decoding each stream for the
 PSNR over R, G and B. For the walk, a `walk-sim` with libvpx behind it,
-which `walk-sim --vp9` has since replaced with the same bytes, beside
+and `walk-sim --vp9` with the same bytes, beside
 `tiles-walk-sim --libx264` on the same modelled links, the samples first
 and whole sessions the day after (Whole sessions, below). The runs, their
 scripts and the tables are the artifacts' `bench/vp9-444-20261128/`.
@@ -1548,8 +1548,9 @@ and the studies before it `bench/agent-link-20261129/`.
 
 A picture at 4:4:4 carries its chroma whole on the agent's link, twice the
 luma's samples, and this is how they are packed (`agent/pack.rs`). It was
-measured on 2026-12-01, when the agent coded a client's VP9 at 4:4:4 by
-libvpx, as it does again. Luma stays as it is. Each chroma plane is packed
+measured on 2026-12-01, on the pictures of VP9 at 4:4:4 coded by libvpx
+on the agent; every picture at 4:4:4 is packed the same, the mock's of the
+hardware HEVC encoder's among them. Luma stays as it is. Each chroma plane is packed
 apart, predicted from the row above it smoothed: a sample less
 `avg(avg(above-left, above-right), above)`, where `avg` rounds up, which is
 `(UL + 2U + UR + 3) >> 2` and two `pavgb`, a row's ends taking the sample

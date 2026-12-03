@@ -24,25 +24,21 @@ wlroots compositor ── Wayland socket ──▶ compositor thread ──▶ F
   documented layout and read back by its parser.
 - `crates/wlshare-core` is what the daemon shares with the encoding agent:
   the video's encoders, H.264 by the GPU through libva itself and by
-  libx264 through its own API (`h264/`), VP9 at 4:4:4 by libvpx (`vp9.rs`)
-  and both ends of the link a daemon delegates
+  libx264 through its own API (`h264/`), and a mock in the place of the
+  hardware HEVC encoder at 4:4:4, which is not written yet (`hevc.rs`); and
+  both ends of the link a daemon delegates
   its encoding over to another machine (`agent/`,
   [The encoding agent](#the-encoding-agent)). It links the system's libva,
-  libva-drm, libx264 and libvpx and nothing else outside Rust, and nothing
+  libva-drm and libx264 and nothing else outside Rust, and nothing
   outside this repository depends on it.
 - `crates/wlshare-enc-agent` is the encoding agent, experimental: a binary
   of its own, `wlshare-enc-agent`, built on `wlshare-core` alone, so that the
   machine a daemon delegates its encoding to needs the encoders' libraries,
   and a VA-API driver for its hardware, and nothing else of the daemon's.
   It is a package of its own too, whose build is stopped by a dependency
-  past the C library, libva, libx264 and libvpx, with a systemd unit that
+  past the C library, libva and libx264, with a systemd unit that
   runs it as an account of its own; [`enc-agent.md`](enc-agent.md) is how
   it is set up.
-- `crates/wlshare-vpx-sys` is libvpx's encoder API, bound by bindgen as it
-  is built, from the headers of the libvpx installed, which it links: for
-  VP9 at 4:4:4 (`wlshare-core`'s `vp9.rs`), the video of a client that asks
-  for it in that codec ([As VP9 at 4:4:4](#as-vp9-at-444)), coded by the
-  daemon on its own machine or by its encoding agent.
 - The package at the root, `wlshare`, is the daemon. `rfb/` decides every byte on the wire that
   is not a private extension's: handshake, message parsing and building,
   RSA-AES and its frames, the ZRLE encoder, the video encoder, the tiles
@@ -59,8 +55,7 @@ wlroots compositor ── Wayland socket ──▶ compositor thread ──▶ F
   `microphone.rs` are PipeWire's side, `decode.rs` is the camera's libavcodec decoder
   and `h264/` the H.264 encoder for the video stream and the tiles picture's
   moving regions: `wlshare-core`'s hardware encoder where the host has one,
-  its libx264 where it has none, or an encoding agent's; `vp9.rs` the VP9
-  coder over `wlshare-core`'s libvpx, or an agent's; `walk.rs` is the walk of the quality and the frame rate a
+  its libx264 where it has none, or an encoding agent's; `walk.rs` is the walk of the quality and the frame rate a
   link bears, and `wlcap.rs` the capture file of what a session's encoder was
   handed;
   `framebuffer.rs` is the shared pixels and damage;
@@ -398,20 +393,20 @@ not version the extensions is not one it can speak them to.
 ## The video encoding
 
 A private encoding, `WLSV` (`0x574c5356`), for the zDesk gateway: the whole
-desktop as one stream, H.264, VP9 at 4:4:4 or H.264 at 4:4:4 in three
-planes, for a client that would rather
+desktop as one stream, H.264 at 4:2:0 or the picture at 4:4:4, H.264 in
+three planes, for a client that would rather
 have a picture that moves than one that is lossless. While the framebuffer is within its video
 ceiling, zDesk lists it for every browser on a target with
 `subtype = "wlshare"` whose picture is the video, and passes each frame to the
 browser as it came. A client that does not list it is unchanged.
 
-The stream at H.264 4:2:0, with neither codec beside it below, is the base
+The stream at H.264 4:2:0, without `WLS4` beside it below, is the base
 of all the daemon's pictures: the one meant to work on every browser,
 desktop and mobile alike, Safari on an iPhone or an iPad among them, and
 the one whose working there comes first. A browser whose decoder takes no
 H.264 is an edge case not accommodated. Every other picture, the lossless
-ones included, is not the base. The lossy ones — this stream as VP9 or in
-three planes, and the progressive tiles ([below](#the-tiles-encoding)) —
+ones included, is not the base. The lossy ones — this stream at 4:4:4,
+and the progressive tiles ([below](#the-tiles-encoding)) —
 are not promised on a mobile client: one may work there, but none is held
 back or fixed there at the base's expense, and zDesk greys one a browser
 refuses. The lossless tiles, still or moving, are not meant for a mobile
@@ -419,19 +414,21 @@ client, though they may happen to work on one.
 
 A client that lists it gets it instead of a standard pixel encoding, wherever
 in the list it is. One thing beside it in the list says what the stream is to
-be: `WLS9` (`0x574c5339`) asks for it as VP9 at 4:4:4
-([below](#as-vp9-at-444)), `WLS4` (`0x574c5334`) as H.264 at 4:4:4 in three
-planes ([below](#as-h264-at-444-in-three-planes)), and without either the
-stream is H.264; a list that names both asks for two codecs of one stream,
-and ends the session. How any is
+be: `WLS4` (`0x574c5334`) asks for the picture at 4:4:4, and without it the
+stream is H.264 at 4:2:0. `WLS4` names no codec: the stream at 4:4:4 is
+this version's one way of coding it, H.264 in three planes
+([below](#as-h264-at-444-in-three-planes)), so that another, a hardware
+encoder's HEVC at 4:4:4 where the host has one and the client decodes it
+([roadmap](roadmap.md#texts-colour-on-the-whole-desktop-stream)), can be
+chosen under the same choice of the client's. How any is
 coded is wlshare's, and the gateway has no setting for it. Each pixel update
 is then one rectangle covering the whole framebuffer, whose body is a length
 word and one frame:
 
 ```text
 u32 length   the frame's bytes
-u8[length]   one H.264 access unit, Annex B, or one VP9 frame, or the
-             three planes' access units behind their lengths
+u8[length]   one H.264 access unit, Annex B, or the three planes'
+             access units behind their lengths
 ```
 
 Successive rectangles are one stream, each frame coded against the ones before it, so a client decodes them
@@ -584,67 +581,17 @@ ends the session, as it does a tiles picture's; one that makes no frame sends
 nothing: the damage stays unseen and the IDR owed, for the frame the next
 change brings.
 
-### As VP9 at 4:4:4
-
-A client that lists `WLS9` beside the encoding is sent the stream as VP9,
-profile 1: eight bits at 4:4:4, a colour sample for every pixel, so text
-keeps the colour that 4:2:0 halves, in a stream a browser's own decoder
-takes, Chrome's and Firefox's, and Safari's does not. zDesk lists it for a
-session started with its picker's *VP9 4:4:4 (alpha)*, which it greys in a
-browser whose decoder refuses the profile. A list that names `WLS9` without
-the encoding asks for nothing by it, and one that changes the codec of a
-running stream starts it over at a keyframe, on a fresh walk.
-
-Everything above holds of it but the codec: the rectangle and its framing,
-a keyframe wherever a decoder has to be able to start, a frame at each dial
-the walk asks with no keyframe between, the settle frames, the fence that
-keeps one frame in flight. What is its own (`src/vp9.rs`, and
-`wlshare-core`'s `vp9.rs`):
-
-- **libvpx on the processor**, through its own API, bound by
-  `wlshare-vpx-sys`. There is no hardware encoder for it. A daemon set to
-  an encoding agent has it coded there as its H.264 is, by the agent's
-  libvpx at the same settings, the picture crossing the link at 4:4:4
-  ([The encoding agent](#the-encoding-agent)).
-- **The picture is the framebuffer's own size**, 4:4:4 having no side to
-  round up to even, BT.601 at studio swing as the H.264's is, which each
-  keyframe's header says. One frame a rectangle, shown, with none hidden
-  behind it, which is what a browser's decoder takes a chunk at a time and
-  what lets the gateway read a frame's header alone: whether a decoder can
-  start at it, and at a keyframe the profile, the colour and the size its
-  `vp09` codec string is written from.
-- **Each frame at the quantizer its dial asks**, of VP9's 0 to 63: 16 at
-  wlshare's dial, and at every other dial the one whose step is to 16's as
-  H.264's QP there is to QP 18's, 12 at the dial's fine end. libvpx's
-  constant quality with its bounds held to the one quantizer, set again
-  between frames.
-- **The settings the sweep left standing**: the realtime deadline at speed
-  9, screen content tuning, one tile column, the loop filter on, and row
-  multithreading on at most two of the threads libx264 would get, so a
-  machine of three processors or fewer codes on one.
-- **What did not change is not looked at.** libvpx is handed the 16×16
-  blocks worth its look, those the damage touches and those last coded
-  coarser than the frame asks, widened in each row of 64×64 blocks to
-  everything from the first to the last, and copies the rest. A settle
-  frame and a keyframe look at everything.
-
-It costs about three times the progressive tiles' processor for about a
-quarter fewer bytes, and shows a desktop that moves 3 to 13 dB finer
-([VP9 at 4:4:4 in software](video-performance.md#vp9-at-444-in-software)).
-Its tests read every frame back with libavcodec's VP9 decoder, which shares
-nothing with libvpx.
-
 ### As H.264 at 4:4:4, in three planes
 
 A client that lists `WLS4` beside the encoding is sent the picture at 4:4:4
-as three H.264 streams, one a plane: a colour sample for every pixel, as
-VP9's has, from an encoder that codes 4:2:0 and nothing else, which is what
-a GPU's H.264 encoder is, in streams every H.264 decoder takes, a
-browser's hardware one among them. zDesk lists it for its picker's
-*H.264 4:4:4 (alpha)*, and `video-sink --planes` reaches it too. A list that names
-`WLS4` without the encoding asks for nothing by it, and one that changes
-the codec of a running stream starts it over at a keyframe, on a fresh
-walk, as with VP9.
+as three H.264 streams, one a plane: a colour sample for every pixel, so
+text keeps the colour that 4:2:0 halves, from an encoder that codes 4:2:0
+and nothing else, which is what a GPU's H.264 encoder is, in streams every
+H.264 decoder takes, a browser's hardware one among them. zDesk lists it
+for its picker's *Video 4:4:4 (alpha)*, and `video-sink --planes` reaches
+it too. A list that names `WLS4` without the encoding asks for nothing by
+it, and one that adds or drops it on a running stream starts it over at a
+keyframe, on a fresh walk.
 
 It is what RDP's AVC444 is for, laid out otherwise. AVC444 sends two
 pictures at 4:2:0, the second's luma and chroma holding the chroma the
@@ -706,7 +653,7 @@ as they are. Here every sample of the picture is some stream's luma:
   bytes packed
   ([measured](video-performance.md#h264-at-444-in-three-planes)).
 
-What it costs beside the 4:2:0 video, the VP9 and the progressive tiles,
+What it costs beside the 4:2:0 video and the progressive tiles,
 in bytes, processor and decibels, is
 [measured](video-performance.md#h264-at-444-in-three-planes). Its tests read each
 plane's stream back with a libavcodec decoder of its own and put the pixels
@@ -841,7 +788,7 @@ is held past 500 ms — zDesk's `FENCE_HOLD_LIMIT`, its paint window's grace.
 Experimental. The agent is where a daemon delegates its encoding: with an
 `[enc_agent]` table in the configuration that says `enabled = true` (one
 that says false, or none, is no agent), every stream the daemon codes — the
-video in H.264, in its three planes at 4:4:4 or in VP9 at 4:4:4, and each
+video in H.264 or in its three planes at 4:4:4, and each
 moving region of the tiles — is coded on another machine, which runs the
 agent: `wlshare-enc-agent`, a binary of its own (`crates/wlshare-enc-agent`)
 built on `wlshare-core` alone, so that machine needs the encoders' libraries
@@ -855,11 +802,10 @@ encoder at startup as a daemon does, the shader one first; the daemon says
 with every stream whether its `video_encoder` prefers the hardware, and the
 agent codes H.264 by its hardware where it has some and the daemon prefers
 it, and by libx264 where it has none or the daemon is at
-`prefer-software`. VP9 is libvpx's on the agent as on the daemon, on at
-most two threads. What it delegates is the processor's work as much as the
-GPU's: a guest with no GPU hands its H.264 to a host that has one, and a
-guest short of processors hands its libx264 or its libvpx to a host with
-processors to spare.
+`prefer-software`. What it delegates is the processor's work as much as
+the GPU's: a guest with no GPU hands its H.264 to a host that has one, and
+a guest short of processors hands its libx264 to a host with processors to
+spare.
 
 It is for two machines with a fast link of their own between them, and no
 others: a virtual machine or container and the host it runs on, or a
@@ -871,28 +817,35 @@ the clear, to an agent that is told its daemon's address and serves that one
 daemon.
 
 To the daemon the agent is one more coder (`Encoder::Remote` in
-`src/h264/`, and the agent beside libvpx in `src/vp9.rs`), and a stream on
-it one more backend beside VA-API's, libx264's and libvpx's, so the video
+`src/h264/`), and a stream on it one more backend beside VA-API's and
+libx264's, so the video
 encoder, the tiles encoder and the walk are as they were. The daemon
 converts the picture as for any encoder (`src/h264/picture.rs`), NV12 for
-H.264 and three whole planes for VP9, sends the agent what changed of it,
+H.264, sends the agent what changed of it,
 and is sent the coded frame back; the agent keeps a copy of the picture
 and, over it, the encoder a daemon on its own machine would have had
 (`wlshare-core`'s `agent/encoders.rs`). The stream is that encoder's, frame
-for frame at the quantizer each was asked at, and through libx264 or
-libvpx byte for byte the stream the daemon's own would have made.
+for frame at the quantizer each was asked at, and through libx264 byte for
+byte the stream the daemon's own would have made.
 
-- **Every codec.** A client's VP9 at 4:4:4 (`WLS9`,
-  [As VP9 at 4:4:4](#as-vp9-at-444)) is one of the agent's streams, coded
-  by its libvpx: the daemon names the codec as it opens the stream, the
-  picture crosses at 4:4:4, three whole planes at the desktop's own size, a
-  rectangle any whole pixels, and each frame is asked at VP9's quantizer, 0
-  to 63. A client's H.264 at 4:4:4 in three planes (`WLS4`,
+- **Every codec, and a mock at 4:4:4.** A client's video at 4:4:4 (`WLS4`,
   [As H.264 at 4:4:4, in three planes](#as-h264-at-444-in-three-planes)) is
-  three of its H.264 streams, one a plane, each told whether it is a colour
-  difference's. A hardware encoder at 4:4:4, HEVC's, would be a codec
-  beside them on the same link
-  ([roadmap](roadmap.md#texts-colour-on-the-whole-desktop-stream)).
+  three of the agent's H.264 streams, one a plane, each told whether it is
+  a colour difference's. The link has a codec beside H.264 for a hardware
+  encoder at 4:4:4: HEVC's Main 4:4:4 at eight bits, the profile a Mac's
+  VideoToolbox and NVIDIA's NVENC both code
+  ([HEVC at 4:4:4 in hardware](video-performance.md#hevc-at-444-in-hardware))
+  and Intel's low-power encoder has as `VAProfileHEVCMain444`. The daemon
+  names the codec as it opens a stream, the picture crosses at 4:4:4, three
+  whole planes at the desktop's own size, a rectangle any whole pixels, and
+  each frame is asked at HEVC's quantizer, 0 to 51. That encoder is not
+  written yet. In its place the agent has a mock (`wlshare-core`'s
+  `hevc.rs`), whose frame is a record of what it was handed and no stream:
+  the profile it stands for, what was asked of the frame, how many of the
+  picture's blocks changed, and a digest of its every sample. No session
+  opens a stream in it. It is there so that the link at 4:4:4, its
+  pictures packed, copied and shared, is tested as that encoder will use
+  it ([roadmap](roadmap.md#texts-colour-on-the-whole-desktop-stream)).
 
 - **TCP, a connection a stream.** A picture is megabytes and every byte of it
   matters: a hole in a picture is coded as garbage, and a lost access unit
@@ -1002,7 +955,7 @@ libvpx byte for byte the stream the daemon's own would have made.
 - **The link's bytes** are `wlshare-core`'s (`agent/link.rs`), both ends
   built and parsed there, big-endian, and laid out in that module: each end's
   hello (`WLEA`, the link's version, the random), the agent's proof, the
-  daemon's proof, the codec (H.264, or VP9 at 4:4:4), its
+  daemon's proof, the codec (H.264, or HEVC at 4:4:4), its
   flags (the hardware preferred, a plane of colour differences), the coded
   picture's size and the length of the memory it shares with the agent, the
   agent's status, and where they share memory
@@ -1183,8 +1136,9 @@ of the daemon's still is; and the daemon's tests put an agent on loopback
 that codes as the agent's binary does, over the connection and through
 shared memory, and hold its frames, byte for byte, to libx264's on the
 daemon's own side of the link, its three planes' with each plane's setting,
-and to libvpx's, through damage, frames of none, refinements and
-keyframes, and decode them with libavcodec; they hold every stream of a daemon set to an agent to the agent,
+through damage, frames of none, refinements and keyframes, and decode them
+with libavcodec, and the mock of the hardware's HEVC behind it the same, at
+4:4:4, held to the mock's on the daemon's own side; they hold every stream of a daemon set to an agent to the agent,
 told the daemon's `video_encoder`; the hardware behind an agent both ways,
 where the machine has one.
 `wlshare-core` holds the pictures at 4:4:4 too, of odd sizes and
