@@ -41,7 +41,8 @@
 //! rectangle over the whole framebuffer, the next frame of one stream
 //! ([`crate::rfb::video`]): H.264 by the encoder the daemon found at startup
 //! ([`crate::h264`]), the host's hardware or libx264, or, for a client that
-//! lists `WLS9` beside it, VP9 at 4:4:4 by libvpx ([`crate::vp9`]). The
+//! lists `WLS9` beside it, VP9 at 4:4:4 by libvpx ([`crate::vp9`]); every
+//! one of them on the encoding agent where the daemon is set to one. The
 //! encoder is made again at every new size, its first frame a keyframe; a
 //! non-incremental request or the encoding's being listed anew, or in the
 //! other codec, also asks for one. A frame between them is handed the damage since the client's last
@@ -727,9 +728,9 @@ impl Session {
                         h264.name()
                     )
                 })?),
-                // libvpx's, on this machine whatever codes its H.264:
-                // nothing to open but the stream.
-                VideoCodec::Vp9 => Box::new(crate::vp9::Coder),
+                // libvpx's, on the agent where the daemon is set to one and
+                // on this machine where not: nothing to open but the stream.
+                VideoCodec::Vp9 => Box::new(crate::vp9::Coder::new(h264.agent().cloned())),
                 // Each plane a stream of the H.264 coder's.
                 VideoCodec::H264Planes => Box::new(crate::h264::ThreePlanes(
                     h264.coder().with_context(|| {
@@ -1080,8 +1081,9 @@ impl Session {
                             crate::rfb::QUALITY
                         ),
                         VideoCodec::Vp9 => info!(
-                            "client {}: asked for video, VP9 at 4:4:4 by libvpx up to quality {}, walked by its lag",
+                            "client {}: asked for video, VP9 at 4:4:4 by {} up to quality {}, walked by its lag",
                             self.id.0,
+                            crate::vp9::Coder::new(self.config.h264.agent().cloned()).name(),
                             crate::rfb::QUALITY
                         ),
                         VideoCodec::H264Planes => info!(
@@ -2847,12 +2849,12 @@ mod pacing_tests {
     }
 
     /// A client that lists `WLS9` beside the video, on a daemon set to an
-    /// encoding agent that opens no stream: its stream is libvpx's on this
-    /// machine, which makes the agent no connection, and its first frame a
-    /// keyframe of VP9 at 4:4:4 that libavcodec decodes. The same session's
-    /// H.264 asks the agent, and has no encoder.
+    /// encoding agent: its stream is libvpx's on the agent, as the H.264 is,
+    /// so with the agent away the stream fails to start, having asked it, and
+    /// with one there its first frame is a keyframe of VP9 at 4:4:4 that
+    /// libavcodec decodes.
     #[tokio::test(flavor = "multi_thread")]
-    async fn vp9_is_coded_here_and_asks_the_agent_nothing() {
+    async fn vp9_is_coded_by_the_agent() {
         use std::sync::atomic::Ordering;
         use wlshare_proto::video::{FRAME_HEADER_LEN, parse_frame_header};
         let (agent, connections) = crate::h264::tests::agent_hanging_up().await;
@@ -2860,13 +2862,6 @@ mod pacing_tests {
         session.use_tiles = false;
         session.tiles = None;
         let (w, h) = (256u16, 128u16);
-        let before = connections.load(Ordering::SeqCst);
-        assert!(
-            session.restart_video(w, h).is_err(),
-            "H.264 of an agent that opens no stream"
-        );
-        let asked = connections.load(Ordering::SeqCst);
-        assert!(asked > before, "H.264 did not ask the agent");
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let socket = TcpStream::connect(listener.local_addr().unwrap())
@@ -2880,12 +2875,31 @@ mod pacing_tests {
         let mut encodings = vec![ENCODING_CURSOR, version::encoding(PROTOCOL_VERSION)];
         encodings.extend(VideoCodec::Vp9.encodings());
         session
-            .handle(ClientMsg::SetEncodings(encodings), &mut writer)
+            .handle(ClientMsg::SetEncodings(encodings.clone()), &mut writer)
             .await
             .unwrap();
         assert!(session.use_video);
         assert_eq!(session.video_codec, VideoCodec::Vp9);
 
+        let asked = connections.load(Ordering::SeqCst);
+        assert!(
+            session.restart_video(w, h).is_err(),
+            "VP9 of an agent that opens no stream"
+        );
+        assert!(
+            connections.load(Ordering::SeqCst) > asked,
+            "VP9 did not ask the agent"
+        );
+        let mut session = ticking_with(Arc::new(crate::h264::tests::agent(
+            crate::h264::Encoder::X264,
+        )));
+        session.use_tiles = false;
+        session.tiles = None;
+        session
+            .handle(ClientMsg::SetEncodings(encodings), &mut writer)
+            .await
+            .unwrap();
+        assert_eq!(session.video_codec, VideoCodec::Vp9);
         session.restart_video(w, h).unwrap();
         let video = session.video.as_mut().unwrap();
         assert_eq!(video.size(), (w, h));
@@ -2895,11 +2909,6 @@ mod pacing_tests {
         video.read(&pixels, usize::from(w) * 4, None).unwrap();
         let mut out = Vec::new();
         assert!(video.encode(false, 100, &mut out).unwrap());
-        assert_eq!(
-            connections.load(Ordering::SeqCst),
-            asked,
-            "VP9 asked the agent"
-        );
         let (header, unit) = out.split_first_chunk::<FRAME_HEADER_LEN>().unwrap();
         assert_eq!(parse_frame_header(header).unwrap(), unit.len());
         let mut planes = Vec::new();

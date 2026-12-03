@@ -921,9 +921,8 @@ connections lose, so it is not built.
 ## HEVC at 4:4:4 in hardware
 
 Measured on 2026-12-02. HEVC at 4:4:4 from a hardware encoder is what the
-roadmap has for the encoding agent's picture at 4:4:4, where a mock stands
-for it
-([A hardware encoder at 4:4:4 on the encoding agent](roadmap.md#a-hardware-encoder-at-444-on-the-encoding-agent)),
+roadmap has for text's colour in one stream
+([HEVC 4:4:4](roadmap.md#texts-colour-on-the-whole-desktop-stream)),
 libx265 being no option
 ([HEVC at 4:4:4 in software](#hevc-at-444-in-software)). The question was
 what the hardware encoders at hand other than Intel's code of it, an Apple
@@ -1550,8 +1549,7 @@ and the studies before it `bench/agent-link-20261129/`.
 A picture at 4:4:4 carries its chroma whole on the agent's link, twice the
 luma's samples, and this is how they are packed (`agent/pack.rs`). It was
 measured on 2026-12-01, when the agent coded a client's VP9 at 4:4:4 by
-libvpx; the picture at 4:4:4 is since the hardware's, HEVC's, packed the
-same. Luma stays as it is. Each chroma plane is packed
+libvpx, as it does again. Luma stays as it is. Each chroma plane is packed
 apart, predicted from the row above it smoothed: a sample less
 `avg(avg(above-left, above-right), above)`, where `avg` rounds up, which is
 `(UL + 2U + UR + 3) >> 2` and two `pavgb`, a row's ends taking the sample

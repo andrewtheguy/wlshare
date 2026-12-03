@@ -14,7 +14,8 @@
 //! its own. So nothing of an encoder is this codec's: it is the picture's
 //! conversion and three streams open where the video has one. Behind an
 //! encoding agent, each is a stream of the agent's as the video's is, a
-//! connection of its own, so the agent's hardware codes the three, and what
+//! connection of its own, so the agent codes the three, by its hardware or
+//! its libx264 as the video's, told which are colour differences, and what
 //! crosses the link is each plane's rows that changed, beside chroma that
 //! never does.
 //!
@@ -37,8 +38,8 @@ use wlshare_core::h264::{Backend, Format, Planes};
 use wlshare_proto::video::{PLANES, PLANES_HEADER_LEN, plane_samples, planes_header};
 
 use super::qp;
-use super::x264::Samples;
 use crate::rfb::{CoderError, Rect, VideoStream};
+use wlshare_core::h264::x264::Samples;
 
 /// How many frames `U` or `V` is coded in once it has changed: the one that
 /// carries the change and one that refines it, as libx264 looks twice at a
@@ -1085,8 +1086,9 @@ mod tests {
     /// The three planes through an encoding agent are what its encoder codes
     /// of them on the daemon's own machine, byte for byte: each plane a
     /// stream of the agent's, its copy of the plane's picture the daemon's.
-    /// libx264 behind the agent, at the one setting a stream on the link has
-    /// whatever its samples, so the planes at home are coded at it too. A
+    /// libx264 behind the agent, told what each plane's samples are, so a
+    /// colour difference's plane is searched to a fraction of a pixel there
+    /// as at home. A
     /// picture, colour changed in two places a frame down the dial, a frame
     /// of none, one that refines and a keyframe; over the connection, packed
     /// and as they are, and through memory the two share.
@@ -1097,8 +1099,8 @@ mod tests {
             h264::copying_agent(Encoder::X264),
             h264::sharing_agent(Encoder::X264),
         ] {
-            let mut home = Stream::open(W as u16, H as u16, |coded, _| {
-                super::super::Coder::X264.backend(coded, Samples::Luma)
+            let mut home = Stream::open(W as u16, H as u16, |coded, samples| {
+                super::super::Coder::X264.backend(coded, samples)
             })
             .unwrap();
             let mut coder = ThreePlanes(agent.coder().unwrap());

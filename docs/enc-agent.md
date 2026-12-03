@@ -1,12 +1,13 @@
 # Setting up the encoding agent
 
-Experimental. A wlshare daemon on a machine with no GPU codes its H.264 with
-libx264, on its processor. The encoding agent, `wlshare-enc-agent`, runs on
-another machine that has a hardware H.264 encoder and lends it to that
-daemon: the daemon sends it what changed of each picture,
-[packed](#packed-pictures-over-the-network), or writes it into memory the two share, and is
-sent the coded frame back. It is for a wired link that is very fast, as a
-virtual machine has to the host it runs on.
+Experimental. The encoding agent, `wlshare-enc-agent`, lets a wlshare daemon
+delegate its encoding to another machine. The daemon sends the agent what
+changed of each picture, [packed](#packed-pictures-over-the-network), or
+writes it into memory the two share, and is sent the coded frame back. The
+agent codes it with the same encoders the daemon would have used. It is for
+a wired link that is very fast, as a virtual machine has to the host it runs
+on: a guest with no GPU hands its video to a host that has one, or a guest
+short of processors hands it to a host with more to spare.
 [`architecture.md`](https://github.com/andrewtheguy/wlshare/blob/main/docs/architecture.md#the-encoding-agent)
 says how it works and why; this is how to set it up.
 
@@ -15,9 +16,9 @@ says how it works and why; this is how to set it up.
 Two machines with a wired link between them that is very fast:
 
 - **A virtual machine and its host**, which is the case it was made for. The
-  guest has no GPU and runs wlshare; the host has the GPU and runs the
-  agent. The pictures cross a bridge inside the one machine, which no
-  network card's speed holds back.
+  guest runs wlshare; the host, which has the GPU or the processors the
+  guest lacks, runs the agent. The pictures cross a bridge inside the one
+  machine, which no network card's speed holds back.
   [A virtual machine and its host](#a-virtual-machine-and-its-host) is that
   setup from start to finish. A container is the same as a guest, and a
   guest or container beside it that has the host's GPU passed in does for
@@ -29,10 +30,13 @@ Two machines with a wired link between them that is very fast:
 
 How fast depends on what moves. Only what changed of a picture is sent, so a
 still desktop sends nothing and a typed letter a few kilobytes; a video
-filling the screen is the whole picture every frame. At 1920×1080 that is
-3 MB a frame, about 750 Mbit/s at 30 frames a second, and at 3840×2160 four
-times that, 3 Gbit/s; packed, about half of it at 1920×1080 and under
-two fifths at 3840×2160 where it packs as the video measured did. A link
+filling the screen is the whole picture every frame. In H.264 at 4:2:0,
+the base video, at 1920×1080 that is 3 MB a frame, about 750 Mbit/s at 30
+frames a second, and at 3840×2160 four times that, 3 Gbit/s; packed, about
+half of it at 1920×1080 and under two fifths at 3840×2160 where it packs as
+the video measured did. At 4:4:4 it is more: twice that in VP9, and three
+times in H.264's three planes until packed, 6 and 9 Gbit/s at 3840×2160
+([the figures by codec](#packed-pictures-over-the-network)). A link
 that cannot carry it has the frame rate fall, and a frame that takes five
 seconds ends the session. In H.264 at 4:4:4 (zDesk's *H.264 4:4:4
 (alpha)*) a frame is three, one for each of the picture's planes, coded one
@@ -44,24 +48,32 @@ proves each to the other and encrypts nothing.
 
 Three things to know before choosing it:
 
-- **No fallback.** A daemon set to an agent has no other H.264 encoder. With
-  the agent away, a session that needs H.264 ends, and the next one tries
-  the agent again.
-- **Hardware alone.** The agent codes by its GPU and has no software
-  encoder, and none of VP9. A client that asks for VP9 at 4:4:4 (zDesk's
-  *VP9 4:4:4 (alpha)*) has it coded by libvpx on the daemon's own
-  processor, with the agent or without. One that asks for H.264 at 4:4:4 in
-  three planes (zDesk's *H.264 4:4:4 (alpha)*) has them coded by the agent,
-  three streams of H.264 where the video at 4:2:0 is one.
+- **All or nothing.** With the agent enabled, every picture the daemon
+  codes is coded there: H.264, the default video and the tiles' regions;
+  H.264 at 4:4:4 in three planes (zDesk's *H.264 4:4:4 (alpha)*), three
+  streams of H.264 where the video at 4:2:0 is one; and VP9 at 4:4:4
+  (zDesk's *VP9 4:4:4 (alpha)*). With it not enabled, the agent is asked
+  for nothing, whatever the daemon's machine lacks.
+- **The same encoders either way.** The agent has the daemon's encoders and
+  chooses between them as the daemon would: H.264 by its hardware encoder,
+  through VA-API, where it has one and the daemon's `video_encoder` is
+  `"prefer-hardware"`, its default, and by libx264 on its processor where it
+  has none or `video_encoder` is `"prefer-software"`; VP9 by libvpx. A
+  picture comes out the same whichever machine codes it.
+- **No fallback.** A daemon set to an agent codes nothing itself. With the
+  agent away, a session that needs a stream ends, and the next one tries
+  the agent again. Falling back to the daemon's own encoders is
+  [on the roadmap](https://github.com/andrewtheguy/wlshare/blob/main/docs/roadmap.md#falling-back-from-an-agent-that-is-away).
 - **One daemon an agent.** An agent codes for one daemon at a time. Give each
   daemon an agent of its own.
 
 ## The agent's machine
 
-It needs a GPU with a VA-API H.264 encoder and that GPU's driver: Intel's
-(`intel-media-va-driver`, or `intel-media-va-driver-non-free` for some
-chips) or Mesa's for AMD (`mesa-va-drivers`). `vainfo` says what the machine
-has:
+Any machine codes with libx264 and libvpx, which the package brings. For
+H.264 on a GPU, it needs one with a VA-API H.264 encoder and that GPU's
+driver: Intel's (`intel-media-va-driver`, or
+`intel-media-va-driver-non-free` for some chips) or Mesa's for AMD
+(`mesa-va-drivers`). `vainfo` says what the machine has:
 
 ```sh
 sudo apt install vainfo
@@ -79,7 +91,10 @@ joins.
 Each [release](https://github.com/andrewtheguy/wlshare/releases) has the
 agent's package beside the daemon's, for Debian trixie and Ubuntu 26.04
 (resolute), on amd64 and arm64: `wlshare-enc-agent-<suite>-<arch>.deb`. It
-depends on libva alone and brings nothing of the daemon's.
+depends on libva, libx264 and libvpx, the encoders' libraries, and a
+`systemd-sysusers` (systemd's own, on most machines) that makes the render
+group its unit runs in where the machine has none, and brings nothing else
+of the daemon's.
 
 ```sh
 sudo apt install ./wlshare-enc-agent-trixie-amd64.deb
@@ -113,20 +128,25 @@ sudo systemctl enable --now wlshare-enc-agent
 journalctl -u wlshare-enc-agent
 ```
 
-A working agent logs the encoder it found and where it listens:
+A working agent logs the encoders it found and where it listens:
 
 ```
 generated a key into /var/lib/wlshare-enc-agent/enc_agent.key: the daemon's [enc_agent] table needs a copy of the file
 hardware H.264: /dev/dri/renderD128 through VA-API, its shader encoder
+H.264 by that hardware for a daemon that prefers it and by libx264 at superfast for one that does not; VP9 at 4:4:4 by libvpx
 encoding agent on 192.168.1.20:5990, for a daemon at 192.168.1.10/32: experimental, the pictures in the clear
 ```
+
+On a machine with no hardware encoder, the second and third lines are one:
+`no hardware H.264 encoder here`, and H.264 by libx264.
 
 If a firewall runs on the machine, open the port to the daemon's address.
 
 ### Without the package
 
-The agent is one binary that links libva and nothing else of wlshare's. On a
-machine with Rust and `libva-dev`:
+The agent is one binary that links libva, libx264 and libvpx and nothing
+else of wlshare's. On a machine with Rust, `libva-dev`, `libx264-dev`,
+`libvpx-dev` and `libclang-dev`:
 
 ```sh
 cargo build --release -p wlshare-enc-agent
@@ -134,9 +154,9 @@ target/release/wlshare-enc-agent --listen 192.168.1.20:5990 --allow 192.168.1.10
 ```
 
 Run this way it keeps its key in `$XDG_CONFIG_HOME/wlshare/enc_agent.key`,
-or the file `--key-file` names, and needs `libva2`, `libva-drm2` and the
-driver on the machine it runs on. `--allow` is repeated, or given commas, for
-more than one block.
+or the file `--key-file` names, and needs `libva2`, `libva-drm2`, libx264,
+libvpx and, for the hardware, the driver on the machine it runs on.
+`--allow` is repeated, or given commas, for more than one block.
 
 ## The daemon's machine
 
@@ -161,12 +181,12 @@ address = "192.168.1.20:5990"
 # key_file = "/home/me/.config/wlshare/enc_agent.key"   # default: beside this file
 ```
 
-`enabled` is required: `true` uses the agent, and `false` keeps the table
-without using it, its key not read, the daemon coding on its own as
-`video_encoder` says. `video_encoder` has to stay `"prefer-hardware"`, its
-default: wlshare refuses to start with `"prefer-software"` and the agent
-enabled, since the agent codes on its GPU. The pictures are packed on their way unless `compress = false`
-says otherwise:
+`enabled` is required: `true` codes every picture on the agent, and `false`
+keeps the table without using it, its key not read, the daemon coding on its
+own. `video_encoder` means the same either way: `"prefer-hardware"`, its
+default, codes H.264 by the hardware where the machine that codes has some,
+and `"prefer-software"` by libx264. The pictures are packed on their way
+unless `compress = false` says otherwise:
 [Packed pictures over the network](#packed-pictures-over-the-network).
 
 `address` is the agent's own address and the port it listens on, what its
@@ -182,11 +202,11 @@ Restart the daemon (`systemctl --user restart wlshare`). Its log says which
 it found:
 
 ```
-hardware H.264: the agent at 192.168.1.20:5990, experimental
+H.264 and VP9: the agent at 192.168.1.20:5990, experimental, H.264 by its hardware where it has some, libx264 where not
 ```
 
 or, with the agent not answering, a warning that says why, and that sessions
-needing H.264 fail until it does. The daemon starts either way.
+fail until it does. The daemon starts either way.
 
 ## Packed pictures over the network
 
@@ -228,7 +248,8 @@ eight are not full, 4% at 48 samples, 8% at 130 and 13% at 16.
 Reckon a link by what the pictures pack to and how many there are a second.
 A gigabit link carries about 940 Mbit/s of pictures, the rest being
 Ethernet's, IP's and TCP's own bytes: at 30 frames a second, 3.9 MB a
-frame. Every 1920×1080 picture is under that, 3.2 MB packed at its worst,
+frame. In H.264 at 4:2:0, the base video, every 1920×1080 picture is
+under that, 3.2 MB packed at its worst,
 about 760 Mbit/s. A 3840×2160 picture is 12.4 MB, 3 Gbit/s of them at 30
 frames a second, and 31% of its bytes is what the link carries: the
 measured video is 38% and 1120 Mbit/s, more than the link carries. The
@@ -242,6 +263,25 @@ second, and that one's frame rate falls as it would with nothing
 packed. The agent's log, below, says what a stream's pictures packed
 to and in how many frames: the megabytes a frame, times 8 and the frames a
 second, are its megabits a second.
+
+A picture at 4:4:4 carries the colour whole. In VP9 at 4:4:4 it is three
+planes the desktop's size where 4:2:0 has one and a half, twice the bytes
+before it is packed: 6.2 MB a 1920×1080 picture and 24.9 MB a 3840×2160
+one. H.264 at 4:4:4 in three planes is three pictures at 4:2:0, one a
+plane, each with colour of its own that is flat: packed, that colour is a
+byte a row, so the three come to about what VP9's picture does; copied
+([`compress = false`](#turning-it-off)), it crosses whole, three times
+H.264 at 4:2:0's, 9.3 MB a 1920×1080 picture and 37.3 MB a 3840×2160 one.
+The same video in VP9
+at 4:4:4 packed to 2.16 MB a 1920×1080 picture, 519 Mbit/s at 30 frames a
+second, and to 6.62 MB, 1.59 Gbit/s, at 3840×2160; other clips came to
+427–537 Mbit/s and 1.58–1.88 Gbit/s
+([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#lossless-packing-for-a-444-agent-link)).
+So a gigabit link has room for such a video at 1920×1080, but not for every
+picture: at its worst a 1920×1080 picture at 4:4:4 packs to about 6.4 MB,
+1.5 Gbit/s at 30 frames a second, so a desktop of noisy colour can be past
+what a gigabit link carries, and 3840×2160 at 4:4:4 wants 2.5 Gbit/s or
+more.
 
 It costs wlshare's machine one to two milliseconds of its processor for a
 whole 1920×1080 picture of that video, and the agent's a little more to
@@ -282,8 +322,9 @@ about four fifths of packing's cost and three quarters, its frames 0.0.138's
 within 1%
 ([measured](https://github.com/andrewtheguy/wlshare/blob/main/docs/video-performance.md#the-encoding-agents-link)).
 Sent as they are, a video filling a 1920×1080 screen is 750 Mbit/s at 30
-frames a second and one filling a 3840×2160 screen 3 Gbit/s, every second
-it plays: a link that cannot keep that up has the frame rate fall, so where
+frames a second and one filling a 3840×2160 screen 3 Gbit/s in H.264 at
+4:2:0, twice that in VP9 at 4:4:4 and three times in H.264 at 4:4:4's three
+planes, every second it plays: a link that cannot keep that up has the frame rate fall, so where
 in doubt leave it on. The agent takes either without being told. With
 `shared_memory` set the pictures do not cross the connection, only each
 frame's rectangles and the coded frame back, and `compress` does
@@ -292,8 +333,9 @@ wants most.
 
 ## A virtual machine and its host
 
-The setup the agent was made for, start to finish: wlshare in a guest with
-no GPU, and the agent on the host, which has one. The two reach each other
+The setup the agent was made for, start to finish: wlshare in a guest, and
+the agent on the host, which has the GPU or the processors the guest
+lacks. The two reach each other
 over the bridge the hypervisor gave the guest, so both addresses are that
 bridge's: the host's address on it is the agent's `LISTEN`, and the guest's
 is its `ALLOW`. Here the host is `192.168.1.20` on the bridge and the guest
@@ -302,8 +344,8 @@ is its `ALLOW`. Here the host is `192.168.1.20` on the bridge and the guest
 1. **Give the guest an address that stays**, by a DHCP reservation or a
    static address, since the agent's `ALLOW` names it.
 
-2. **On the host**, check the encoder (`vainfo`, as
-   [above](#the-agents-machine)), then install the agent and tell it the two
+2. **On the host**, check the hardware encoder, where there is one
+   (`vainfo`, as [above](#the-agents-machine)), then install the agent and tell it the two
    addresses:
 
    ```sh
@@ -341,8 +383,8 @@ is its `ALLOW`. Here the host is `192.168.1.20` on the bridge and the guest
 
    ```sh
    systemctl --user restart wlshare
-   journalctl --user -u wlshare | grep 'hardware H.264'
-   # hardware H.264: the agent at 192.168.1.20:5990, experimental
+   journalctl --user -u wlshare | grep 'the agent at'
+   # H.264 and VP9: the agent at 192.168.1.20:5990, experimental, H.264 by its hardware where it has some, libx264 where not
    ```
 
 Both run the same release of wlshare, so upgrade the two together.
@@ -384,8 +426,9 @@ memory is a file on the host. What it costs:
   host, or the device in the guest, reads the desktop's pictures and can
   write into them. The key covers the network alone.
 
-The memory is laid out by the agent, a picture a stream: about 3.1 MB a
-1920×1080 picture and 12.4 MB a 3840×2160 one. A stream it has no room for
+The memory is laid out by the agent, a picture a stream: in H.264 at
+4:2:0, about 3.1 MB a 1920×1080 picture and 12.4 MB a 3840×2160 one, and
+in VP9 at 4:4:4, three whole planes, twice that, 6.2 MB and 24.9 MB. A stream it has no room for
 is refused: its pictures are never sent over the network in the memory's
 place. The whole desktop's video stream refused ends its session, as with
 an agent that is away, and so does a tiles session's H.264 region opened
@@ -394,7 +437,9 @@ is sent as still tiles instead, and one made smaller keeps the region it
 had. A resized
 desktop's stream takes the place its old one lets go. So give it room for
 the streams that are open at once: 64 MiB holds twenty 1920×1080
-pictures or five 3840×2160 ones, plenty for a session or two. A session in
+pictures in H.264 at 4:2:0 or five 3840×2160 ones, plenty for a session or
+two, and two 3840×2160 desktops in VP9 at 4:4:4, 50 MB, but not one of
+7680×4320, which takes 95 MiB in VP9 at 4:4:4: give that 128 MiB. A session in
 H.264 at 4:4:4 has three pictures for its video, one a plane, so a
 3840×2160 desktop's takes 37 MB of it, and two such displays side by side
 (zDesk's second display asks for the codec the first has) take 75 MB, more
@@ -536,8 +581,7 @@ daemon's:
 | The log says | What it means |
 | --- | --- |
 | daemon: ``missing field `enabled` `` in the `[enc_agent]` table | The table has to say whether the agent is used: add `enabled = true`, or `false` to keep the table without using it. |
-| daemon: `video_encoder = "prefer-software" with the [enc_agent] table enabled` | The agent codes on its GPU, so software and the agent are two answers. Remove `video_encoder` (its default is `"prefer-hardware"`), or set the table's `enabled = false`. |
-| agent: `this machine has no hardware H.264 encoder to lend` | No VA-API H.264 encoder was found, or the account cannot open the render node. Check `vainfo` and the driver; `RUST_LOG=debug` in the agent's environment says what was tried. |
+| agent: `no hardware H.264 encoder here` | No VA-API H.264 encoder was found, or the account cannot open the render node, so the agent codes H.264 by libx264. Where the machine has a GPU, check `vainfo` and the driver; `RUST_LOG=debug` in the agent's environment says what was tried. |
 | agent: `closed unanswered, being from nowhere this agent allows` | The connection came from an address `ALLOW` does not hold. The line starts with the address the agent saw, which is the one to allow. |
 | agent: `its key is not this agent's`, or daemon: `its key is not this daemon's` | The two key files differ. Copy the agent's again. |
 | agent: `closed unanswered, the agent being the daemon at …'s` | Another daemon has a stream open. An agent is one daemon's at a time. |

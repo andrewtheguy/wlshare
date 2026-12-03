@@ -6,8 +6,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # The daemon links libxkbcommon, libpam, libpipewire, libavcodec (the
-# camera's H.264 decoder), and libx264 and libva (the H.264 encoders of the
-# video and the tiles' regions) — the Wayland protocol is wayland-client's own Rust,
+# camera's H.264 decoder), libx264 and libva (the H.264 encoders of the
+# video and the tiles' regions) and libvpx (VP9 at 4:4:4) — the Wayland protocol is wayland-client's own Rust,
 # with no libwayland; cargo-deb reads the resulting .so
 # dependencies into the package's Depends. libopus, the audio extension's
 # Opus encoder, is a static archive the build downloads, its FLAC encoder
@@ -49,8 +49,10 @@ COPY . /build
 #
 # The encoding agent is a package of its own beside the daemon's,
 # wlshare-enc-agent-<suite>-<arch>.deb, built and named the same way. It is for
-# a machine that has a GPU and nothing of wlshare's, so its Depends is held to
-# the C library and libva: anything else there stops the build, as does a
+# a machine that codes the daemon's video and has nothing else of wlshare's,
+# so its Depends is held to the C library and the video's encoders, libva,
+# libx264 and libvpx, and a systemd-sysusers for its unit's render group:
+# anything else there stops the build, as does a
 # package whose scripts do not restart a running agent on an upgrade and stop
 # it on removal.
 RUN set -eux; \
@@ -71,11 +73,14 @@ RUN set -eux; \
     done; \
     dpkg-deb --field "/out/wlshare-enc-agent-${suite}-${arch}.deb" Depends | sed 's/ ([^)]*)//g; s/, */\n/g' | while read -r needed; do \
         case "${needed}" in \
-            libc6|libgcc-s1|libva2|libva-drm2) ;; \
-            *) echo "the agent's package depends on ${needed}, which is none of libc and libva" >&2; exit 1 ;; \
+            libc6|libgcc-s1|libva2|libva-drm2|libx264-[0-9]*|libvpx[0-9]*) ;; \
+            "systemd-standalone-sysusers | systemd | systemd-sysusers") ;; \
+            *) echo "the agent's package depends on ${needed}, which is none of libc, libva, libx264, libvpx and a systemd-sysusers" >&2; exit 1 ;; \
         esac; \
     done; \
     dpkg-deb --info "/out/wlshare-enc-agent-${suite}-${arch}.deb" postinst | grep -F 'deb-systemd-invoke try-restart wlshare-enc-agent.service'; \
+    dpkg-deb --info "/out/wlshare-enc-agent-${suite}-${arch}.deb" postinst | grep -E 'systemd-sysusers .*wlshare-enc-agent\.conf'; \
+    dpkg-deb --contents "/out/wlshare-enc-agent-${suite}-${arch}.deb" | grep -F './usr/lib/sysusers.d/wlshare-enc-agent.conf'; \
     dpkg-deb --info "/out/wlshare-enc-agent-${suite}-${arch}.deb" prerm | grep -F 'deb-systemd-invoke stop wlshare-enc-agent.service'; \
     dpkg-deb --info "/out/wlshare-enc-agent-${suite}-${arch}.deb" postrm | grep -F 'rm -rf /var/lib/private/wlshare-enc-agent'; \
     cd /out && sha256sum ./*.deb | sed 's#  \./#  #' > SHA256SUMS && cat SHA256SUMS

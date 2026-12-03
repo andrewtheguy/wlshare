@@ -1,27 +1,46 @@
-//! A machine's hardware H.264 encoder, through VA-API: for the wlshare daemon
-//! on that machine, and, experimentally, for a daemon on another, lent over
-//! the network by an agent (`wlshare-enc-agent`).
+//! H.264 encoders: a machine's hardware encoder through VA-API, and libx264
+//! on its processor ([`x264`]). For the wlshare daemon on that machine, and,
+//! experimentally, for a daemon on another that delegates its encoding to
+//! an agent there (`wlshare-enc-agent`).
 //!
-//! **The encoder** ([`vaapi`]) is the GPU's through libva itself, its
-//! bindings written out by hand (`libva`) and the stream's headers this
+//! **The hardware encoder** ([`vaapi`]) is the GPU's through libva itself,
+//! its bindings written out by hand (`libva`) and the stream's headers this
 //! module's own (`syntax`): every frame at the quantizer it is handed, one
 //! frame in and one out. It takes a picture as [`Planes`], NV12, and is one
-//! [`Backend`] of the daemon's streams, libx264 being the daemon's other.
+//! [`Backend`] of the daemon's streams, libx264 being the other.
 //!
-//! **The agent** ([`crate::agent`]) is for a daemon on a host with no GPU, whose
-//! streams are otherwise libx264's, on its processor. The daemon's end is a
-//! [`Backend`] too: it sends the agent what changed of the picture and is
-//! sent the access unit back, over TCP behind a pre-shared key. The agent's
-//! end keeps a copy of the picture and an encoder over it, or, in memory the
-//! two share, reads the picture where the daemon wrote it.
+//! **The agent** ([`crate::agent`]) is for a daemon that delegates its
+//! encoding to another machine: one with a GPU it lacks, or processors to
+//! spare. The daemon's end is a [`Backend`] too: it sends the agent what
+//! changed of the picture and is sent the access unit back, over TCP behind
+//! a pre-shared key. The agent's end keeps a copy of the picture and, over
+//! it, the encoder the daemon would have had, or, in memory the two share,
+//! reads the picture where the daemon wrote it.
 
 mod libva;
 mod syntax;
 pub mod vaapi;
+pub mod x264;
 
 /// The frame rate a stream's level is figured at: twice wlshare's default
 /// `max_fps`, so a daemon set up to 60 still keeps to the level it names.
 pub const FPS: u32 = 60;
+
+/// How many threads libx264 gets: the machine less two cores, at most
+/// `MAX_ENCODER_THREADS`. An encode is a burst of milliseconds a frame that
+/// the person at the other end is waiting on, and the encoder splits it
+/// across its threads as slices; the two cores kept back are, on the
+/// daemon's machine, for the compositor and the session, which are what
+/// make the next frame, and on an encoding agent's for what else it runs.
+pub fn encoder_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get().saturating_sub(2))
+        .clamp(1, MAX_ENCODER_THREADS)
+}
+
+/// The most threads libx264 takes, whatever the machine: about one a
+/// megapixel, eight for 4K's 8.3, the largest desktop this is tuned for.
+const MAX_ENCODER_THREADS: usize = 8;
 
 /// What an encoder does with a picture: code it, at `quantizer`, its codec's
 /// own, as a keyframe (H.264's IDR) where `keyframe` says so, and append the
@@ -61,7 +80,7 @@ pub enum Format {
     /// picture's width in pairs and half its height, the picture coded at
     /// even sides.
     Nv12,
-    /// 4:4:4, for VP9 and for HEVC at 4:4:4: a U plane and a V plane each
+    /// 4:4:4, for VP9: a U plane and a V plane each
     /// the picture's size, the picture coded at its own.
     I444,
 }

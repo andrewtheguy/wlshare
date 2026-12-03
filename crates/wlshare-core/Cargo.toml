@@ -4,12 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "What wlshare's binaries share: the hardware H.264 encoder, a mock of the hardware HEVC encoder at 4:4:4, and the link that lends them to a daemon on another machine"
+description = "What wlshare's binaries share: the video's encoders (H.264 by VA-API and libx264, VP9 at 4:4:4 by libvpx), and the link a daemon delegates its encoding over to another machine"
 
 # The library the daemon and the encoding agent are both built on, and nothing
 # outside this workspace depends on. It links the system's libva and
-# libva-drm, the bindings its own (src/h264/libva.rs), and nothing else
-# outside Rust, so the agent's machine needs those two and a VA-API driver.
+# libva-drm, the bindings its own (src/h264/libva.rs), libx264 and libvpx,
+# and nothing else outside Rust, so the agent's machine needs those and, for
+# its hardware, a VA-API driver.
 [dependencies]
 anyhow.workspace = true
 log.workspace = true
@@ -27,3 +28,12 @@ libc = "0.2"
 # The pictures in memory shared with a virtual machine's host
 # (src/agent/shared.rs): the region, mapped.
 memmap2 = "0.9"
+# The H.264 encoder on the processor (src/h264/x264.rs), for the daemon and
+# for the agent: libx264 through its own API, which takes a quantizer on every
+# picture where libavcodec's wrapper fixes it at open, linked from the
+# system's libx264.
+x264-sys = "0.2.3"
+# VP9 at 4:4:4 by libvpx (src/vp9.rs), for the daemon and for the agent:
+# libvpx's bindings, generated from the system's headers, and the library
+# linked from the system.
+wlshare-vpx-sys = { path = "../wlshare-vpx-sys" }
