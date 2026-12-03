@@ -1,7 +1,7 @@
 //! The video's encoders on another machine, over the network: H.264 by its
-//! hardware or libx264, and in the place of the hardware HEVC encoder at
-//! 4:4:4, which is not written yet, a mock ([`crate::hevc`]); both ends of
-//! the link between a daemon and an encoding agent. Experimental.
+//! hardware or libx264, and HEVC at 4:4:4 by a Mac's hardware
+//! ([`crate::hevc`]); both ends of the link between a daemon and an encoding
+//! agent. Experimental.
 //!
 //! [`link`] is the link itself, its bytes and the key in front of them, and
 //! says why it is TCP and what the key does and does not do. [`client`] is
@@ -15,9 +15,10 @@
 //! pictures' rows packed, for a link the bytes are short on.
 //!
 //! A stream names its codec as it opens ([`link::Codec`]): H.264, its
-//! picture NV12, or HEVC at 4:4:4, its picture three whole planes, which
-//! no session asks for yet;
-//! and for H.264, whether the daemon prefers the hardware and what the
+//! picture NV12, or HEVC at 4:4:4, its picture three whole planes, which an
+//! agent codes only where it said so as the connection opened
+//! ([`link::Codes`]), a Mac's, and a daemon asks for only then, for a client
+//! that takes it; and for H.264, whether the daemon prefers the hardware and what the
 //! pictures' luma holds ([`link::Coding`]). A daemon set to an agent codes
 //! every stream there, and one not set to an agent none, so a picture is
 //! coded by the same encoders, at the same settings, either way. H.264 at

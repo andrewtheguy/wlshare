@@ -4,7 +4,9 @@
 //! experimentally, the same encoders on another machine, through the agent
 //! that machine runs ([`remote`]). The encoders and the agent's link are
 //! `wlshare-core`'s, which the agent is built on too; the choice between
-//! them and the picture's conversion are here.
+//! them and the picture's conversion are here, and with them the choice of
+//! HEVC at 4:4:4 over H.264 in three planes for the picture at 4:4:4, where
+//! the client takes it and the agent, a Mac's, codes it ([`FullChroma`]).
 //!
 //! The video stream is one stream over the whole desktop
 //! ([`crate::rfb::video`]), and a region of the tiles picture one over its
@@ -92,6 +94,7 @@ use wlshare_core::agent::client as remote;
 use wlshare_core::agent::link::Codec;
 pub use wlshare_core::h264::nal_types;
 use wlshare_core::h264::{Backend, Format, Planes, vaapi, x264};
+use wlshare_proto::video::Codec as VideoCodec;
 
 /// The H.264 encoder the startup found, which every session's coder opens.
 #[derive(Debug)]
@@ -309,8 +312,13 @@ impl VideoCoder for Coder {
                 Planes::coded_size(Format::Nv12, width, height),
                 x264::Samples::Luma,
             )?;
-            let stream: Box<dyn VideoStream> =
-                Box::new(picture::Stream::new(width, height, backend, qp));
+            let stream: Box<dyn VideoStream> = Box::new(picture::Stream::new(
+                width,
+                height,
+                backend,
+                qp,
+                VideoCodec::H264,
+            ));
             Ok(stream)
         })();
         opened.map_err(|e| format!("{e:#}").into())
@@ -336,6 +344,55 @@ impl VideoCoder for ThreePlanes {
             Ok(Box::new(stream) as Box<dyn VideoStream>)
         })();
         opened.map_err(|e| format!("{e:#}").into())
+    }
+}
+
+/// One session's coder of the picture at 4:4:4, for a client that lists
+/// `WLS4` beside the video: HEVC at 4:4:4 where the client takes it
+/// (`WLH4`) and the daemon's encoding agent codes it, which only an agent on
+/// a Mac whose VideoToolbox codes it does, one stream of the agent's in the
+/// shape hevc-wasm decodes; H.264 in three planes otherwise ([`ThreePlanes`]),
+/// as every other daemon codes it. Which is asked again each time a stream
+/// opens, so the frame says which ([`VideoStream::codec`]): an agent that
+/// says it codes no HEVC is asked for no stream of it, and the planes are
+/// asked of it in its place; one away fails the stream either way.
+pub struct FullChroma {
+    planes: ThreePlanes,
+    hevc: bool,
+}
+
+impl FullChroma {
+    /// The coder of the picture at 4:4:4 on the session's H.264 `coder`, in
+    /// HEVC where `hevc`, the client taking it, and the coder's agent codes
+    /// it.
+    pub fn new(coder: Coder, hevc: bool) -> Self {
+        Self {
+            planes: ThreePlanes(coder),
+            hevc,
+        }
+    }
+}
+
+impl VideoCoder for FullChroma {
+    fn open(&mut self, width: u16, height: u16) -> Result<Box<dyn VideoStream>, CoderError> {
+        if width == 0 || height == 0 {
+            return Err(format!("a {width}x{height} picture has no pixels").into());
+        }
+        if let (true, Coder::Remote(agent)) = (self.hevc, &self.planes.0) {
+            let coded = Planes::coded_size(Format::I444, width, height);
+            let opened = remote::Stream::open_if_coded(agent, Codec::Hevc, coded)
+                .map_err(|e| CoderError::from(format!("{e:#}")))?;
+            if let Some(stream) = opened {
+                return Ok(Box::new(picture::Stream::new(
+                    width,
+                    height,
+                    Box::new(stream),
+                    qp,
+                    VideoCodec::Hevc,
+                )));
+            }
+        }
+        self.planes.open(width, height)
     }
 }
 
@@ -671,12 +728,13 @@ pub(crate) mod tests {
                     .unwrap(),
                 "a frame"
             );
+            assert_eq!(out[0], 0, "H.264's byte");
             assert_eq!(
-                u32::from_be_bytes(out[..4].try_into().unwrap()) as usize,
-                out.len() - 4,
+                u32::from_be_bytes(out[1..5].try_into().unwrap()) as usize,
+                out.len() - 5,
                 "the length word is the access unit's"
             );
-            out.split_off(4)
+            out.split_off(5)
         };
 
         let mut pixels = picture(w, h);
@@ -972,21 +1030,27 @@ pub(crate) mod tests {
         );
     }
 
-    use wlshare_core::agent::{link::MIN_KEY, serve, shared};
+    use wlshare_core::agent::{
+        link::{Codes, MIN_KEY},
+        serve, shared,
+    };
 
     /// The key the tests' agents and their daemons share.
     pub(crate) const KEY: [u8; MIN_KEY] = [0x5a; MIN_KEY];
 
     /// An agent on loopback whose streams are what `open` makes its daemon,
-    /// for as long as the tests run; where it listens.
+    /// for as long as the tests run, saying it codes H.264 alone; where it
+    /// listens.
     fn agent_of(open: Arc<serve::Open>) -> String {
-        agent_sharing_of(None, open)
+        agent_sharing_of(None, open, Codes::default())
     }
 
-    /// [`agent_of`], sharing the memory `places` are in.
+    /// [`agent_of`], sharing the memory `places` are in, saying it codes
+    /// `codes`.
     pub(crate) fn agent_sharing_of(
         places: Option<Arc<shared::Places>>,
         open: Arc<serve::Open>,
+        codes: Codes,
     ) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();
@@ -997,6 +1061,7 @@ pub(crate) mod tests {
                 vec!["127.0.0.0/8".parse().unwrap()],
                 places,
                 open,
+                codes,
             )
         });
         address
@@ -1033,12 +1098,18 @@ pub(crate) mod tests {
 
     /// [`agent_at`], sharing the memory `places` are in.
     fn agent_sharing_at(places: Option<Arc<shared::Places>>, encoder: Encoder) -> String {
-        let hardware = match encoder {
+        let h264 = match encoder {
             Encoder::Vaapi { device, low_power } => Some((device, low_power)),
             Encoder::X264 => None,
             Encoder::Remote(_) => unreachable!("an agent codes on its own machine"),
         };
-        agent_sharing_of(places, wlshare_core::agent::encoders::encoders(hardware))
+        let hardware = wlshare_core::agent::encoders::Hardware { h264 };
+        let codes = hardware.codes();
+        agent_sharing_of(
+            places,
+            wlshare_core::agent::encoders::encoders(hardware),
+            codes,
+        )
     }
 
     /// The encoder of a daemon set to an agent that opens no stream: a
@@ -1064,6 +1135,26 @@ pub(crate) mod tests {
     /// The encoder of a daemon set to an agent that codes by `encoder`.
     pub(crate) fn agent(encoder: Encoder) -> Encoder {
         Encoder::Remote(remote::Agent::new(agent_at(encoder), KEY.to_vec()))
+    }
+
+    /// The encoder of a daemon set to an agent that says it codes HEVC at
+    /// 4:4:4 and codes it by the mock ([`wlshare_core::hevc::Mock`]), as a
+    /// Mac's by its hardware, and H.264 by libx264.
+    pub(crate) fn agent_of_hevc() -> Encoder {
+        let open = Arc::new(|| {
+            Ok(
+                Arc::new(|codec, coding: wlshare_core::agent::link::Coding, coded| {
+                    Ok(match codec {
+                        Codec::H264 => {
+                            Box::new(x264::Stream::open(coded, coding.samples)?) as Box<dyn Backend>
+                        }
+                        Codec::Hevc => Box::new(wlshare_core::hevc::Mock::open(coded)?),
+                    })
+                }) as Arc<serve::Streams>,
+            )
+        }) as Arc<serve::Open>;
+        let address = agent_sharing_of(None, open, Codes { hevc: true });
+        Encoder::Remote(remote::Agent::new(address, KEY.to_vec()))
     }
 
     /// [`agent`], sent its pictures as they are, none packed.
@@ -1108,7 +1199,7 @@ pub(crate) mod tests {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let open = {
             let asked = asked.clone();
-            let encoders = wlshare_core::agent::encoders::encoders(None);
+            let encoders = wlshare_core::agent::encoders::encoders(Default::default());
             Arc::new(move || {
                 let (asked, streams) = (asked.clone(), encoders()?);
                 Ok(Arc::new(move |codec, coding, coded| {
@@ -1355,7 +1446,7 @@ pub(crate) mod tests {
             }) as Arc<serve::Open>
         };
         let (region, places) = shared_memory(16 << 20);
-        let at = |places| agent_sharing_of(places, open.clone());
+        let at = |places| agent_sharing_of(places, open.clone(), Codes { hevc: true });
         let (packing, packed) = counted(at(None));
         let (copying, copied) = counted(at(None));
         for (lent, places, sent) in [
@@ -1403,8 +1494,9 @@ pub(crate) mod tests {
             }
             let home = hevc::Mock::open((w, h)).unwrap();
             let backends: [Box<dyn Backend>; 2] = [Box::new(home), Box::new(away)];
-            let mut streams =
-                backends.map(|backend| picture::Stream::new(w as u16, h as u16, backend, qp));
+            let mut streams = backends.map(|backend| {
+                picture::Stream::new(w as u16, h as u16, backend, qp, VideoCodec::Hevc)
+            });
             let mut frame = |pixels: &[u8], changed: Option<&[Rect]>, refine, keyframe, quality| {
                 let [home, away] = streams.each_mut().map(|stream| {
                     stream.read_bgrx(pixels, w * 4, changed).unwrap();

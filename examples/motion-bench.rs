@@ -743,7 +743,8 @@ fn json(s: &str) -> String {
 
 // ── WLSV ─────────────────────────────────────────────────────────────────────
 
-/// The bytes of a `WLSV` body ahead of its access unit: the length word.
+/// The bytes of a `WLSV` body ahead of its access unit: the codec and the
+/// length word.
 const HEADER: usize = wlshare_proto::video::FRAME_HEADER_LEN;
 
 /// `WLSV` at one size, and its decoder.

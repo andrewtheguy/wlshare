@@ -3,11 +3,13 @@
 //!
 //! Each connection has a thread of its own, the picture as the daemon last
 //! sent it, and an encoder over it, which the agent's binary opens as the
-//! daemon asks: H.264 on the VA display it opened for the daemon, or by
-//! libx264, and HEVC at 4:4:4 by the mock of its hardware encoder. A
+//! daemon asks: H.264 on the hardware it found or by libx264, and HEVC at
+//! 4:4:4 by a Mac's VideoToolbox, where the agent says it codes that
+//! ([`Codes`]). A
 //! connection that fails its handshake is closed without a word, and one
 //! whose stream fails is told why and closed, which fails the daemon's
-//! stream and its session.
+//! stream and its session. One the daemon closes having asked for no stream,
+//! as it does where the agent codes none of the codec it wanted, is let go.
 //!
 //! An agent is for the one machine that delegates its encoding to it, over a
 //! link with nothing else on it worth the name: the virtual machine beside it on
@@ -41,9 +43,9 @@ use log::{info, warn};
 use crate::agent::allow::Net;
 use crate::agent::link;
 use crate::agent::link::{
-    CODED_HEAD, Codec, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MARK, MAX_SIDE, Mac as _, NO_FRAME,
-    OPENED, Request, Role, SEEN, Span, Timed, coded_head, failed, hello, keepalive, nonce, placed,
-    proof, read_hello, read_open_request, read_places,
+    CODED_HEAD, Codec, Codes, FRAME_WITHIN, Frame, HANDSHAKE_WITHIN, MARK, MAX_SIDE, Mac as _,
+    NO_FRAME, OPENED, Request, Role, SEEN, Span, Timed, coded_head, failed, hello, keepalive,
+    nonce, placed, proof, proved, read_hello, read_open_request, read_places,
 };
 use crate::agent::pack::Unpacker;
 use crate::agent::shared::Places;
@@ -132,6 +134,8 @@ struct Door {
     /// The memory the agent shares with its daemon, a picture a stream.
     places: Option<Arc<Places>>,
     open: Arc<Open>,
+    /// The codecs it codes beyond H.264, which it says after its proof.
+    codes: Codes,
     /// The connections yet to prove the key, the oldest first, each by its
     /// number and a handle of its socket to close it by.
     unproved: Mutex<VecDeque<(u64, TcpStream)>>,
@@ -285,6 +289,7 @@ pub fn serve(
     allowed: Vec<Net>,
     places: Option<Arc<Places>>,
     open: Arc<Open>,
+    codes: Codes,
 ) {
     accept(
         listener,
@@ -292,6 +297,7 @@ pub fn serve(
         allowed,
         places,
         open,
+        codes,
         Limits {
             streams: STREAMS,
             unproved: UNPROVED,
@@ -301,12 +307,14 @@ pub fn serve(
 }
 
 /// [`serve`], within `limits`.
+#[allow(clippy::too_many_arguments)]
 fn accept(
     listener: TcpListener,
     key: Arc<[u8]>,
     allowed: Vec<Net>,
     places: Option<Arc<Places>>,
     open: Arc<Open>,
+    codes: Codes,
     limits: Limits,
 ) {
     let door = Arc::new(Door {
@@ -314,6 +322,7 @@ fn accept(
         allowed,
         places,
         open,
+        codes,
         unproved: Mutex::default(),
         user: Mutex::default(),
     });
@@ -357,7 +366,8 @@ fn accept(
             .name("enc-agent".to_owned())
             .spawn(
                 move || match connection(&stream, &key, &peer, address, unproved) {
-                    Ok(served) => info!("{peer}: its stream ended after {served}"),
+                    Ok(Some(served)) => info!("{peer}: its stream ended after {served}"),
+                    Ok(None) => info!("{peer}: closed having asked for no stream"),
                     Err(e) => warn!("{peer}: {e:#}"),
                 },
             );
@@ -403,14 +413,15 @@ impl std::fmt::Display for Served {
 }
 
 /// One connection: the handshake, the stream it asks for, and its frames
-/// until the daemon closes it. What the stream came to.
+/// until the daemon closes it. What the stream came to, or `None` for a
+/// daemon that asked for none.
 fn connection(
     stream: &TcpStream,
     key: &[u8],
     peer: &str,
     address: IpAddr,
     unproved: Unproved,
-) -> anyhow::Result<Served> {
+) -> anyhow::Result<Option<Served>> {
     let door = unproved.door.clone();
     stream.set_nodelay(true)?;
     stream.set_write_timeout(Some(FRAME_WITHIN))?;
@@ -424,13 +435,15 @@ fn connection(
     let ours = nonce();
     to.write_all(&hello(&ours)).context("sending the hello")?;
     let theirs = read_hello(&mut from)?;
-    to.write_all(
+    to.write_all(&proved(
         &proof(key, Role::Agent, &theirs, &ours)?
             .finalize()
-            .into_bytes(),
-    )
+            .into_bytes()
+            .into(),
+        door.codes,
+    ))
     .context("sending the proof of the key")?;
-    let (
+    let Some((
         its,
         Request {
             codec,
@@ -438,7 +451,10 @@ fn connection(
             size: (width, height),
             shared,
         },
-    ) = read_open_request(&mut from)?;
+    )) = read_open_request(&mut from)?
+    else {
+        return Ok(None);
+    };
     let format = codec.format();
     proof(key, Role::Daemon, &theirs, &ours)?
         .verify_slice(&its)
@@ -451,6 +467,10 @@ fn connection(
     // long as its encoder is.
     drop(unproved);
     let made = (|| {
+        anyhow::ensure!(
+            door.codes.codes(codec),
+            "this agent codes no {codec}, as it said"
+        );
         let even = format == Format::I444 || (width % 2 == 0 && height % 2 == 0);
         anyhow::ensure!(
             width > 0 && height > 0 && even && width <= MAX_SIDE && height <= MAX_SIDE,
@@ -543,7 +563,7 @@ fn connection(
         from.get_mut().at_leisure();
         let mut tag = [0];
         match from.read(&mut tag) {
-            Ok(0) => return Ok(served),
+            Ok(0) => return Ok(Some(served)),
             Ok(_) => {}
             Err(e) => return Err(e).context("waiting for a frame"),
         }
@@ -684,6 +704,7 @@ mod tests {
                         _ => Ok(Box::new(Echo) as Box<dyn Backend>),
                     }) as Arc<Streams>)
                 }),
+                Codes { hevc: true },
             )
         });
         address
@@ -839,8 +860,12 @@ mod tests {
             let ours = nonce();
             to.write_all(&hello(&ours)).unwrap();
             let theirs = read_hello(&mut from).unwrap();
-            let proved = proof(&KEY, Role::Agent, &theirs, &ours).unwrap();
-            to.write_all(&proved.finalize().into_bytes()).unwrap();
+            let proof = proof(&KEY, Role::Agent, &theirs, &ours).unwrap();
+            to.write_all(&proved(
+                &proof.finalize().into_bytes().into(),
+                Codes::default(),
+            ))
+            .unwrap();
             read_open_request(&mut from).unwrap();
             to.write_all(&OPENED).unwrap();
             // Nothing more is read until the test says, and then the
@@ -911,9 +936,13 @@ mod tests {
             let ours = nonce();
             to.write_all(&hello(&ours)).unwrap();
             let theirs = read_hello(&mut from).unwrap();
-            let proved = proof(&KEY, Role::Agent, &theirs, &ours).unwrap();
-            to.write_all(&proved.finalize().into_bytes()).unwrap();
-            let (_, Request { shared, .. }) = read_open_request(&mut from).unwrap();
+            let proof = proof(&KEY, Role::Agent, &theirs, &ours).unwrap();
+            to.write_all(&proved(
+                &proof.finalize().into_bytes().into(),
+                Codes::default(),
+            ))
+            .unwrap();
+            let (_, Request { shared, .. }) = read_open_request(&mut from).unwrap().unwrap();
             to.write_all(&OPENED).unwrap();
             read_places(&mut from, shared).unwrap();
             to.write_all(&placed(0)).unwrap();
@@ -1010,7 +1039,16 @@ mod tests {
                 Ok(Box::new(Echo) as Box<dyn Backend>)
             }) as Arc<Streams>)
         });
-        std::thread::spawn(move || serve(listener, KEY.into(), loopback(), Some(places), slow));
+        std::thread::spawn(move || {
+            serve(
+                listener,
+                KEY.into(),
+                loopback(),
+                Some(places),
+                slow,
+                Codes::default(),
+            )
+        });
         let agent = Agent::new(address, KEY.to_vec()).sharing(region.clone());
         let opening: Vec<_> = (0..2)
             .map(|_| {
@@ -1130,7 +1168,15 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();
         std::thread::spawn(move || {
-            accept(listener, KEY.into(), loopback(), None, echoes().0, limits)
+            accept(
+                listener,
+                KEY.into(),
+                loopback(),
+                None,
+                echoes().0,
+                Codes::default(),
+                limits,
+            )
         });
         address
     }
@@ -1175,12 +1221,14 @@ mod tests {
         let ours = nonce();
         link.write_all(&hello(&ours))?;
         let theirs = read_hello(&mut link).map_err(std::io::Error::other)?;
-        let mut proved = [0; PROOF];
+        // Its proof, and a byte of the codecs it codes beyond H.264.
+        let mut proved = [0; PROOF + 1];
         link.read_exact(&mut proved)?;
         proof(&KEY, Role::Agent, &ours, &theirs)
             .unwrap()
-            .verify_slice(&proved)
+            .verify_slice(&proved[..PROOF])
             .expect("the agent's proof");
+        assert_eq!(proved[PROOF] & !link::CODES_HEVC, 0, "codes of no codec");
         link.write_all(
             &proof(&KEY, Role::Daemon, &ours, &theirs)
                 .unwrap()
@@ -1222,7 +1270,17 @@ mod tests {
             unproved: 8,
             handshake: HANDSHAKE_WITHIN,
         };
-        std::thread::spawn(move || accept(listener, KEY.into(), loopback(), None, open, limits));
+        std::thread::spawn(move || {
+            accept(
+                listener,
+                KEY.into(),
+                loopback(),
+                None,
+                open,
+                Codes::default(),
+                limits,
+            )
+        });
         let one = Agent::new(format!("127.0.0.1:{port}"), KEY.to_vec());
 
         let streams = [in_time(&one), in_time(&one), in_time(&one)];
@@ -1273,7 +1331,17 @@ mod tests {
             "127.0.0.2/32".parse().unwrap(),
             "127.0.3.0/24".parse().unwrap(),
         ];
-        std::thread::spawn(move || accept(listener, KEY.into(), allowed, None, open, limits));
+        std::thread::spawn(move || {
+            accept(
+                listener,
+                KEY.into(),
+                allowed,
+                None,
+                open,
+                Codes::default(),
+                limits,
+            )
+        });
 
         // A daemon the agent allows, at the hello and no further, which a
         // handshake begun elsewhere would close were it given a place.
@@ -1297,6 +1365,7 @@ mod tests {
             allowed: allowed.iter().map(|net| net.parse().unwrap()).collect(),
             places: None,
             open: echoes().0,
+            codes: Codes::default(),
             unproved: Mutex::default(),
             user: Mutex::default(),
         };
@@ -1328,6 +1397,7 @@ mod tests {
             allowed: Vec::new(),
             places: None,
             open: echoes().0,
+            codes: Codes::default(),
             unproved: Mutex::default(),
             user: Mutex::default(),
         });
@@ -1420,6 +1490,45 @@ mod tests {
             let waited = link.read(&mut [0]).unwrap_err();
             assert_eq!(waited.kind(), std::io::ErrorKind::WouldBlock, "still open");
         }
+    }
+
+    /// An agent that says it codes no HEVC refuses a daemon that asks for a
+    /// stream of it all the same, with a word, and opens no encoder for it;
+    /// and lets one that asks for nothing go, having opened none either.
+    #[test]
+    fn an_agent_codes_no_codec_it_said_it_does_not() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (open, made) = echoes();
+        std::thread::spawn(move || {
+            serve(
+                listener,
+                KEY.into(),
+                loopback(),
+                None,
+                open,
+                Codes::default(),
+            )
+        });
+        let mut link = TcpStream::connect(&address).unwrap();
+        assert_eq!(by_hand_in(&link, 1, 64, 64).unwrap(), link::FAILED);
+        let mut rest = Vec::new();
+        link.read_to_end(&mut rest).unwrap();
+        let why = String::from_utf8(rest.split_off(2)).unwrap();
+        assert!(why.contains("codes no HEVC at 4:4:4"), "{why}");
+        assert_eq!(made.load(Ordering::SeqCst), 0, "an encoder was opened");
+
+        // A daemon that reads the codes and asks for nothing.
+        let mut link = TcpStream::connect(&address).unwrap();
+        let ours = nonce();
+        link.write_all(&hello(&ours)).unwrap();
+        read_hello(&mut link).unwrap();
+        let (_, codes) = link::read_proved(&mut link).unwrap();
+        assert_eq!(codes, Codes { hevc: false });
+        link.shutdown(Shutdown::Write).unwrap();
+        let (said, _) = until_closed(&link);
+        assert!(said.is_empty(), "{} bytes", said.len());
+        assert_eq!(made.load(Ordering::SeqCst), 0, "an encoder was opened");
     }
 
     /// A connection that has not proved the key within the handshake's time

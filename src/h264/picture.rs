@@ -1,41 +1,50 @@
 //! A stream's picture in front of its encoder, the video's or a region's,
 //! the planes its encoder takes ([`Planes`]), converted from the framebuffer
 //! where it changed, BT.601 at studio swing, NV12 for H.264 and 4:4:4 for
-//! the mock of the hardware HEVC encoder at 4:4:4 on an encoding agent's
-//! link; and the encoder, local or an agent's
-//! ([`Backend`]), each frame at the quantizer its codec has for the dial.
+//! HEVC at 4:4:4 on an encoding agent on a Mac; and the encoder, local or an
+//! agent's ([`Backend`]), each frame at the quantizer its codec has for the
+//! dial.
 
 use wlshare_core::h264::{Backend, Format, Planes};
+use wlshare_proto::video::Codec;
 
 use crate::rfb::{CoderError, Rect, VideoStream};
 
-/// One stream: the picture, its encoder, and the quantizer of its codec at
-/// a dial.
+/// One stream: the picture, its encoder, the quantizer of its codec at a
+/// dial, and the codec.
 pub(crate) struct Stream {
     picture: Picture,
     backend: Box<dyn Backend>,
     quantizer: fn(u8) -> u8,
+    codec: Codec,
 }
 
 impl Stream {
-    /// A stream over a `width`×`height` picture coded by `backend`, in its
-    /// planes, every frame at the quantizer `quantizer` gives for its dial.
+    /// A stream in `codec` over a `width`×`height` picture coded by
+    /// `backend`, in its planes, every frame at the quantizer `quantizer`
+    /// gives for its dial.
     pub(crate) fn new(
         width: u16,
         height: u16,
         mut backend: Box<dyn Backend>,
         quantizer: fn(u8) -> u8,
+        codec: Codec,
     ) -> Self {
         let planes = backend.planes(width, height);
         Self {
             picture: Picture::new(width, height, planes),
             backend,
             quantizer,
+            codec,
         }
     }
 }
 
 impl VideoStream for Stream {
+    fn codec(&self) -> Codec {
+        self.codec
+    }
+
     fn read_bgrx(
         &mut self,
         pixels: &[u8],

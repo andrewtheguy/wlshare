@@ -11,9 +11,11 @@
 //! daemon prefers it, else by libx264 ([`crate::h264::x264`]), at the
 //! settings the daemon's own would have, so the stream is the one the daemon
 //! would have coded, quantizer by quantizer. A stream in HEVC at 4:4:4 is the
-//! same with three whole planes at 4:4:4 for its picture, for the hardware
-//! encoder of it that is not written yet: a mock stands in its place
-//! ([`crate::hevc`]), and no session asks for one.
+//! same with three whole planes at 4:4:4 for its picture, coded by a Mac's
+//! hardware through VideoToolbox ([`crate::videotoolbox`]), which only an
+//! agent on a Mac has and says it has ([`Codes`]); the daemon asks for one
+//! for a client that takes it, and codes the picture at 4:4:4 as H.264 in
+//! three planes where its agent has none.
 //!
 //! **TCP, a connection a stream.** A picture is megabytes and every byte of it
 //! matters: a hole in a picture is coded as garbage, and a lost access unit
@@ -38,8 +40,9 @@
 //! **The bytes**, big-endian. Each end opens with its hello, `WLEA`, the
 //! link's version and 32 random bytes, and reads the other's; a version that
 //! is not this one ends the connection, since both ends are wlshare and are
-//! to be the same release. The agent sends its proof, 32 bytes; the daemon its
-//! own, the codec, a byte ([`Codec`]: 0 for H.264, 1 for HEVC at 4:4:4), a
+//! to be the same release. The agent sends its proof, 32 bytes, and a byte of
+//! the codecs it codes beyond H.264, which every agent codes ([`Codes`]:
+//! [`CODES_HEVC`]); the daemon its own proof, the codec, a byte ([`Codec`]: 0 for H.264, 1 for HEVC at 4:4:4), a
 //! byte of flags for how it is coded ([`HARDWARE`],
 //! [`COLOUR_DIFFERENCES`], [`REGION`]), the coded picture's width and height, each
 //! `u16`, and the length of the
@@ -54,7 +57,10 @@
 //! connection where they share none, never one for the other. The daemon
 //! then writes [`MARK`] random bytes where the picture starts and sends the
 //! same bytes, and the agent answers [`OK`] if its memory has them there, or
-//! [`FAILED`]: the two ends map other memory.
+//! [`FAILED`]: the two ends map other memory. A daemon whose agent codes
+//! none of the codec it would ask for closes the connection having sent no
+//! request, which the agent takes for no stream asked: that is how the
+//! daemon learns it, as it opens the stream it would have.
 //!
 //! Then a frame at a time. The daemon: [`FRAME`], a flags byte ([`KEYFRAME`],
 //! [`REFINE`]), the quantizer, the codec's own, a `u32` count of rectangles,
@@ -115,7 +121,7 @@ const MAGIC: [u8; 4] = *b"WLEA";
 
 /// The link's version, which both ends must share: any change to its bytes
 /// is another.
-pub const VERSION: u16 = 11;
+pub const VERSION: u16 = 12;
 
 /// A hello's random.
 pub const NONCE: usize = 32;
@@ -143,8 +149,9 @@ pub const MAX_SIDE: usize = 8192;
 pub enum Codec {
     /// H.264, its picture NV12 ([`Format::Nv12`]).
     H264,
-    /// HEVC, its picture at 4:4:4 ([`Format::I444`]): Main 4:4:4, whose
-    /// encoder is a mock until the hardware's is written ([`crate::hevc`]).
+    /// HEVC, its picture at 4:4:4 ([`Format::I444`]): Main 4:4:4 in
+    /// hevc-wasm's shape, by a Mac's VideoToolbox, and on Linux by a mock in
+    /// the place of a hardware encoder not written there ([`crate::hevc`]).
     Hevc,
 }
 
@@ -193,10 +200,77 @@ impl std::fmt::Display for Codec {
     }
 }
 
+/// The agent's codes' bit for HEVC at 4:4:4 ([`Codes::hevc`]).
+pub const CODES_HEVC: u8 = 1;
+
+/// The codecs an agent codes beyond H.264, which every agent codes: what it
+/// says after its proof, before the daemon asks for a stream.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Codes {
+    /// HEVC at 4:4:4 in hevc-wasm's shape: an agent on a Mac whose
+    /// VideoToolbox codes it ([`crate::videotoolbox::find`]).
+    pub hevc: bool,
+}
+
+impl Codes {
+    /// Whether the agent codes `codec`.
+    pub fn codes(self, codec: Codec) -> bool {
+        match codec {
+            Codec::H264 => true,
+            Codec::Hevc => self.hevc,
+        }
+    }
+
+    /// Its byte after the agent's proof.
+    fn byte(self) -> u8 {
+        if self.hevc { CODES_HEVC } else { 0 }
+    }
+
+    /// The codes a byte says: an error for a bit that names no codec.
+    fn of(byte: u8) -> anyhow::Result<Self> {
+        anyhow::ensure!(byte & !CODES_HEVC == 0, "codes {byte:#04x} name no codecs");
+        Ok(Self {
+            hevc: byte & CODES_HEVC != 0,
+        })
+    }
+}
+
+impl std::fmt::Display for Codes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.hevc {
+            "H.264 and HEVC at 4:4:4"
+        } else {
+            "H.264"
+        })
+    }
+}
+
+/// What the agent sends after the hellos: its proof and its [`Codes`].
+pub const PROVED: usize = PROOF + 1;
+
+/// The agent's proof and the codecs it codes.
+pub fn proved(proof: &[u8; PROOF], codes: Codes) -> [u8; PROVED] {
+    let mut proved = [0; PROVED];
+    proved[..PROOF].copy_from_slice(proof);
+    proved[PROOF] = codes.byte();
+    proved
+}
+
+/// Read the agent's proof, for the daemon to check, and the codecs it
+/// codes: an error for a byte of codes that names none.
+pub fn read_proved(from: &mut impl Read) -> anyhow::Result<([u8; PROOF], Codes)> {
+    let mut proved = [0; PROVED];
+    from.read_exact(&mut proved)
+        .context("reading its proof of the key")?;
+    let codes = Codes::of(proved[PROOF])?;
+    Ok((proved[..PROOF].try_into().expect("a proof"), codes))
+}
+
 /// A request's flag: the stream is coded by the agent's hardware encoder of
 /// the codec where it has one, as the daemon's `video_encoder` at
 /// `prefer-hardware` asks; without it, on the agent's processor. H.264's
-/// alone: HEVC is the mock's, whatever it says.
+/// alone: HEVC is a Mac's hardware's whatever it says, there being no
+/// encoder of it on a processor.
 pub const HARDWARE: u8 = 1;
 /// A request's flag: the stream's luma is a plane of colour differences, a
 /// plane of H.264 at 4:4:4 in three, which libx264 searches to a fraction of
@@ -492,14 +566,6 @@ pub fn read_key(path: &Path) -> anyhow::Result<Vec<u8>> {
     Ok(key.to_vec())
 }
 
-/// Read a proof of the key, the other end's.
-pub fn read_proof(from: &mut impl Read) -> anyhow::Result<[u8; PROOF]> {
-    let mut proof = [0; PROOF];
-    from.read_exact(&mut proof)
-        .context("reading its proof of the key")?;
-    Ok(proof)
-}
-
 /// The daemon's request for a stream, which ends its handshake: its proof
 /// of the key, the codec, its flags, the coded picture's width and height,
 /// and the length of the memory it shares with the agent.
@@ -582,19 +648,31 @@ pub fn open_request(proof: &[u8; PROOF], asked: Request) -> [u8; OPEN_REQUEST] {
 }
 
 /// Read the daemon's request for a stream: its proof, for the agent to
-/// check, and what it asks for. An error for a codec it does not name, or
-/// flags that are none of the codec's.
-pub fn read_open_request(from: &mut impl Read) -> anyhow::Result<([u8; PROOF], Request)> {
-    let proof = read_proof(from)?;
-    let mut rest = [0; OPEN_REQUEST - PROOF];
-    from.read_exact(&mut rest)
+/// check, and what it asks for; or `None` where the daemon closed the
+/// connection before a byte of it, asking for no stream, as it does where
+/// the agent codes none of the codec it would have asked for. An error for
+/// a request cut short, a codec it does not name, or flags that are none of
+/// the codec's.
+pub fn read_open_request(from: &mut impl Read) -> anyhow::Result<Option<([u8; PROOF], Request)>> {
+    let mut request = [0; OPEN_REQUEST];
+    loop {
+        match from.read(&mut request[..1]) {
+            Ok(0) => return Ok(None),
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e).context("reading what stream it asks for"),
+        }
+    }
+    from.read_exact(&mut request[1..])
         .context("reading what stream it asks for")?;
+    let proof: [u8; PROOF] = request[..PROOF].try_into().expect("a proof");
+    let rest = &request[PROOF..];
     let codec = Codec::of(rest[0])?;
     let coding = Coding::of(rest[1], codec)?;
     let [width, height] =
         [2, 4].map(|at| usize::from(u16::from_be_bytes([rest[at], rest[at + 1]])));
     let shared = u64::from_be_bytes(rest[6..].try_into().expect("a u64"));
-    Ok((
+    Ok(Some((
         proof,
         Request {
             codec,
@@ -602,7 +680,7 @@ pub fn read_open_request(from: &mut impl Read) -> anyhow::Result<([u8; PROOF], R
             size: (width, height),
             shared,
         },
-    ))
+    )))
 }
 
 /// The places the daemon's streams hold in the memory it shares, which it
@@ -926,10 +1004,31 @@ mod tests {
             [0, 1, 0x07, 0x80, 0x04, 0x38, 0, 0, 0, 0, 0x04, 0, 0, 0]
         );
         assert_eq!(
-            read_open_request(&mut &request[..]).unwrap(),
+            read_open_request(&mut &request[..]).unwrap().unwrap(),
             (proof, asked)
         );
         assert!(read_open_request(&mut &request[..OPEN_REQUEST - 1]).is_err());
+        // A daemon that closes before a byte of it asks for no stream.
+        assert!(read_open_request(&mut &[][..]).unwrap().is_none());
+
+        // The agent's proof, and the codecs it codes beyond H.264.
+        for (codes, byte) in [(Codes { hevc: false }, 0), (Codes { hevc: true }, 1)] {
+            let sent = proved(&proof, codes);
+            assert_eq!(sent[..PROOF], proof);
+            assert_eq!(sent[PROOF..], [byte]);
+            assert_eq!(read_proved(&mut &sent[..]).unwrap(), (proof, codes));
+            assert!(codes.codes(Codec::H264));
+            assert_eq!(codes.codes(Codec::Hevc), codes.hevc);
+        }
+        let mut other = proved(&proof, Codes::default());
+        other[PROOF] = 2;
+        assert!(
+            read_proved(&mut &other[..])
+                .unwrap_err()
+                .to_string()
+                .contains("name no codecs")
+        );
+        assert!(read_proved(&mut &other[..PROOF]).is_err());
         let plane = Request {
             codec: Codec::H264,
             coding: Coding {
@@ -943,7 +1042,7 @@ mod tests {
         let request = open_request(&proof, plane);
         assert_eq!(request[PROOF..PROOF + 2], [0, 2]);
         assert_eq!(
-            read_open_request(&mut &request[..]).unwrap(),
+            read_open_request(&mut &request[..]).unwrap().unwrap(),
             (proof, plane)
         );
         let region = Request {
@@ -959,7 +1058,7 @@ mod tests {
         let request = open_request(&proof, region);
         assert_eq!(request[PROOF..PROOF + 2], [0, 5]);
         assert_eq!(
-            read_open_request(&mut &request[..]).unwrap(),
+            read_open_request(&mut &request[..]).unwrap().unwrap(),
             (proof, region)
         );
         let software = Coding {
@@ -978,7 +1077,10 @@ mod tests {
             request[PROOF..],
             [1, 0, 0x07, 0x81, 0x04, 0x39, 0, 0, 0, 0, 0, 0, 0, 0]
         );
-        assert_eq!(read_open_request(&mut &request[..]).unwrap(), (proof, hevc));
+        assert_eq!(
+            read_open_request(&mut &request[..]).unwrap().unwrap(),
+            (proof, hevc)
+        );
         let why = |at: usize, byte: u8| {
             let mut other = request;
             other[PROOF + at] = byte;

@@ -184,6 +184,9 @@ impl Stream {
 }
 
 impl VideoStream for Stream {
+    fn codec(&self) -> wlshare_proto::video::Codec {
+        wlshare_proto::video::Codec::H264Planes
+    }
     fn read_bgrx(
         &mut self,
         pixels: &[u8],
@@ -1061,7 +1064,10 @@ mod tests {
         assert!(encoder.settle_owed());
         let mut frame = |out: &mut Vec<u8>| {
             let (header, frame) = out.split_first_chunk::<FRAME_HEADER_LEN>().unwrap();
-            assert_eq!(u32::from_be_bytes(*header) as usize, frame.len());
+            assert_eq!(
+                wlshare_proto::video::parse_frame_header(header).unwrap(),
+                (wlshare_proto::video::Codec::H264Planes, frame.len())
+            );
             let coded = page.takes(frame, &pixels, 8.0);
             out.clear();
             coded

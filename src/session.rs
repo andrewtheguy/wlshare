@@ -43,10 +43,13 @@
 //! ([`crate::h264`]), the host's hardware or libx264, or, for a client that
 //! lists `WLS4` beside it, the picture at 4:4:4, each of its three planes a
 //! stream of that encoder's ([`crate::h264::ThreePlanes`]); every one of
-//! them on the encoding agent where the daemon is set to one. The
+//! them on the encoding agent where the daemon is set to one. A client that
+//! lists `WLH4` beside `WLS4` takes HEVC at 4:4:4 too, which the daemon
+//! sends in place of the three planes where its agent codes it, one on a
+//! Mac ([`crate::h264::FullChroma`]): each frame says its codec. The
 //! encoder is made again at every new size, its first frame a keyframe; a
-//! non-incremental request or the encoding's being listed anew, or in the
-//! other codec, also asks for one. A frame between them is handed the damage since the client's last
+//! non-incremental request or the encoding's being listed anew, or for
+//! another picture, also asks for one. A frame between them is handed the damage since the client's last
 //! one, and the encoder converts that alone: a small change costs a small
 //! conversion. The encode runs on this task's worker, told it is blocking,
 //! and the fence keeps it to one frame in flight as it does a standard pixel
@@ -200,7 +203,7 @@ use crate::shared::{BESIDE, ClientId, Command, Event, FIRST, Seats, Shared};
 use crate::walk::{Pace, QualityWalk};
 use crate::wlcap;
 use wlshare_proto::tiles::TilesPicture;
-use wlshare_proto::video::Codec as VideoCodec;
+use wlshare_proto::video::{Codec as VideoCodec, Picture as VideoPicture};
 
 /// What the server offers at the security step, and what it checks the client
 /// against: RSA-AES with a login, or nothing at all, in which case anyone who
@@ -606,9 +609,12 @@ struct Session {
     /// The client listed the video encoding, which it gets instead of Raw or
     /// ZRLE.
     use_video: bool,
-    /// What the video stream is coded as, as the client's list asks: H.264, or
-    /// H.264 at 4:4:4 in three planes.
-    video_codec: VideoCodec,
+    /// The video stream's picture, as the client's list asks: H.264 at
+    /// 4:2:0, or the picture at 4:4:4, in HEVC where the client takes it and
+    /// the agent codes it, else in three planes of H.264.
+    video_picture: VideoPicture,
+    /// What the last video stream opened was coded in, for the log.
+    video_coded_in: Option<VideoCodec>,
     /// The tiles picture's encoder, at the framebuffer's size once an update
     /// has been sent in it.
     tiles: Option<TilesEncoder>,
@@ -720,28 +726,39 @@ impl Session {
     fn restart_video(&mut self, width: u16, height: u16) -> anyhow::Result<()> {
         self.video = None;
         // Opening a VA-API device and an encoder on it blocks, as coding does.
-        let (h264, codec) = (&self.config.h264, self.video_codec);
+        let (h264, picture) = (&self.config.h264, self.video_picture);
         let encoder = tokio::task::block_in_place(|| {
-            let mut coder: Box<dyn VideoCoder> = match codec {
-                VideoCodec::H264 => Box::new(h264.coder().with_context(|| {
+            let mut coder: Box<dyn VideoCoder> = match picture {
+                VideoPicture::Yuv420 => Box::new(h264.coder().with_context(|| {
                     format!(
                         "opening the H.264 encoder ({}) for the video stream",
                         h264.name()
                     )
                 })?),
-                // Each plane a stream of the H.264 coder's.
-                VideoCodec::H264Planes => Box::new(crate::h264::ThreePlanes(
+                // HEVC on the agent where the client takes it and the agent
+                // codes it, else each plane a stream of the H.264 coder's.
+                VideoPicture::Yuv444 { hevc } => Box::new(crate::h264::FullChroma::new(
                     h264.coder().with_context(|| {
                         format!(
-                            "opening the H.264 encoder ({}) for the video stream's three planes",
+                            "opening the H.264 encoder ({}) for the video stream at 4:4:4",
                             h264.name()
                         )
                     })?,
+                    hevc,
                 )),
             };
             VideoEncoder::new(&mut *coder, width, height)
                 .with_context(|| format!("starting the video stream of a {width}x{height} desktop"))
         })?;
+        let codec = encoder.codec();
+        if self.video_coded_in != Some(codec) {
+            info!(
+                "client {}: the video stream in {codec}, by {}",
+                self.id.0,
+                self.config.h264.name()
+            );
+            self.video_coded_in = Some(codec);
+        }
         self.video = Some(encoder);
         self.keyframe_owed = true;
         Ok(())
@@ -770,7 +787,8 @@ impl Session {
             video: None,
             capture: None,
             use_video: false,
-            video_codec: VideoCodec::H264,
+            video_picture: VideoPicture::Yuv420,
+            video_coded_in: None,
             tiles: None,
             use_tiles: false,
             tiles_picture: TilesPicture::Progressive,
@@ -1063,27 +1081,26 @@ impl Session {
                 if self.use_zrle && self.zrle.is_none() {
                     self.zrle = Some(ZrleEncoder::default());
                 }
-                let codec = VideoCodec::listed(&encodings);
-                let video = codec.is_some();
-                // The same encoding in another codec is another stream.
+                let picture = VideoPicture::listed(&encodings);
+                let video = picture.is_some();
+                // The same encoding asking for another picture is another
+                // stream.
                 let recoded =
-                    self.use_video && codec.is_some_and(|codec| codec != self.video_codec);
-                if let Some(codec) = codec.filter(|_| !self.use_video || recoded) {
-                    match codec {
-                        VideoCodec::H264 => info!(
-                            "client {}: asked for video, H.264 by {} up to quality {}, walked by its lag",
-                            self.id.0,
-                            self.config.h264.name(),
-                            crate::rfb::QUALITY
-                        ),
-                        VideoCodec::H264Planes => info!(
-                            "client {}: asked for video, H.264 at 4:4:4 in three planes by {} up to quality {}, walked by its lag",
-                            self.id.0,
-                            self.config.h264.name(),
-                            crate::rfb::QUALITY
-                        ),
-                    }
-                    self.video_codec = codec;
+                    self.use_video && picture.is_some_and(|picture| picture != self.video_picture);
+                if let Some(picture) = picture.filter(|_| !self.use_video || recoded) {
+                    info!(
+                        "client {}: asked for video, {} up to quality {}, walked by its lag",
+                        self.id.0,
+                        match picture {
+                            VideoPicture::Yuv420 => "H.264",
+                            VideoPicture::Yuv444 { hevc: false } =>
+                                "the picture at 4:4:4, in three planes of H.264",
+                            VideoPicture::Yuv444 { hevc: true } =>
+                                "the picture at 4:4:4, in HEVC where the encoding agent codes it and three planes of H.264 otherwise",
+                        },
+                        crate::rfb::QUALITY
+                    );
+                    self.video_picture = picture;
                 }
                 if video && (!self.use_video || self.use_tiles || recoded) {
                     // The walk was the tiles picture's, where that was listed,
@@ -2864,13 +2881,13 @@ mod pacing_tests {
             sealer: None,
         };
         let mut encodings = vec![ENCODING_CURSOR, version::encoding(PROTOCOL_VERSION)];
-        encodings.extend(VideoCodec::H264Planes.encodings());
+        encodings.extend(VideoPicture::Yuv444 { hevc: false }.encodings());
         session
             .handle(ClientMsg::SetEncodings(encodings.clone()), &mut writer)
             .await
             .unwrap();
         assert!(session.use_video);
-        assert_eq!(session.video_codec, VideoCodec::H264Planes);
+        assert_eq!(session.video_picture, VideoPicture::Yuv444 { hevc: false });
 
         let asked = connections.load(Ordering::SeqCst);
         assert!(session.restart_video(w, h).is_err());
@@ -2887,7 +2904,7 @@ mod pacing_tests {
             .handle(ClientMsg::SetEncodings(encodings), &mut writer)
             .await
             .unwrap();
-        assert_eq!(session.video_codec, VideoCodec::H264Planes);
+        assert_eq!(session.video_picture, VideoPicture::Yuv444 { hevc: false });
         session.restart_video(w, h).unwrap();
         let video = session.video.as_mut().unwrap();
         assert_eq!(video.size(), (w, h));
@@ -2898,7 +2915,10 @@ mod pacing_tests {
         let mut out = Vec::new();
         assert!(video.encode(false, 100, &mut out).unwrap());
         let (header, frame) = out.split_first_chunk::<FRAME_HEADER_LEN>().unwrap();
-        assert_eq!(parse_frame_header(header).unwrap(), frame.len());
+        assert_eq!(
+            parse_frame_header(header).unwrap(),
+            (VideoCodec::H264Planes, frame.len())
+        );
         for unit in split_planes(frame).unwrap() {
             let unit = unit.expect("every plane in the stream's first frame");
             assert!(crate::h264::nal_types(unit).contains(&5), "an IDR");
@@ -2913,6 +2933,63 @@ mod pacing_tests {
                 (usize::from(w), usize::from(h))
             );
         }
+    }
+
+    /// A client that lists `WLH4` beside `WLS4` and the video is sent HEVC
+    /// at 4:4:4 by an agent that says it codes it, each frame saying so, and
+    /// the picture handed to it whole at 4:4:4; and by one that says it
+    /// codes none, H.264 in three planes, the agent asked for no HEVC.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn hevc_is_sent_where_the_client_takes_it_and_the_agent_codes_it() {
+        use wlshare_core::hevc;
+        use wlshare_proto::video::{FRAME_HEADER_LEN, parse_frame_header, split_planes};
+        let (w, h) = (201u16, 151u16);
+        let pixels: Vec<u8> = (0..usize::from(w) * usize::from(h) * 4)
+            .map(|i| (i * 7 % 251) as u8)
+            .collect();
+        let mut encodings = vec![ENCODING_CURSOR, version::encoding(PROTOCOL_VERSION)];
+        encodings.extend(VideoPicture::Yuv444 { hevc: true }.encodings());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (_, inner) = socket.into_split();
+        let mut writer = Writer {
+            inner,
+            sealer: None,
+        };
+        let mut first_frame = async |h264: crate::h264::Encoder| {
+            let mut session = ticking_with(Arc::new(h264));
+            session.use_tiles = false;
+            session.tiles = None;
+            session
+                .handle(ClientMsg::SetEncodings(encodings.clone()), &mut writer)
+                .await
+                .unwrap();
+            assert_eq!(session.video_picture, VideoPicture::Yuv444 { hevc: true });
+            session.restart_video(w, h).unwrap();
+            let video = session.video.as_mut().unwrap();
+            video.read(&pixels, usize::from(w) * 4, None).unwrap();
+            let mut out = Vec::new();
+            assert!(video.encode(false, 100, &mut out).unwrap());
+            let (header, frame) = out.split_first_chunk::<FRAME_HEADER_LEN>().unwrap();
+            let (codec, len) = parse_frame_header(header).unwrap();
+            assert_eq!(len, frame.len());
+            assert_eq!(video.codec(), codec);
+            (codec, frame.to_vec())
+        };
+
+        let (codec, frame) = first_frame(crate::h264::tests::agent_of_hevc()).await;
+        assert_eq!(codec, VideoCodec::Hevc);
+        let coded = hevc::Frame::read(&frame).unwrap();
+        assert!(coded.keyframe, "the stream's first frame");
+        assert_eq!(coded.size, (w, h), "the picture whole at 4:4:4");
+        assert_eq!(coded.quantizer, crate::h264::qp(100));
+
+        let (codec, frame) =
+            first_frame(crate::h264::tests::agent(crate::h264::Encoder::X264)).await;
+        assert_eq!(codec, VideoCodec::H264Planes);
+        assert!(split_planes(&frame).unwrap().iter().all(Option::is_some));
     }
 
     /// A client that says its cache of tiles is empty is sent the picture

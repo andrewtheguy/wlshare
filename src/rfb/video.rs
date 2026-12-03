@@ -1,6 +1,6 @@
 //! The video encoding's server side: the framebuffer's pixels in, and each
 //! frame out in the rectangle's body the encoding has ([`wlshare_proto::video`]):
-//! its length and the frame.
+//! its codec, its length and the frame.
 //!
 //! **What a frame holds.** Every frame is one frame of one stream over the
 //! whole desktop, by the [`VideoCoder`] the daemon hands the encoder. H.264's
@@ -8,7 +8,9 @@
 //! at studio swing, by its host's hardware encoder, or libx264 where it has
 //! none; H.264's at 4:4:4, for a client that asks for 4:4:4, is three
 //! access units behind their lengths, one a
-//! plane of the picture (`src/h264/three_planes.rs`). Each frame is
+//! plane of the picture (`src/h264/three_planes.rs`); and HEVC's at 4:4:4,
+//! for one that takes it from a daemon whose encoding agent codes it, one
+//! access unit. Each frame is
 //! coded at the dial it is handed, the walk's ([`crate::walk`]), from wlshare's
 //! dial ([`crate::rfb::QUALITY`]) down: no bitrate, no dropped frames, so every
 //! frame is sent at exactly the quality it was asked at, and a step of the walk
@@ -22,6 +24,8 @@
 use std::time::Duration;
 
 use thiserror::Error;
+
+use wlshare_proto::video::Codec;
 
 use crate::rfb::{CoderError, Rect, VideoCoder, VideoStream};
 
@@ -82,6 +86,11 @@ impl VideoEncoder {
     /// The picture size this encoder codes.
     pub fn size(&self) -> (u16, u16) {
         self.size
+    }
+
+    /// What its frames are coded in, which each one says.
+    pub fn codec(&self) -> Codec {
+        self.stream.codec()
     }
 
     /// Read the picture — [`Self::size`] of `B, G, R, X` pixels whose rows
@@ -159,7 +168,8 @@ impl VideoEncoder {
     /// One frame of the stream, framed.
     fn code(&mut self, keyframe: bool, quality: u8, out: &mut Vec<u8>) -> Result<bool, VideoError> {
         let body_at = out.len();
-        out.extend_from_slice(&wlshare_proto::video::frame_header(0));
+        let codec = self.stream.codec();
+        out.extend_from_slice(&wlshare_proto::video::frame_header(codec, 0));
         match self.stream.encode(keyframe, quality, out) {
             Ok(true) => {}
             Ok(false) => {
@@ -177,7 +187,7 @@ impl VideoEncoder {
             return Err(VideoError::FrameTooLong(len));
         }
         out[body_at..body_at + wlshare_proto::video::FRAME_HEADER_LEN]
-            .copy_from_slice(&wlshare_proto::video::frame_header(len as u32));
+            .copy_from_slice(&wlshare_proto::video::frame_header(codec, len as u32));
         Ok(true)
     }
 }
@@ -204,18 +214,20 @@ mod tests {
         refines: Vec<usize>,
     }
 
-    /// A coder whose frames are `frame` copied out, an empty one for `None`
-    /// coded as no frame, and an error where `fail` is set.
+    /// A coder whose frames are `frame` copied out in `codec`, an empty one
+    /// for `None` coded as no frame, and an error where `fail` is set.
     struct Fake {
         log: Arc<Mutex<Log>>,
         frame: Option<Vec<u8>>,
         fail: bool,
+        codec: Codec,
     }
 
     struct FakeStream {
         log: Arc<Mutex<Log>>,
         frame: Option<Vec<u8>>,
         fail: bool,
+        codec: Codec,
     }
 
     impl VideoCoder for Fake {
@@ -225,11 +237,15 @@ mod tests {
                 log: self.log.clone(),
                 frame: self.frame.clone(),
                 fail: self.fail,
+                codec: self.codec,
             }))
         }
     }
 
     impl VideoStream for FakeStream {
+        fn codec(&self) -> Codec {
+            self.codec
+        }
         fn read_bgrx(
             &mut self,
             _pixels: &[u8],
@@ -278,16 +294,18 @@ mod tests {
                 log: log.clone(),
                 frame,
                 fail,
+                codec: Codec::H264,
             },
             log,
         )
     }
 
-    /// The body is the length word and the access unit, appended; the stream
-    /// is opened at the picture's size; and what was read and asked of it,
-    /// the frame's quality among it, is passed through as it came.
+    /// The body is the stream's codec, the length word and the access unit,
+    /// appended; the stream is opened at the picture's size; and what was
+    /// read and asked of it, the frame's quality among it, is passed through
+    /// as it came.
     #[test]
-    fn a_frame_is_the_length_and_the_access_unit() {
+    fn a_frame_is_the_codec_the_length_and_the_access_unit() {
         let unit = vec![0, 0, 0, 1, 0x65, 0x88, 0x84];
         let (mut coder, log) = fake(Some(unit.clone()), false);
         let mut encoder = VideoEncoder::new(&mut coder, 64, 48).unwrap();
@@ -304,16 +322,29 @@ mod tests {
         let mut out = vec![0xEE];
         assert!(encoder.encode(true, 47, &mut out).unwrap());
         assert_eq!(out[0], 0xEE, "appended, not overwritten");
+        assert_eq!(out[1], 0, "H.264's byte");
         assert_eq!(
-            u32::from_be_bytes(out[1..5].try_into().unwrap()) as usize,
+            u32::from_be_bytes(out[2..6].try_into().unwrap()) as usize,
             unit.len(),
             "the length word is the access unit's"
         );
-        assert_eq!(&out[5..], unit);
+        assert_eq!(&out[6..], unit);
         let log = log.lock().unwrap();
         assert_eq!(log.opened, [(64, 48)]);
         assert_eq!(log.reads, [Some(damage.to_vec())]);
         assert_eq!(log.encodes, [(true, 47)]);
+
+        // Each codec's frame says it, and the encoder what its stream's are.
+        for (codec, byte) in [(Codec::H264Planes, 1), (Codec::Hevc, 2)] {
+            let (mut coder, _) = fake(Some(unit.clone()), false);
+            coder.codec = codec;
+            let mut encoder = VideoEncoder::new(&mut coder, 64, 48).unwrap();
+            assert_eq!(encoder.codec(), codec);
+            let mut out = Vec::new();
+            assert!(encoder.encode(false, 47, &mut out).unwrap());
+            assert_eq!(out[0], byte, "{codec}");
+            assert_eq!(&out[5..], unit);
+        }
     }
 
     /// A desktop of no pixels is refused before a stream is opened.

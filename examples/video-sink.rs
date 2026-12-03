@@ -61,7 +61,7 @@ use tokio::io::{
 };
 use tokio::net::TcpStream;
 use tokio::net::tcp::OwnedWriteHalf;
-use wlshare_proto::video::{Codec, PLANES, split_planes};
+use wlshare_proto::video::{Codec, PLANES, Picture, split_planes};
 
 use crate::rfb::client::{self, RectBody, ServerMsg};
 use crate::rfb::msg::{FENCE_REQUEST, SECURITY_NONE};
@@ -173,7 +173,7 @@ fn record(
 fn planes(codec: Codec, coloured: [u64; PLANES - 1]) -> String {
     match codec {
         Codec::H264Planes => format!(", {} with U {} with V", coloured[0], coloured[1]),
-        Codec::H264 => String::new(),
+        Codec::H264 | Codec::Hevc => String::new(),
     }
 }
 
@@ -344,12 +344,12 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
 
     // Cursor because the daemon requires it of every client; its rectangles
     // are parsed and dropped like everything but the frames.
-    let codec = if args.planes {
-        Codec::H264Planes
+    let (picture, codec) = if args.planes {
+        (Picture::Yuv444 { hevc: false }, Codec::H264Planes)
     } else {
-        Codec::H264
+        (Picture::Yuv420, Codec::H264)
     };
-    let mut encodings = codec.encodings();
+    let mut encodings = picture.encodings();
     encodings.extend([
         ENCODING_FENCE,
         ENCODING_CONTINUOUS_UPDATES,
@@ -455,7 +455,10 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 ServerMsg::Update(rects) => {
                     for rect in rects {
                         match rect.body {
-                            RectBody::Video(frame) => {
+                            RectBody::Video { codec: sent, frame } => {
+                                if sent != codec {
+                                    return Err(format!("a frame in {sent}, not {codec}").into());
+                                }
                                 frames += 1;
                                 bytes += frame.len() as u64;
                                 let size = (rect.width, rect.height);

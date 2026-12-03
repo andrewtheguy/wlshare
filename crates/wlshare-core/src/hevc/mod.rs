@@ -1,31 +1,37 @@
-//! HEVC at 4:4:4 from a hardware encoder, which is not written yet: a mock
-//! in its place, so that the encoding agent's stream at 4:4:4
-//! ([`crate::agent::link::Codec::Hevc`]) has an encoder behind it that is
-//! the hardware's in name and no software encoder's in fact.
-//!
-//! **What it stands for.** Main 4:4:4, the range extensions' profile
+//! HEVC at 4:4:4: Main 4:4:4, the range extensions' profile
 //! (`general_profile_idc` 4) with a colour sample for every pixel
-//! (`chroma_format_idc` 3) at eight bits: the one an Apple silicon Mac's
-//! VideoToolbox and NVIDIA's NVENC on a T4 and an L4 all code, each
-//! machine's hardware decoder taking the others' streams
-//! (`docs/video-performance.md`, HEVC at 4:4:4 in hardware), and the one
-//! Intel's low-power encoder has as `VAProfileHEVCMain444`. Every frame at
-//! the quantizer it is handed, HEVC's 0 to 51, one frame in and one out, as
-//! the hardware's H.264 is coded ([`crate::h264::vaapi`]).
+//! (`chroma_format_idc` 3) at eight bits, in the one shape hevc-wasm decodes
+//! in the page ([`shape`]), every frame at the quantizer it is handed,
+//! HEVC's 0 to 51, one frame in and one out, as the hardware's H.264 is
+//! coded.
 //!
-//! **What it is.** [`Mock`] takes a stream's picture as that encoder will,
-//! three planes at the picture's own size ([`Format::I444`]), and makes of
-//! every frame a record of what it was handed ([`Frame`]): what was asked of
-//! it, which of its stream's frames it is, how many of the picture's blocks
-//! changed, and a digest of every sample. It is no HEVC and nothing a
-//! decoder takes, and it starts with [`MAGIC`], which no Annex B stream
-//! does. Two mocks handed the same pictures and asked the same of them make
-//! the same bytes, which is what holds an agent's copy of a picture to the
-//! daemon's.
+//! **Its encoder** is a Mac's hardware, through VideoToolbox
+//! ([`crate::videotoolbox`]), an encoding agent's there: it codes the shape
+//! in low-latency mode (`docs/video-performance.md`, HEVC at 4:4:4 in
+//! hevc-wasm's shape). No encoder of it is written for Linux, whose
+//! hardware encoders found so far code other shapes (NVENC's), or were not
+//! tried (Intel's `VAProfileHEVCMain444`).
 //!
-//! No client is sent it: the wire has no codec for HEVC, and a daemon opens
-//! no stream in it. The encoder that takes its place opens where
-//! [`Mock::open`] does.
+//! A daemon codes it for a client that takes it (`WLH4` beside `WLS4`) where
+//! its encoding agent says it codes it, one on a Mac whose VideoToolbox does
+//! ([`crate::agent::link::Codes`]), and sends it as the video encoding's
+//! frames in HEVC (`wlshare-proto`'s `video::Codec::Hevc`).
+//!
+//! **The mock** ([`Mock`]) is the tests': an encoder behind the agent's
+//! stream at 4:4:4 ([`crate::agent::link::Codec::Hevc`]) on Linux, where
+//! there is none, so that the link at 4:4:4 is tested there as that encoder
+//! uses it, and a daemon's choice of it with it. No agent's binary codes by
+//! it.
+//! It takes a stream's picture as that encoder does, three planes at the
+//! picture's own size ([`Format::I444`]), and makes of every frame a record
+//! of what it was handed ([`Frame`]): what was asked of it, which of its
+//! stream's frames it is, how many of the picture's blocks changed, and a
+//! digest of every sample. It is no HEVC and nothing a decoder takes, and it
+//! starts with [`MAGIC`], which no Annex B stream does. Two mocks handed the
+//! same pictures and asked the same of them make the same bytes, which is
+//! what holds an agent's copy of a picture to the daemon's.
+
+pub mod shape;
 
 use crate::h264::{Backend, Format, Planes};
 
@@ -142,6 +148,53 @@ impl Frame {
     }
 }
 
+/// The NAL units of an Annex B access unit, in order, each from its
+/// two-byte header to the start code after it, trailing zeros and all.
+pub fn nal_units(unit: &[u8]) -> Vec<&[u8]> {
+    let mut starts = Vec::new();
+    let mut at = 0;
+    while at + 3 <= unit.len() {
+        if unit[at..at + 3] == [0, 0, 1] {
+            starts.push(at + 3);
+            at += 3;
+        } else {
+            at += 1;
+        }
+    }
+    starts
+        .iter()
+        .enumerate()
+        .map(|(n, &start)| {
+            let end = starts.get(n + 1).map_or(unit.len(), |next| next - 3);
+            &unit[start..end.max(start)]
+        })
+        .collect()
+}
+
+/// The NAL unit types of an Annex B access unit of HEVC, in order.
+pub fn nal_types(unit: &[u8]) -> Vec<u8> {
+    nal_units(unit)
+        .into_iter()
+        .filter_map(|nal| nal.first().map(|header| header >> 1 & 0x3f))
+        .collect()
+}
+
+/// Whether an access unit of HEVC holds an IDR picture, of either of its
+/// types (`IDR_W_RADL`, `IDR_N_LP`): what a keyframe is in the shape.
+pub fn is_idr(unit: &[u8]) -> bool {
+    nal_types(unit)
+        .iter()
+        .any(|&t| t == IDR_W_RADL || t == IDR_N_LP)
+}
+
+/// The NAL unit types of an IDR picture's slices.
+pub const IDR_W_RADL: u8 = 19;
+pub const IDR_N_LP: u8 = 20;
+
+/// The NAL unit types of a predicted picture's slices, the two the shape
+/// has after its IDR: `TRAIL_N` and `TRAIL_R`.
+pub const TRAIL: [u8; 2] = [0, 1];
+
 /// The mock of one stream's encoder: the picture's size, and how many
 /// frames it has made.
 pub struct Mock {
@@ -228,6 +281,24 @@ fn digest(planes: &Planes) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NAL units and their types are read off the start codes, three
+    /// bytes or four, an IDR of either type known as one.
+    #[test]
+    fn nal_units_are_read_off_annex_b_start_codes() {
+        let unit = [
+            0, 0, 0, 1, 0x40, 1, 0xAA, 0, 0, 1, 0x42, 1, 0, 0, 0, 1, 0x28, 1, 0x80,
+        ];
+        assert_eq!(
+            nal_units(&unit),
+            [&[0x40, 1, 0xAA][..], &[0x42, 1, 0], &[0x28, 1, 0x80]]
+        );
+        assert_eq!(nal_types(&unit), [32, 33, 20]);
+        assert!(is_idr(&unit));
+        assert!(is_idr(&[0, 0, 1, 0x26, 1]));
+        assert!(!is_idr(&[0, 0, 1, 0x02, 1]));
+        assert!(nal_types(&[1, 2, 3]).is_empty());
+    }
 
     /// A frame's bytes are the layout's, field by field, and read back as
     /// they were written; bytes that are no mock's, an HEVC stream's among

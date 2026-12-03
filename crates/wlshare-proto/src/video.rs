@@ -2,27 +2,35 @@
 //! would rather have a picture that moves than one that is lossless.
 //!
 //! A private encoding, [`crate::ENCODING_VIDEO`], which only a client that
-//! lists it is ever sent. The stream is H.264; or, where the client lists
-//! [`crate::ENCODING_444`] beside it, the picture at 4:4:4, which is H.264
-//! in three planes ([`Codec`]); and nothing else in the list says what it
-//! is to be: the dial and every setting
-//! are the server's. Its rectangle always covers the whole framebuffer, and
-//! its body is a length word and one frame ([`frame_header`]):
+//! lists it is ever sent. What the client asks for is a picture ([`Picture`]):
+//! H.264 at 4:2:0 with the encoding alone; or, where it lists
+//! [`crate::ENCODING_444`] beside it, the picture at 4:4:4, which the server
+//! codes as H.264 in three planes, or as HEVC at 4:4:4 where the client lists
+//! [`crate::ENCODING_HEVC_444`] beside them too and the server has an encoder
+//! of it. Which of them a frame is coded in is the server's choice, and the
+//! frame says ([`Codec`]); nothing else in the list says what it is to be: the
+//! dial and every setting are the server's. Its rectangle always covers the
+//! whole framebuffer, and its body is the frame's codec and length and the
+//! frame ([`frame_header`]):
 //!
 //! ```text
+//! u8           the frame's codec: 0 for H.264, 1 for H.264 in three planes,
+//!              2 for HEVC at 4:4:4, one the client's list asks for
 //! u32 length   the frame's bytes, at most MAX_BODY
-//! u8[length]   one H.264 access unit, Annex B, or the three planes'
-//!              access units behind their lengths
+//! u8[length]   one access unit, Annex B, or the three planes' access units
+//!              behind their lengths
 //! ```
 //!
 //! The rectangles of successive updates are one stream, each frame coded
 //! against the frames before it, so none of them means anything alone. The
-//! stream begins with a keyframe, H.264's an IDR picture with its sequence
-//! and picture parameter sets ahead of it, and so does every picture a
-//! decoder has to be able to start from: the first after the encoding is
-//! listed or its codec changes, the first at a new framebuffer size, and the
-//! one that answers a non-incremental request. No frame is held back for
-//! another: each one in is one out, in the order coded.
+//! stream begins with a keyframe, an IDR picture with its parameter sets
+//! ahead of it, and so does every picture a decoder has to be able to start
+//! from: the first after the encoding is listed or the picture it asks for
+//! changes, the first in another codec, the first at a new framebuffer size,
+//! and the one that answers a non-incremental request. A frame in another
+//! codec than the one before it starts the stream over: the decoder of the
+//! old one has nothing more to decode. No frame is held back for another:
+//! each one in is one out, in the order coded.
 //!
 //! Every H.264 frame is 8-bit 4:2:0 converted from the framebuffer as BT.601
 //! at studio swing, which the stream's VUI says so a decoder does not guess,
@@ -35,6 +43,24 @@
 //! that refine the picture it was left with, as any other frame of the
 //! stream: nothing in the rectangle tells them apart, and a decoder decodes
 //! them as it does the rest.
+//!
+//! # HEVC at 4:4:4
+//!
+//! A colour sample for every pixel in one stream, where the server has an
+//! encoder of it: wlshare's has one where its encoding is an encoding agent's
+//! on a Mac, whose hardware codes it. Each frame is one access unit, Annex
+//! B, 8-bit Main 4:4:4 (`general_profile_idc` 4, `chroma_format_idc` 3) of
+//! the framebuffer's size exactly, converted from it as BT.601 at studio
+//! swing, which the stream's VUI says; its VPS, SPS and PPS ahead of every
+//! IDR. It is in the one shape hevc-wasm decodes, which is what
+//! [`crate::ENCODING_HEVC_444`] says the client takes: one slice a picture,
+//! coded as a wavefront (`entropy_coding_sync_enabled_flag`); I and P
+//! pictures alone, each referring to short-term pictures alone, none
+//! reordered; IDR and trailing pictures alone; and none of scaling lists,
+//! asymmetric motion partitions, PCM, strong intra smoothing, sign data
+//! hiding, transform skip, weighted prediction, transquant bypass, tiles,
+//! dependent slices, constrained intra prediction, a list's modification,
+//! temporal motion vector prediction, or an SPS's or PPS's extensions.
 //!
 //! # H.264 at 4:4:4, in three planes
 //!
@@ -103,50 +129,118 @@
 
 use thiserror::Error;
 
-/// What a client's list asks the video stream to be coded as, beside
-/// [`crate::ENCODING_VIDEO`].
+/// What a client's list asks the video stream to be, beside
+/// [`crate::ENCODING_VIDEO`]: the picture, and so which codecs its frames may
+/// be in ([`Self::takes`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Codec {
+pub enum Picture {
     /// The encoding alone: H.264 at 4:2:0.
-    H264,
-    /// `WLS4` ([`crate::ENCODING_444`]) beside it: the picture at 4:4:4,
-    /// H.264 with each of its three planes a stream at 4:2:0.
-    H264Planes,
+    Yuv420,
+    /// `WLS4` ([`crate::ENCODING_444`]) beside it: the picture at 4:4:4, as
+    /// H.264 in three planes, or as HEVC at 4:4:4 where `hevc`, the client
+    /// listing [`crate::ENCODING_HEVC_444`] too, and the server codes it.
+    Yuv444 { hevc: bool },
 }
 
-impl Codec {
-    /// The codec `encodings` asks for, or `None` where the list does not name
-    /// the video encoding.
+impl Picture {
+    /// The picture `encodings` asks for, or `None` where the list does not
+    /// name the video encoding. [`crate::ENCODING_HEVC_444`] without
+    /// [`crate::ENCODING_444`] asks for nothing.
     pub fn listed(encodings: &[i32]) -> Option<Self> {
         let has = |e: i32| encodings.contains(&e);
         has(crate::ENCODING_VIDEO).then(|| {
             if has(crate::ENCODING_444) {
-                Self::H264Planes
+                Self::Yuv444 {
+                    hevc: has(crate::ENCODING_HEVC_444),
+                }
             } else {
-                Self::H264
+                Self::Yuv420
             }
         })
     }
 
-    /// The list that asks for this stream: the encoding, and `WLS4` where it
-    /// is the picture at 4:4:4. A client puts it ahead of the rest of its
-    /// list, and lists no tiles beside it.
+    /// The list that asks for this picture: the encoding, `WLS4` where it is
+    /// the picture at 4:4:4, and [`crate::ENCODING_HEVC_444`] where the
+    /// client takes HEVC. A client puts it ahead of the rest of its list,
+    /// and lists no tiles beside it.
     pub fn encodings(self) -> Vec<i32> {
         match self {
-            Self::H264 => vec![crate::ENCODING_VIDEO],
-            Self::H264Planes => vec![crate::ENCODING_VIDEO, crate::ENCODING_444],
+            Self::Yuv420 => vec![crate::ENCODING_VIDEO],
+            Self::Yuv444 { hevc: false } => vec![crate::ENCODING_VIDEO, crate::ENCODING_444],
+            Self::Yuv444 { hevc: true } => vec![
+                crate::ENCODING_VIDEO,
+                crate::ENCODING_444,
+                crate::ENCODING_HEVC_444,
+            ],
+        }
+    }
+
+    /// Whether a frame in `codec` is one this picture may be sent as.
+    pub fn takes(self, codec: Codec) -> bool {
+        match (self, codec) {
+            (Self::Yuv420, Codec::H264) => true,
+            (Self::Yuv444 { .. }, Codec::H264Planes) => true,
+            (Self::Yuv444 { hevc }, Codec::Hevc) => hevc,
+            _ => false,
         }
     }
 }
 
-/// The bytes of a rectangle's body before its frame: the length.
-pub const FRAME_HEADER_LEN: usize = 4;
+/// What a frame of the video stream is coded in, which the server chooses
+/// among those the client's [`Picture`] takes, and each frame says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codec {
+    /// H.264 at 4:2:0, one access unit.
+    H264,
+    /// The picture at 4:4:4 as H.264, each of its three planes a stream at
+    /// 4:2:0.
+    H264Planes,
+    /// The picture at 4:4:4 as HEVC, one access unit in hevc-wasm's shape.
+    Hevc,
+}
+
+impl Codec {
+    /// The codec's byte in a frame's head.
+    pub fn byte(self) -> u8 {
+        match self {
+            Self::H264 => 0,
+            Self::H264Planes => 1,
+            Self::Hevc => 2,
+        }
+    }
+
+    /// The codec a frame's byte names, or `None` for one that names none.
+    pub fn of(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::H264),
+            1 => Some(Self::H264Planes),
+            2 => Some(Self::Hevc),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Codec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::H264 => "H.264",
+            Self::H264Planes => "H.264 at 4:4:4 in three planes",
+            Self::Hevc => "HEVC at 4:4:4",
+        })
+    }
+}
+
+/// The bytes of a rectangle's body before its frame: the codec and the
+/// length.
+pub const FRAME_HEADER_LEN: usize = 5;
 
 /// Why a video rectangle's body is not one.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum VideoFrameError {
     #[error("a video frame of {0} bytes, past the {max} bytes one can be", max = crate::MAX_BODY)]
     TooLong(usize),
+    #[error("a video frame in codec {0}, which is none")]
+    NoCodec(u8),
     #[error("a frame of three planes in {0} bytes, which has no room for their lengths")]
     NoPlanes(usize),
     #[error("a frame of three planes with no Y plane")]
@@ -155,23 +249,31 @@ pub enum VideoFrameError {
     PlanesNotTheFrame { planes: u64, left: usize },
 }
 
-/// The head of a video rectangle's body: the length of the frame that
-/// follows.
-pub fn frame_header(len: u32) -> [u8; FRAME_HEADER_LEN] {
-    len.to_be_bytes()
+/// The head of a video rectangle's body: the codec and the length of the
+/// frame that follows.
+pub fn frame_header(codec: Codec, len: u32) -> [u8; FRAME_HEADER_LEN] {
+    let mut header = [0; FRAME_HEADER_LEN];
+    header[0] = codec.byte();
+    header[1..].copy_from_slice(&len.to_be_bytes());
+    header
 }
 
-/// The frame's length a video rectangle's body begins with: an error for a
-/// length past [`crate::MAX_BODY`], which a server never sends.
-pub fn parse_frame_header(header: &[u8; FRAME_HEADER_LEN]) -> Result<usize, VideoFrameError> {
-    let len = crate::u32_at(header, 0) as usize;
+/// The codec and the frame's length a video rectangle's body begins with:
+/// an error for a byte that names no codec, or a length past
+/// [`crate::MAX_BODY`], which a server never sends. Whether the codec is one
+/// the client asked for is its [`Picture::takes`].
+pub fn parse_frame_header(
+    header: &[u8; FRAME_HEADER_LEN],
+) -> Result<(Codec, usize), VideoFrameError> {
+    let codec = Codec::of(header[0]).ok_or(VideoFrameError::NoCodec(header[0]))?;
+    let len = crate::u32_at(header, 1) as usize;
     if len > crate::MAX_BODY {
         return Err(VideoFrameError::TooLong(len));
     }
-    Ok(len)
+    Ok((codec, len))
 }
 
-/// The planes of a picture at 4:4:4, and so the streams of
+/// The planes of a picture at 4:4:4 in three, and so the streams of
 /// [`Codec::H264Planes`]: `Y`, `U` and `V`, in that order everywhere.
 pub const PLANES: usize = 3;
 

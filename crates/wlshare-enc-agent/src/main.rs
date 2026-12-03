@@ -8,10 +8,11 @@
 //! has one and the daemon's `video_encoder` prefers it, and by libx264
 //! ([`x264`]) where it has none or the daemon prefers software
 //! ([`encoders`]): on Linux the hardware is VA-API's, and on a Mac
-//! VideoToolbox's. A stream the daemon asks for in HEVC at 4:4:4 gets a
-//! mock, in the place of the hardware encoder of it that is not written yet:
-//! its frames are records of what it was handed and no stream, and no
-//! session asks for one. Then it listens, for connections from where it was
+//! VideoToolbox's. HEVC at 4:4:4, in the shape hevc-wasm decodes, is coded
+//! on a Mac by VideoToolbox where the agent found that encoder at startup,
+//! and the agent tells each connection whether it codes it, so that a daemon
+//! asks for it, for a client that takes the picture at 4:4:4 in it, only
+//! where it does; an agent on Linux codes none. Then it listens, for connections from where it was
 //! told its daemon is and nowhere else (`--allow`, which has no default),
 //! and every one that proves the pre-shared key is one stream ([`serve`]),
 //! for one daemon at a time, whose hardware streams on Linux share a VA
@@ -86,10 +87,24 @@ fn main() -> anyhow::Result<()> {
     // with none, libx264 for every H.264 stream, as a daemon on a machine
     // with none has.
     #[cfg(target_os = "linux")]
-    let hardware = wlshare_core::h264::vaapi::find(wlshare_core::h264::vaapi::moves_its_quantizer);
+    let hardware = encoders::Hardware {
+        h264: wlshare_core::h264::vaapi::find(wlshare_core::h264::vaapi::moves_its_quantizer),
+    };
     #[cfg(target_os = "macos")]
-    let hardware = wlshare_core::h264::videotoolbox::find();
-    if hardware.is_some() {
+    let hardware = {
+        use wlshare_core::videotoolbox::{Codec, find};
+        encoders::Hardware {
+            h264: find(Codec::H264),
+            hevc: find(Codec::Hevc),
+        }
+    };
+    #[cfg(target_os = "macos")]
+    if hardware.hevc.is_some() {
+        info!("HEVC at 4:4:4 by VideoToolbox, in the shape hevc-wasm decodes");
+    } else {
+        info!("no HEVC at 4:4:4 here: the picture at 4:4:4 is H.264 in three planes");
+    }
+    if hardware.h264.is_some() {
         info!(
             "H.264 by that hardware for a daemon that prefers it and by libx264 at {} for one that does not",
             x264::PRESET
@@ -128,12 +143,14 @@ fn main() -> anyhow::Result<()> {
             .collect::<Vec<_>>()
             .join(", ")
     );
+    let codes = hardware.codes();
     serve::serve(
         listener,
         key.into(),
         args.allow,
         places,
         encoders::encoders(hardware),
+        codes,
     );
     Ok(())
 }

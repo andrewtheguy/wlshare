@@ -274,9 +274,12 @@ pub enum RectBody {
     Raw(Vec<u8>),
     /// A ZRLE payload without its length word.
     Zrle(Vec<u8>),
-    /// One H.264 access unit without its length word; the rectangle is the
-    /// whole framebuffer.
-    Video(Vec<u8>),
+    /// A frame of the video stream without its codec and length, and the
+    /// codec it says it is in; the rectangle is the whole framebuffer.
+    Video {
+        codec: wlshare_proto::video::Codec,
+        frame: Vec<u8>,
+    },
     /// A rectangle of the tiles encoding ([`wlshare_proto::tiles`]).
     Tiles(TileBody),
     /// The framebuffer is now the rectangle's width and height.
@@ -547,12 +550,12 @@ fn parse_rect(buf: &[u8]) -> Result<Option<(Rect, usize)>, ParseError> {
             let Some(header) = buf[12..].first_chunk::<FRAME_HEADER_LEN>() else {
                 return Ok(None);
             };
-            let len = wlshare_proto::video::parse_frame_header(header)?;
+            let (codec, len) = wlshare_proto::video::parse_frame_header(header)?;
             let at = 12 + FRAME_HEADER_LEN;
             let Some(frame) = take(at, len)? else {
                 return Ok(None);
             };
-            (RectBody::Video(frame), at + len)
+            (RectBody::Video { codec, frame }, at + len)
         }
         ENCODING_TILES => {
             let Some((header, used)) = TileHeader::parse(&buf[12..])? else {
@@ -955,7 +958,8 @@ mod tests {
         wire.extend_from_slice(&alpha_cursor_rect(Some(&image)));
         wire.extend_from_slice(&cursor_rect(&PixelFormat::NATIVE, Some(&image)));
         wire.extend_from_slice(&msg::rect_header(0, 0, 800, 600, ENCODING_VIDEO));
-        wire.extend_from_slice(&[0, 0, 0, 2, 0x82, 0x49]);
+        // HEVC's byte, the length, and the frame.
+        wire.extend_from_slice(&[2, 0, 0, 0, 2, 0x82, 0x49]);
         wire.extend_from_slice(&msg::rect_header(64, 0, 64, 64, ENCODING_TILES));
         wire.extend_from_slice(&[KIND_WEBP, 0, 0, 0, 2, 0x52, 0x49]);
         wire.extend_from_slice(&msg::rect_header(0, 64, 320, 192, ENCODING_TILES));
@@ -1034,7 +1038,10 @@ mod tests {
                 y: 0,
                 width: 800,
                 height: 600,
-                body: RectBody::Video(vec![0x82, 0x49])
+                body: RectBody::Video {
+                    codec: wlshare_proto::video::Codec::Hevc,
+                    frame: vec![0x82, 0x49]
+                }
             }
         );
         assert_eq!(
