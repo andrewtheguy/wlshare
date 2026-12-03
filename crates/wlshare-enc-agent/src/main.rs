@@ -4,17 +4,19 @@
 //! A daemon set to an agent codes none of its video itself: every stream is
 //! the agent's, coded by the encoders the daemon has ([`wlshare_core`]) and
 //! chosen as the daemon would choose them. H.264 by the hardware encoder,
-//! which the agent looks for once, at startup, as a daemon does
-//! ([`vaapi::find`]), where it has one and the daemon's `video_encoder`
-//! prefers it, and by libx264 ([`x264`]) where it has none or the daemon
-//! prefers software ([`encoders`]). A stream the daemon asks for in HEVC at
-//! 4:4:4 gets a mock, in the place of the hardware encoder of it that is not
-//! written yet: its frames are records of what it was handed and no stream,
-//! and no session asks for one. Then it listens, for connections from where it was told its daemon is and nowhere
-//! else (`--allow`, which has no default), and every one that proves the
-//! pre-shared key is one stream ([`serve`]), for one daemon at a time, whose
-//! hardware streams share a VA display. The key is a file, generated on a
-//! first start, which the daemon's `[enc_agent]` table needs a copy of.
+//! which the agent looks for once, at startup, as a daemon does, where it
+//! has one and the daemon's `video_encoder` prefers it, and by libx264
+//! ([`x264`]) where it has none or the daemon prefers software
+//! ([`encoders`]): on Linux the hardware is VA-API's, and on a Mac
+//! VideoToolbox's. A stream the daemon asks for in HEVC at 4:4:4 gets a
+//! mock, in the place of the hardware encoder of it that is not written yet:
+//! its frames are records of what it was handed and no stream, and no
+//! session asks for one. Then it listens, for connections from where it was
+//! told its daemon is and nowhere else (`--allow`, which has no default),
+//! and every one that proves the pre-shared key is one stream ([`serve`]),
+//! for one daemon at a time, whose hardware streams on Linux share a VA
+//! display. The key is a file, generated on a first start, which the
+//! daemon's `[enc_agent]` table needs a copy of.
 //!
 //! It is for two machines with a fast link of their own between them: a
 //! virtual machine or container and the host it runs on, or a sibling of it
@@ -23,11 +25,12 @@
 //! daemon packs its pictures ([`wlshare_core::agent::pack`]), which the
 //! agent reads as it reads any without being told.
 //!
-//! Where it is on the host of the daemon's virtual machine, or in a
+//! Where it is on a Linux host of the daemon's virtual machine, or in a
 //! container there, the two can share memory (`--shared-memory`, the file
 //! the guest's `ivshmem-plain` device is backed by): the daemon writes its
 //! pictures there and the agent's encoder reads them from where they lie
-//! ([`wlshare_core::agent::shared`]).
+//! ([`wlshare_core::agent::shared`]). On a Mac the agent takes its pictures
+//! over the network alone, a Linux guest's among them.
 
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -35,15 +38,15 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 use clap::Parser;
 use log::info;
-use wlshare_core::agent::{allow::Net, encoders, link, serve, shared};
-use wlshare_core::h264::{vaapi, x264};
+use wlshare_core::agent::{allow::Net, encoders, link, serve};
+use wlshare_core::h264::x264;
 
 #[derive(Parser, Debug)]
 #[command(
     name = "wlshare-enc-agent",
     version,
     about = "Codes a wlshare daemon's video on this machine, for a daemon on another (experimental)",
-    long_about = "Codes a wlshare daemon's video on this machine, for a daemon on another: every stream the daemon would have coded, by the encoders it would have coded it by. H.264 by this machine's hardware encoder, through VA-API, where it has one and the daemon prefers the hardware, and by libx264 otherwise. The daemon names this one in its [enc_agent] table and holds a copy of the key file. For two machines with a fast link of their own: a virtual machine or container and its host, or a sibling there, or two wired machines on a LAN, gigabit or faster, the daemon packing its pictures on their way. --allow says where the daemon is, and a connection from anywhere else is closed unanswered, as is one with another key: name the daemon's own address, since an agent that allows a whole network lets every machine on it try the key. One daemon at a time: while one has a stream open, nobody is let in from any other address. Experimental: the pictures cross the network in the clear, so this is for a trusted LAN, or inside a tunnel."
+    long_about = "Codes a wlshare daemon's video on this machine, for a daemon on another: every stream the daemon would have coded, by the encoders it would have coded it by. H.264 by this machine's hardware encoder, through VA-API on Linux and VideoToolbox on a Mac, where it has one and the daemon prefers the hardware, and by libx264 otherwise. The daemon names this one in its [enc_agent] table and holds a copy of the key file. For two machines with a fast link of their own: a virtual machine or container and its host, or a sibling there, or two wired machines on a LAN, gigabit or faster, the daemon packing its pictures on their way. --allow says where the daemon is, and a connection from anywhere else is closed unanswered, as is one with another key: name the daemon's own address, since an agent that allows a whole network lets every machine on it try the key. One daemon at a time: while one has a stream open, nobody is let in from any other address. Experimental: the pictures cross the network in the clear, so this is for a trusted LAN, or inside a tunnel."
 )]
 struct Args {
     /// The address and port to listen on for daemons.
@@ -62,6 +65,8 @@ struct Args {
     /// written into rather than sent: the file the daemon's virtual machine's
     /// ivshmem-plain device is backed by, read and written by this account
     /// alone. The daemon's `[enc_agent]` table names its own end, the device.
+    /// Linux only: a Mac's agent takes its pictures over the network.
+    #[cfg(target_os = "linux")]
     #[arg(long, value_name = "FILE", env = "SHARED_MEMORY")]
     shared_memory: Option<PathBuf>,
 }
@@ -80,7 +85,10 @@ fn main() -> anyhow::Result<()> {
     // The hardware where there is some, for a daemon that prefers it; and
     // with none, libx264 for every H.264 stream, as a daemon on a machine
     // with none has.
-    let hardware = vaapi::find(vaapi::moves_its_quantizer);
+    #[cfg(target_os = "linux")]
+    let hardware = wlshare_core::h264::vaapi::find(wlshare_core::h264::vaapi::moves_its_quantizer);
+    #[cfg(target_os = "macos")]
+    let hardware = wlshare_core::h264::videotoolbox::find();
     if hardware.is_some() {
         info!(
             "H.264 by that hardware for a daemon that prefers it and by libx264 at {} for one that does not",
@@ -92,8 +100,10 @@ fn main() -> anyhow::Result<()> {
             x264::PRESET
         );
     }
+    #[cfg(target_os = "linux")]
     let places = match &args.shared_memory {
         Some(path) => {
+            use wlshare_core::agent::shared;
             let region = shared::Region::open(path).context("the shared memory")?;
             info!(
                 "the daemon's pictures in {} of memory shared with it, {}",
@@ -104,6 +114,9 @@ fn main() -> anyhow::Result<()> {
         }
         None => None,
     };
+    // A Mac shares no memory with a daemon: its pictures cross the network.
+    #[cfg(not(target_os = "linux"))]
+    let places = None;
     let listener =
         TcpListener::bind(args.listen).with_context(|| format!("listening on {}", args.listen))?;
     info!(

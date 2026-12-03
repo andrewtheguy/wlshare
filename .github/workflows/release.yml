@@ -2,8 +2,9 @@ name: Release wlshare
 
 # Builds the .debs, the daemon's and the encoding agent's, for Debian trixie and
 # Ubuntu 26.04 (resolute), each on amd64 and
-# arm64, with the same Docker build scripts/build-debs.sh runs locally, and
-# publishes them as the GitHub release
+# arm64, with the same Docker build scripts/build-debs.sh runs locally, and the
+# encoding agent for macOS on Apple silicon, a tarball, with
+# scripts/build-macos-agent.sh, and publishes them as the GitHub release
 # v<version>, where the version is the workspace's in Cargo.toml. Run it by hand;
 # bump the version first.
 #
@@ -147,8 +148,33 @@ jobs:
           path: dist/${{ matrix.suite }}/${{ matrix.arch }}/*
           if-no-files-found: error
 
+  # The encoding agent on a Mac, network only: its tests first, the
+  # hardware's passing with a word on a runner whose virtual machine has no
+  # VideoToolbox encoder, then the tarball.
+  build-macos:
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install libx264 and ffmpeg (the tests' decoder)
+        run: brew install x264 ffmpeg
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - name: Test the agent and what it is built on
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix x264)/lib/pkgconfig"
+          cargo test --locked -p wlshare-proto -p wlshare-core -p wlshare-enc-agent
+          cargo clippy --locked -p wlshare-proto -p wlshare-core -p wlshare-enc-agent --all-targets -- -D warnings
+      - name: Build the tarball
+        run: ./scripts/build-macos-agent.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wlshare-macos-arm64
+          path: dist/macos/arm64/*
+          if-no-files-found: error
+
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, build-macos]
     runs-on: ubuntu-26.04
     env:
       GH_TOKEN: ${{ github.token }}
@@ -167,6 +193,8 @@ jobs:
               cat "artifacts/wlshare-${suite}-${arch}/SHA256SUMS" >> release/SHA256SUMS
             done
           done
+          cp artifacts/wlshare-macos-arm64/*.tar.gz release/
+          cat artifacts/wlshare-macos-arm64/SHA256SUMS >> release/SHA256SUMS
           cat release/SHA256SUMS
           gh release upload "${{ needs.prepare.outputs.tag }}" release/*
       # Before the release is published, so a tag that cannot be made leaves the

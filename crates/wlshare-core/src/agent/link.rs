@@ -251,6 +251,11 @@ pub enum Role {
     Agent,
 }
 
+/// `TCP_RXT_CONNDROPTIME` (macOS's `netinet/tcp.h`), which the `libc` crate
+/// does not have.
+#[cfg(target_os = "macos")]
+const TCP_RXT_CONNDROPTIME: libc::c_int = 0x80;
+
 /// Have an end that is no longer there found out within [`KEEPALIVE`],
 /// whether the connection stands idle or holds bytes it never acknowledged.
 pub fn keepalive(stream: &TcpStream) -> std::io::Result<()> {
@@ -261,7 +266,31 @@ pub fn keepalive(stream: &TcpStream) -> std::io::Result<()> {
             .with_interval(KEEPALIVE / 2 / PROBES)
             .with_retries(PROBES),
     )?;
-    socket.set_tcp_user_timeout(Some(KEEPALIVE))
+    // Bytes sent and never acknowledged: retransmitted for so long and no
+    // longer, the connection then dropped. Linux's `TCP_USER_TIMEOUT`, and
+    // on a Mac agent its `TCP_RXT_CONNDROPTIME`, in seconds.
+    #[cfg(target_os = "linux")]
+    return socket.set_tcp_user_timeout(Some(KEEPALIVE));
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd as _;
+        let seconds = KEEPALIVE.as_secs() as libc::c_int;
+        // SAFETY: the option's value is the `c_int` it is given the size of,
+        // on a socket the stream holds open.
+        let set = unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                libc::IPPROTO_TCP,
+                TCP_RXT_CONNDROPTIME,
+                (&raw const seconds).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if set != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
 }
 
 /// A connection read and written until a moment and no later, however the
@@ -1078,7 +1107,26 @@ mod tests {
                     * socket.tcp_keepalive_retries().unwrap(),
             KEEPALIVE
         );
+        #[cfg(target_os = "linux")]
         assert_eq!(socket.tcp_user_timeout().unwrap(), Some(KEEPALIVE));
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::fd::AsRawFd as _;
+            let (mut seconds, mut length) = (0 as libc::c_int, size_of::<libc::c_int>() as _);
+            // SAFETY: the option is read into the `c_int` it is given the
+            // size of, on a socket the stream holds open.
+            let got = unsafe {
+                libc::getsockopt(
+                    stream.as_raw_fd(),
+                    libc::IPPROTO_TCP,
+                    TCP_RXT_CONNDROPTIME,
+                    (&raw mut seconds).cast(),
+                    &raw mut length,
+                )
+            };
+            assert_eq!(got, 0, "{}", std::io::Error::last_os_error());
+            assert_eq!(u64::try_from(seconds).unwrap(), KEEPALIVE.as_secs());
+        }
     }
 
     /// What is to be done within a time is not done later for arriving a

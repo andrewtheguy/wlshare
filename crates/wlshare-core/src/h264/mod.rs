@@ -17,9 +17,14 @@
 //! it, the encoder the daemon would have had, or, in memory the two share,
 //! reads the picture where the daemon wrote it.
 
+#[cfg(target_os = "linux")]
 mod libva;
+#[cfg(target_os = "linux")]
 mod syntax;
+#[cfg(target_os = "linux")]
 pub mod vaapi;
+#[cfg(target_os = "macos")]
+pub mod videotoolbox;
 pub mod x264;
 
 /// The frame rate a stream's level is figured at: twice wlshare's default

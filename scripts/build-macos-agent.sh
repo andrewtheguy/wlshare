@@ -1,0 +1,48 @@
+#!/bin/bash
+# Build the encoding agent for macOS on Apple silicon, network only, into
+# dist/macos/arm64/wlshare-enc-agent-macos-arm64.tar.gz with a SHA256SUMS
+# beside it: the binary, its launchd agent and its guide. Run on a Mac with
+# Homebrew's x264 (`brew install x264`) and Rust; the release runs it on a
+# macOS runner (.github/workflows/release.yml).
+#
+# libx264 is linked from Homebrew, as the .deb links Debian's: the Mac it
+# runs on needs `brew install x264` too, and a binary that links anything
+# else past the system's own (libSystem, libiconv and the four frameworks
+# VideoToolbox is reached through) stops the build here.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+[ "$(uname -s)" = Darwin ] || { echo "build-macos-agent.sh: run it on a Mac" >&2; exit 1; }
+[ "$(uname -m)" = arm64 ] || { echo "build-macos-agent.sh: Apple silicon only" >&2; exit 1; }
+
+BREW=$(brew --prefix)
+X264=$(brew --prefix x264 2>/dev/null) || { echo "build-macos-agent.sh: brew install x264" >&2; exit 1; }
+# Homebrew's pkg-config files, ahead of any other pkg-config's (MacPorts').
+export PKG_CONFIG_PATH="${X264}/lib/pkgconfig:${BREW}/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
+
+cargo build --release --locked -p wlshare-enc-agent
+BIN=target/release/wlshare-enc-agent
+
+# What it links, every one of them expected.
+UNEXPECTED=$(otool -L "${BIN}" | tail -n +2 | awk '{print $1}' | grep -Ev \
+  -e '^/usr/lib/libSystem\.B\.dylib$' \
+  -e '^/usr/lib/libiconv\.2\.dylib$' \
+  -e '^/System/Library/Frameworks/(CoreFoundation|CoreVideo|CoreMedia|VideoToolbox)\.framework/' \
+  -e "^${BREW}/opt/x264/lib/libx264\.[0-9]+\.dylib$" || true)
+if [ -n "${UNEXPECTED}" ]; then
+  echo "build-macos-agent.sh: the agent links what it is not to:" >&2
+  echo "${UNEXPECTED}" >&2
+  exit 1
+fi
+otool -L "${BIN}"
+
+OUT=dist/macos/arm64
+NAME=wlshare-enc-agent-macos-arm64
+STAGE=$(mktemp -d)
+trap 'rm -rf "${STAGE}"' EXIT
+mkdir -p "${STAGE}/${NAME}" "${OUT}"
+cp "${BIN}" "${STAGE}/${NAME}/"
+cp packaging/macos/dev.zdesk.wlshare-enc-agent.plist "${STAGE}/${NAME}/"
+cp docs/enc-agent.md "${STAGE}/${NAME}/"
+tar -C "${STAGE}" -czf "${OUT}/${NAME}.tar.gz" "${NAME}"
+(cd "${OUT}" && shasum -a 256 "${NAME}.tar.gz" > SHA256SUMS && cat SHA256SUMS)

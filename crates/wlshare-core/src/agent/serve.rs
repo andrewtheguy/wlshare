@@ -254,6 +254,18 @@ impl Drop for Coding {
     }
 }
 
+/// What a daemon that shares memory with an agent sharing none is told to
+/// do: on Linux, start the agent with the memory, or stop sharing it; off
+/// Linux (a Mac's agent), where the agent takes its pictures over the
+/// network alone, stop sharing it.
+const SHARE_IT: &str = if cfg!(target_os = "linux") {
+    "start the agent with --shared-memory, or take shared_memory out of the daemon's \
+     [enc_agent] table"
+} else {
+    "this agent takes its pictures over the network alone: take shared_memory out of the \
+     daemon's [enc_agent] table"
+};
+
 /// Who a connection is from, for the log.
 fn peer(stream: &TcpStream) -> String {
     stream
@@ -447,9 +459,8 @@ fn connection(
         let places = match (shared, &door.places) {
             (0, _) => None,
             (_, None) => anyhow::bail!(
-                "the daemon shares memory with this agent and the agent none with it: \
-                 start the agent with --shared-memory, or take shared_memory out of the \
-                 daemon's [enc_agent] table"
+                "the daemon shares memory with this agent and the agent none with it: {}",
+                SHARE_IT
             ),
             (shared, Some(places)) => {
                 let ours = places.region().len();
@@ -786,8 +797,11 @@ mod tests {
             assert!(got == expected, "frame {n}: the agent's picture is another");
             // Only a picture large enough goes zero-copy, and only it is
             // copied by loopback all the same; where its calls may be
-            // refused, they may be copied from the first.
+            // refused, they may be copied from the first. Off Linux nothing
+            // goes zero-copy.
             if sharing {
+            } else if !cfg!(target_os = "linux") {
+                assert!(!stream.zero_copy(), "frame {n}");
             } else if w * h < 1 << 20 {
                 assert!(stream.zero_copy(), "frame {n}");
             } else if crate::agent::zerocopy::unlimited() {
@@ -1195,6 +1209,10 @@ mod tests {
     /// by what was made for its first. Its last stream closed, the agent is
     /// the next daemon's, and the first is the one kept out.
     #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "a second daemon's address is loopback's 127.0.0.2, which a Mac has not"
+    )]
     fn an_agent_is_one_daemons_at_a_time() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1238,6 +1256,10 @@ mod tests {
     /// handshake's place; and the daemon where the agent allows has its
     /// streams.
     #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "a second daemon's address is loopback's 127.0.0.2, which a Mac has not"
+    )]
     fn an_agent_lets_in_whom_it_allows_and_nobody_else() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1561,7 +1583,7 @@ mod tests {
             )
         };
         let none = Agent::new(agent(), KEY.to_vec()).sharing(region.clone());
-        assert!(why(none).contains("--shared-memory"));
+        assert!(why(none).contains(SHARE_IT));
         let (_longer, _, longer) = shared("longer", 2 * bytes);
         let other = Agent::new(agent_sharing(Some(longer)), KEY.to_vec()).sharing(region.clone());
         assert!(why(other).contains("not the same memory"));

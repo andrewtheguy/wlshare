@@ -12,13 +12,24 @@
   encoder at 4:4:4 that is not written yet (`hevc.rs`, its frames records
   of what it was handed and no stream, which no session asks for), and
   both ends of the agent's link, its bytes built
-  and parsed there and nowhere else), Linux only; and `wlshare-enc-agent`
+  and parsed there and nowhere else), Linux, and on a Mac for the agent
+  alone: there its hardware encoder is VideoToolbox's (`h264/videotoolbox/`,
+  its bindings written by hand as libva's are), libva is not built in, the
+  agent takes its pictures over the network alone (no `--shared-memory`),
+  and the daemon's end of the link builds for the agent's tests, sending by
+  copying (`agent/copied.rs` in the place of `agent/zerocopy.rs`); and
+  `wlshare-enc-agent`
   (the experimental encoding agent, which a daemon on another machine
   delegates its encoding to: a binary of its own built on `wlshare-core`
   alone, so that it links the encoders' libraries, libva and libx264, and
-  nothing else of the daemon's — keep it so). All are
+  nothing else of the daemon's — keep it so; on a Mac, libx264 and the
+  system's frameworks). All are
   default members: a bare
-  `cargo test` tests the workspace. The daemon's one
+  `cargo test` tests the workspace on Linux; on a Mac, where the daemon does
+  not build, `cargo test -p wlshare-proto -p wlshare-core -p
+  wlshare-enc-agent` and clippy the same, with Homebrew's `x264` (its
+  `pkg-config` file found ahead of any other's: `PKG_CONFIG_PATH="$(brew
+  --prefix x264)/lib/pkgconfig"`) and `ffmpeg`. The daemon's one
   client is the zDesk gateway; there is no native client. `wlshare-proto` is
   the one crate anything outside this repository depends on: the gateway pins
   it by its `proto-v<N>` tag, behind its `wlshare` feature, and it
@@ -48,7 +59,9 @@
   a wider instruction set is used only where the processor says at run time it
   has it. A measurement of the encoder is run on an idle machine,
   alone: no build, test, profile or second measurement beside it. After Rust
-  changes run `cargo test` and `cargo clippy --all-targets -- -D warnings`.
+  changes run `cargo test` and `cargo clippy --all-targets -- -D warnings`
+  on Linux, and after a change to `wlshare-core` or the agent the Mac's
+  tests and clippy above too.
   The daemon has no cross-target check to run: nothing in it is
   architecture-specific but the progressive tiles' coder (`code_tile` in
   `src/rfb/progressive.rs`) and the lossless tiles' (`encode` in
@@ -56,7 +69,9 @@
   a second time for AVX2 on x86-64 and chosen at run time, the same source,
   which a test holds to the baseline's bytes, as `wlshare-core` does the
   packer of the agent's pictures (`agent/pack.rs`), for AVX2 and BMI2; and the release builds each suite (Debian trixie, Ubuntu 26.04) and
-  architecture in Docker on its architecture's native runner.
+  architecture in Docker on its architecture's native runner, and the agent
+  for a Mac with Apple silicon, a tarball, on a macOS runner
+  (`scripts/build-macos-agent.sh`).
   Linking the daemon and its tests needs `libpam0g-dev` and
   `libxkbcommon-dev`, and building it needs
   `libpipewire-0.3-dev`, `libspa-0.2-dev` and `libclang-dev` for the audio
@@ -91,10 +106,14 @@
   none, or failing there with `WLSHARE_REQUIRE_VAAPI` set, as a run on a
   machine that is to have one sets it; the agent's link with libx264 behind
   it on every machine, held byte for byte to it without it, and with the
-  mock behind it at 4:4:4, held to the mock without it;
-  testdesktop2
+  mock behind it at 4:4:4, held to the mock without it; testdesktop2
   (`../andrewserver`, the Proxmox host's Intel iGPU passed into it) is where
-  the hardware's is run for real.
+  VA-API's is run for real. A Mac's VideoToolbox encoder is tested against
+  libavcodec through the `ffmpeg` on the path, alone and behind the agent's
+  link, passing with a word where the Mac has no hardware encoder (a
+  virtual machine's, a CI runner's), or failing there with
+  `WLSHARE_REQUIRE_VIDEOTOOLBOX` set, as a run on a Mac with Apple silicon
+  sets it.
 - Of all the daemon's pictures, the video at H.264 4:2:0 (`WLSV` without
   `WLS4`, zDesk's *Video*) is the base: the one meant to
   work on every browser, desktop and mobile alike (Safari on an iPhone or an

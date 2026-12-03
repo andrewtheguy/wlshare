@@ -25,6 +25,10 @@ Two machines with a wired link between them that is very fast:
   the host. A QEMU guest can also share memory with the agent and not send
   it the pictures at all, which is what this setup is best with:
   [Shared memory with the guest](#shared-memory-with-the-guest).
+- **A Mac and the Linux guest it runs**: the agent on the Mac, coding by
+  its hardware encoder through VideoToolbox what a guest with no GPU of its
+  own would code on its processors, over the network alone:
+  [On a Mac](#on-a-mac).
 - **Two wired machines on a LAN**: gigabit or faster, the pictures
   [packed](#packed-pictures-over-the-network) on their way.
 
@@ -55,7 +59,7 @@ Three things to know before choosing it:
   for nothing, whatever the daemon's machine lacks.
 - **The same encoders either way.** The agent has the daemon's encoders and
   chooses between them as the daemon would: H.264 by its hardware encoder,
-  through VA-API, where it has one and the daemon's `video_encoder` is
+  through VA-API (VideoToolbox on a Mac), where it has one and the daemon's `video_encoder` is
   `"prefer-hardware"`, its default, and by libx264 on its processor where it
   has none or `video_encoder` is `"prefer-software"`. A picture comes out the same whichever machine codes it.
 - **No fallback.** A daemon set to an agent codes nothing itself. With the
@@ -155,6 +159,74 @@ Run this way it keeps its key in `$XDG_CONFIG_HOME/wlshare/enc_agent.key`,
 or the file `--key-file` names, and needs `libva2`, `libva-drm2`, libx264
 and, for the hardware, the driver on the machine it runs on.
 `--allow` is repeated, or given commas, for more than one block.
+
+### On a Mac
+
+The agent runs on a Mac with Apple silicon and macOS 12 or later, for a
+daemon in a Linux guest on it (UTM, Parallels, VMware Fusion, or anything
+else on Apple's Virtualization framework) or on another machine wired to
+it. H.264 is coded by the Mac's hardware encoder, through VideoToolbox,
+for a daemon whose `video_encoder` prefers the hardware, and by libx264 for
+one that prefers software. It takes its pictures over the network alone:
+there is no `--shared-memory` on a Mac, and a daemon with `shared_memory`
+set is told so and gets no stream.
+
+Each [release](https://github.com/andrewtheguy/wlshare/releases) has
+`wlshare-enc-agent-macos-arm64.tar.gz`: the binary, a launchd agent to run
+it with, and this guide. It links libx264 from [Homebrew](https://brew.sh),
+as the Debian package links Debian's, and nothing else past macOS's own:
+
+```sh
+brew install x264
+tar xzf wlshare-enc-agent-macos-arm64.tar.gz
+cd wlshare-enc-agent-macos-arm64
+xattr -d com.apple.quarantine wlshare-enc-agent   # downloaded, so not opened by Gatekeeper
+sudo install -m 755 wlshare-enc-agent /usr/local/bin/
+```
+
+Run it once by hand, with the guest's bridge as the two addresses: under
+UTM's shared network the Mac is `192.168.64.1` and the guest an address
+after it, which the guest keeps by a static address or a reservation.
+
+```sh
+wlshare-enc-agent --listen 192.168.64.1:5990 --allow 192.168.64.2/32
+```
+
+```
+generated a key into /Users/me/.config/wlshare/enc_agent.key: the daemon's [enc_agent] table needs a copy of the file
+hardware H.264: VideoToolbox, in low-latency mode
+H.264 by that hardware for a daemon that prefers it and by libx264 at superfast for one that does not
+encoding agent on 192.168.64.1:5990, for a daemon at 192.168.64.2/32: experimental, the pictures in the clear
+```
+
+macOS asks the first time whether `wlshare-enc-agent` may accept incoming
+connections, where the firewall is on: allow it. Copy the key to the daemon
+([The daemon's machine](#the-daemons-machine)). To have it start at login
+and keep running, set the same two addresses, and the log's path, in
+`dev.zdesk.wlshare-enc-agent.plist`, then:
+
+```sh
+cp dev.zdesk.wlshare-enc-agent.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.zdesk.wlshare-enc-agent.plist
+```
+
+`launchctl bootout gui/$(id -u)/dev.zdesk.wlshare-enc-agent` stops it, and
+removing the file from `~/Library/LaunchAgents` keeps it from starting
+again. The agent codes nothing while the Mac sleeps, as the guest runs
+nothing.
+
+Homebrew upgrades libx264 in its own time, and a libx264 of a new version
+is a library of a new name: an agent that no longer starts, saying
+`Library not loaded: …/libx264.164.dylib`, wants the release built against
+the one Homebrew has now, or a build of its own. Building it on the Mac
+needs Rust, Xcode's command line tools and Homebrew's x264:
+
+```sh
+./scripts/build-macos-agent.sh   # dist/macos/arm64/wlshare-enc-agent-macos-arm64.tar.gz
+```
+
+Homebrew's libx264 may be a later build than Debian's: coded at the same
+settings, its stream is not byte for byte the one a Linux agent's would be.
 
 ## The daemon's machine
 
@@ -577,13 +649,14 @@ daemon's:
 | --- | --- |
 | daemon: ``missing field `enabled` `` in the `[enc_agent]` table | The table has to say whether the agent is used: add `enabled = true`, or `false` to keep the table without using it. |
 | agent: `no hardware H.264 encoder here` | No VA-API H.264 encoder was found, or the account cannot open the render node, so the agent codes H.264 by libx264. Where the machine has a GPU, check `vainfo` and the driver; `RUST_LOG=debug` in the agent's environment says what was tried. |
+| agent, on a Mac: `VideoToolbox opens none that takes a quantizer on every frame` | The Mac's encoder takes no quantizer from wlshare, which a Mac with macOS before 12 or without the hardware (a virtual machine) has not: H.264 is coded by libx264. `RUST_LOG=debug` says why each try failed. |
 | agent: `closed unanswered, being from nowhere this agent allows` | The connection came from an address `ALLOW` does not hold. The line starts with the address the agent saw, which is the one to allow. |
 | agent: `its key is not this agent's`, or daemon: `its key is not this daemon's` | The two key files differ. Copy the agent's again. |
 | agent: `closed unanswered, the agent being the daemon at …'s` | Another daemon has a stream open. An agent is one daemon's at a time. |
 | daemon: `connecting: Connection refused`, or a timeout | Nothing listens at `address`: the agent is not running, `LISTEN` is another address or port, or a firewall is in the way. |
 | daemon: `not done within 5s` | The agent stopped answering mid-stream, or the link is too slow for the pictures. The session ends. |
 | agent or daemon: `the shared memory`, then `Permission denied` | The account cannot open the file, or the device's memory in the guest: see [Shared memory with the guest](#shared-memory-with-the-guest). `Read-only file system` is the agent's unit without `ReadWritePaths`. |
-| daemon: `the daemon shares memory with this agent and the agent none with it` | wlshare has `shared_memory` and the agent no `SHARED_MEMORY`. |
+| daemon: `the daemon shares memory with this agent and the agent none with it` | wlshare has `shared_memory` and the agent no `SHARED_MEMORY`; or the agent is a Mac's (`this agent takes its pictures over the network alone`), which shares none: take `shared_memory` out. |
 | daemon: `the two are not the same memory`, or `the two ends map other memory` | The guest's device and the agent's file are not the same memory: another file, or a guest started before the file was made. |
 | daemon: `Operation not permitted` mapping the device | The guest booted with Secure Boot on. |
 | daemon and agent: `no room for a 1920x1080 picture in the 64 MiB of shared memory` | The memory is full of other streams' pictures. A session whose video stream it is ends, and so does one whose tiles' H.264 region for motion it found it is; a region for a change all at once is sent as still tiles instead, and one made smaller keeps the one it had. A larger `size` makes room: see [Shared memory with the guest](#shared-memory-with-the-guest) for changing it. |

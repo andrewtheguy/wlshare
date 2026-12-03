@@ -30,7 +30,11 @@ wlroots compositor ── Wayland socket ──▶ compositor thread ──▶ F
   its encoding over to another machine (`agent/`,
   [The encoding agent](#the-encoding-agent)). It links the system's libva,
   libva-drm and libx264 and nothing else outside Rust, and nothing
-  outside this repository depends on it.
+  outside this repository depends on it. It builds on a Mac too, for the
+  agent alone: there its hardware encoder is VideoToolbox's
+  (`h264/videotoolbox/`, its bindings written out by hand as libva's are),
+  libva is not built in, and it links libx264 and the system's frameworks
+  ([On a Mac](#on-a-mac)).
 - `crates/wlshare-enc-agent` is the encoding agent, experimental: a binary
   of its own, `wlshare-enc-agent`, built on `wlshare-core` alone, so that the
   machine a daemon delegates its encoding to needs the encoders' libraries,
@@ -1147,6 +1151,52 @@ told the daemon's `video_encoder`; the hardware behind an agent both ways,
 where the machine has one.
 `wlshare-core` holds the pictures at 4:4:4 too, of odd sizes and
 rectangles, packed, copied and shared.
+
+#### On a Mac
+
+The agent builds and runs on a Mac with Apple silicon, for a daemon in a
+Linux guest on it or wired to it: the link's bytes are the same, and a
+daemon cannot tell a Mac's agent from a Linux one's. Its hardware encoder
+is VideoToolbox's (`wlshare-core`'s `h264/videotoolbox/`), found at
+startup as VA-API's is, by three frames of noise whose quantizer is to
+move their bytes, and its software encoder Homebrew's libx264 at the
+daemon's settings. What differs:
+
+- **Every frame at its quantizer, by `BaseFrameQP`.** VideoToolbox's rate
+  control is off for a session whose every frame carries a base quantizer
+  (`kVTEncodeFrameOptionKey_BaseFrameQP`, macOS 12 onward), and every slice
+  of the frame is coded at it, as ffmpeg's `trace_headers` reads them back;
+  VideoToolbox may still move a macroblock's about it, which it has no way
+  to turn off. An encoder that does not say it takes one
+  (`SupportsBaseFrameQP`) is passed over, and libx264 codes every stream.
+- **Low-latency mode where there is one** (`EnableLowLatencyRateControl`):
+  no frame reordered or looked ahead of, every frame after an IDR a P frame
+  until another is asked, and each frame waited for before the next is
+  handed in. Out of it, where an encoder has no such mode, reordering is off
+  and only the keyframes asked for are made.
+- **The stream as the others are**: High profile and CABAC, NV12 at studio
+  swing, BT.601's primaries and matrix in its colour description and
+  BT.709's transfer, the same curve as BT.601's under another number, the
+  encoder refusing BT.601's own. VideoToolbox's length-prefixed NAL units
+  are written out as Annex B, an IDR led by the parameter sets it keeps
+  beside them. Nothing of which macroblocks stood still is passed on: it
+  takes no such word. Each picture is copied into a buffer of the session's
+  pool, whose rows are not the planes' stride.
+- **Over the network alone.** There is no memory shared with a Mac: the
+  agent is not given any, and a daemon that asks to share some is told the
+  agent takes its pictures over the network. The daemon's end of the link
+  builds on a Mac for the agent's tests, which run it against the agent's
+  over loopback, sending by copying where Linux sends zero-copy
+  (`agent/copied.rs` in the place of `agent/zerocopy.rs`); and an end gone
+  quiet with bytes unacknowledged is dropped within the keepalive by
+  `TCP_RXT_CONNDROPTIME` where Linux has `TCP_USER_TIMEOUT`.
+
+Its tests decode VideoToolbox's frames with libavcodec, through the
+`ffmpeg` on the path, and hold the agent's libx264 byte for byte to libx264
+without it; on a Mac with no hardware encoder (a virtual machine) the
+hardware's pass with a word, or fail with `WLSHARE_REQUIRE_VIDEOTOOLBOX`
+set. Two of the agent's tests of whom it lets in need loopback's 127.0.0.2,
+which a Mac has not, and run on Linux alone.
 
 ## The tiles encoding
 
