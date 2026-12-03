@@ -12,10 +12,12 @@ it costs, which it says, until that is settled.
 `WLSV` is H.264 at 4:2:0, by the GPU through libva where there is one and
 libx264 where there is none, each frame at the quantizer the walk asks
 ([The video encoding](architecture.md#the-video-encoding)). What is left is
-text's colour, which 4:2:0 halves. VP9 at 4:4:4 keeps it in software, and
-H.264 in three planes on the hardware H.264 encoder a machine already has
+text's colour, which 4:2:0 halves. The picture at 4:4:4 (`WLS4`, zDesk's
+*Video 4:4:4 (alpha)*) keeps it, as H.264 in three planes on the hardware
+H.264 encoder a machine already has, or libx264
 ([As H.264 at 4:4:4, in three planes](architecture.md#as-h264-at-444-in-three-planes)),
-an encoding agent's among them; HEVC would keep it in one stream.
+an encoding agent's among them; HEVC would keep it in one stream. `WLS4`
+names no codec, so that HEVC can be chosen under it.
 
 - **HEVC 4:4:4.** `VAProfileHEVCMain444` on Intel's low-power encoder, from
   Ice Lake: a second set of the headers and parameter buffers the daemon
@@ -24,21 +26,27 @@ an encoding agent's among them; HEVC would keep it in one stream.
   an L4, as a Mac's VideoToolbox does, each decoding the others' at
   1920x1080 and 3840x2160, the sizes tried
   ([HEVC at 4:4:4 in hardware](video-performance.md#hevc-at-444-in-hardware));
-  AMD has no 4:4:4 encoder at all. A browser decodes HEVC only where its
-  machine's decoder does, and 4:4:4 on fewer, so the gateway keeps a 4:2:0
-  stream for the rest. In software it is not an option: libx265 costs nine
-  times the progressive tiles' processor
+  AMD has no 4:4:4 encoder at all. In software it is not an option: libx265
+  costs nine times the progressive tiles' processor
   ([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)).
   The encoder is `wlshare-core`'s, as every encoder is, so it is the
   daemon's own and an encoding agent's alike
   ([The encoding agent](architecture.md#the-encoding-agent)): on the agent's
-  link a codec beside VP9's, its picture the three whole planes VP9's
-  already crosses as, named as the stream opens. A client asks for it as
-  it asks for VP9 by `WLS9`: a codec in `wlshare-proto`, the protocol's
-  version with it, the client's choice of codec staying a choice of codec,
-  with no key of its own. A daemon set to an agent has it coded there, and
-  one not set to an agent on its own machine, whether or not the agent's
-  has the encoder.
+  link it takes the place of the mock that stands for it today
+  (`wlshare-core`'s `hevc.rs`), the codec beside H.264's the link already
+  has, its picture three whole planes, named as the stream opens.
+- **Chosen, with the three planes to fall back on.** A client keeps asking
+  for the picture at 4:4:4 by `WLS4`, with no codec of its own to choose;
+  beside it, it says whether its decoder takes HEVC at 4:4:4, which a
+  browser does only where its machine's decoder does. The daemon codes the
+  picture as HEVC where the encoder that codes its streams, its own or its
+  agent's, has the hardware for it and the client said so, and as H.264 in
+  three planes otherwise, every client that decodes H.264 being sent one or
+  the other. The frame says which, so the page opens the decoder it needs,
+  and a stream that changes codec starts over at a keyframe. What it costs
+  is a pseudo-encoding and the frame's word in `wlshare-proto`, the
+  protocol's version with them, and zDesk's page decoding both behind the
+  one choice.
 
 ## Falling back from an agent that is away
 

@@ -1,7 +1,8 @@
 //! The encoders an agent opens its streams by, as the daemon would open its
 //! own: H.264 by the hardware where the agent has some and the daemon
 //! prefers it ([`Coding::hardware`]), else by libx264, set for what the
-//! pictures' luma holds; and VP9 at 4:4:4 by libvpx.
+//! pictures' luma holds; and HEVC at 4:4:4 by the mock that stands in the
+//! place of the hardware encoder of it.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -9,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::agent::link::{Codec, Coding};
 use crate::agent::serve::{Open, Streams};
 use crate::h264::{Backend, vaapi, x264};
-use crate::vp9;
+use crate::hevc;
 
 /// What opens the streams of an agent whose hardware H.264 encoder is
 /// `hardware`, its render node and whether the low-power encoder is the one
@@ -17,7 +18,8 @@ use crate::vp9;
 /// daemon the agent is coding for, opened as it takes its first H.264
 /// stream by the hardware and closed with its last stream: its streams
 /// share it, as a session's share theirs, and none waits on the driver
-/// being loaded again. A stream by libx264 or libvpx opens none.
+/// being loaded again. A stream by libx264 opens none, nor one in HEVC at
+/// 4:4:4.
 pub fn encoders(hardware: Option<(PathBuf, bool)>) -> Arc<Open> {
     Arc::new(move || {
         let hardware = hardware.clone();
@@ -37,7 +39,7 @@ pub fn encoders(hardware: Option<(PathBuf, bool)>) -> Arc<Open> {
                     Box::new(vaapi::Stream::open(display, *low_power, coded)?) as Box<dyn Backend>
                 }
                 (Codec::H264, _) => Box::new(x264::Stream::open(coded, coding.samples)?),
-                (Codec::Vp9, _) => Box::new(vp9::Stream::open(coded, vp9::threads())?),
+                (Codec::Hevc, _) => Box::new(hevc::Mock::open(coded)?),
             })
         }) as Arc<Streams>)
     })

@@ -8,7 +8,7 @@
 //! video-sink ADDR --size WxH [--seconds N]
 //!            [--frames N] [--resize SECS:WxH] [--slow SECS:SECS:MILLIS]
 //!            [--keyframe SECS] [--keys] [--h264 FILE] [--beside]
-//!            [--vp9 [--ivf FILE]] [--planes]
+//!            [--planes]
 //!            [--login USER --fingerprint FINGERPRINT]
 //! ```
 //!
@@ -47,11 +47,8 @@
 //! is not this repository's to be run on what a session was sent. A stream is
 //! of one size, so the file is begun at the first frame, and a frame of
 //! another size, which a resize brings, begins another: `FILE.2`, `FILE.3`
-//! and so on. With `--vp9` the list names `WLS9` beside the video, so the
-//! stream is VP9 at 4:4:4, and `--ivf` writes its frames as an IVF file where
-//! `--h264` would write H.264's, begun again at a new size as that is. With
-//! `--planes` it names `WLS4`, so the stream is H.264 at 4:4:4 in three
-//! planes, and `--h264` writes each plane's stream to a file of its own,
+//! and so on. With `--planes` the list names `WLS4`, so the stream is the
+//! picture at 4:4:4, H.264 in three planes, and `--h264` writes each plane's stream to a file of its own,
 //! `FILE.y`, `FILE.u` and `FILE.v`, each a grey picture to a decoder. Every
 //! second a line says how many frames and bytes came, and how many were
 //! keyframes, and of three planes how many frames had `U`'s and `V`'s.
@@ -92,8 +89,6 @@ struct Args {
     keys: bool,
     beside: bool,
     h264: Option<String>,
-    vp9: bool,
-    ivf: Option<String>,
     planes: bool,
     login: Option<String>,
     fingerprint: Option<String>,
@@ -132,13 +127,7 @@ fn idr(unit: &[u8]) -> bool {
         .any(|w| w[..3] == [0, 0, 1] && w[3] & 0x1f == 5)
 }
 
-/// Whether a VP9 frame of profile 1 is a keyframe: after its marker and its
-/// profile, it shows no frame it holds already and its type is the key's.
-fn vp9_keyframe(frame: &[u8]) -> bool {
-    frame.first().is_some_and(|first| first & 0b0000_1100 == 0)
-}
-
-/// The `--h264` or `--ivf` file being written, the size of its frames and how
+/// The `--h264` file being written, the size of its frames and how
 /// many it holds.
 struct Recording {
     file: std::io::BufWriter<std::fs::File>,
@@ -146,13 +135,11 @@ struct Recording {
     frames: u64,
 }
 
-/// Write a frame of this size to the `--h264` or `--ivf` file: the one being
-/// written if that is its size, and otherwise one begun for it, the first at
-/// the path and each after it at the path with its number. An IVF file begins
-/// with its header and has each frame behind its length and its number.
+/// Write a frame of this size to the `--h264` file: the one being written if
+/// that is its size, and otherwise one begun for it, the first at the path
+/// and each after it at the path with its number.
 fn record(
     path: &str,
-    ivf: bool,
     recording: &mut Option<Recording>,
     streams: &mut u32,
     size: (u16, u16),
@@ -169,16 +156,7 @@ fn record(
             format!("{path}.{streams}")
         };
         eprintln!("video-sink: {path} is the frames at {}x{}", size.0, size.1);
-        let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        if ivf {
-            // The count of frames is left at none: a reader goes by the file's end.
-            file.write_all(b"DKIF\0\0\x20\0VP90")?;
-            file.write_all(&size.0.to_le_bytes())?;
-            file.write_all(&size.1.to_le_bytes())?;
-            file.write_all(&30u32.to_le_bytes())?;
-            file.write_all(&1u32.to_le_bytes())?;
-            file.write_all(&[0; 8])?;
-        }
+        let file = std::io::BufWriter::new(std::fs::File::create(path)?);
         *recording = Some(Recording {
             file,
             size,
@@ -186,12 +164,6 @@ fn record(
         });
     }
     let recording = recording.as_mut().expect("begun above");
-    if ivf {
-        recording
-            .file
-            .write_all(&(frame.len() as u32).to_le_bytes())?;
-        recording.file.write_all(&recording.frames.to_le_bytes())?;
-    }
     recording.frames += 1;
     recording.file.write_all(frame)
 }
@@ -201,7 +173,7 @@ fn record(
 fn planes(codec: Codec, coloured: [u64; PLANES - 1]) -> String {
     match codec {
         Codec::H264Planes => format!(", {} with U {} with V", coloured[0], coloured[1]),
-        Codec::H264 | Codec::Vp9 => String::new(),
+        Codec::H264 => String::new(),
     }
 }
 
@@ -237,8 +209,6 @@ fn parse_args() -> Result<Args, String> {
         keys: false,
         beside: false,
         h264: None,
-        vp9: false,
-        ivf: None,
         planes: false,
         login: None,
         fingerprint: None,
@@ -260,8 +230,6 @@ fn parse_args() -> Result<Args, String> {
             "--keys" => parsed.keys = true,
             "--beside" => parsed.beside = true,
             "--h264" => parsed.h264 = Some(value()?),
-            "--vp9" => parsed.vp9 = true,
-            "--ivf" => parsed.ivf = Some(value()?),
             "--planes" => parsed.planes = true,
             "--login" => parsed.login = Some(value()?),
             "--fingerprint" => parsed.fingerprint = Some(value()?),
@@ -271,15 +239,6 @@ fn parse_args() -> Result<Args, String> {
     }
     if parsed.size == (0, 0) {
         return Err("--size WxH is needed".into());
-    }
-    if parsed.vp9 && parsed.h264.is_some() {
-        return Err("--h264 writes H.264, which --vp9 asks for none of: --ivf writes VP9".into());
-    }
-    if parsed.vp9 && parsed.planes {
-        return Err("--vp9 and --planes are two codecs for one stream".into());
-    }
-    if !parsed.vp9 && parsed.ivf.is_some() {
-        return Err("--ivf writes VP9, which --vp9 asks for".into());
     }
     if parsed.login.is_some() != parsed.fingerprint.is_some() {
         return Err("--login and --fingerprint are given together: the credentials go only to the server whose key has that fingerprint".into());
@@ -385,9 +344,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
 
     // Cursor because the daemon requires it of every client; its rectangles
     // are parsed and dropped like everything but the frames.
-    let codec = if args.vp9 {
-        Codec::Vp9
-    } else if args.planes {
+    let codec = if args.planes {
         Codec::H264Planes
     } else {
         Codec::H264
@@ -515,20 +472,16 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                                         let Some(unit) = unit else { continue };
                                         let (recording, streams) = &mut recordings[n];
                                         let path = format!("{path}.{}", ["y", "u", "v"][n]);
-                                        record(&path, false, recording, streams, size, unit)?;
+                                        record(&path, recording, streams, size, unit)?;
                                     }
                                     continue;
                                 }
-                                if if args.vp9 {
-                                    vp9_keyframe(&frame)
-                                } else {
-                                    idr(&frame)
-                                } {
+                                if idr(&frame) {
                                     keyframes += 1;
                                 }
-                                if let Some(path) = args.h264.as_ref().or(args.ivf.as_ref()) {
+                                if let Some(path) = &args.h264 {
                                     let (recording, streams) = &mut recordings[0];
-                                    record(path, args.vp9, recording, streams, size, &frame)?;
+                                    record(path, recording, streams, size, &frame)?;
                                 }
                             }
                             RectBody::ExtendedDesktopSize { .. } => {

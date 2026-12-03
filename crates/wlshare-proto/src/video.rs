@@ -2,17 +2,17 @@
 //! would rather have a picture that moves than one that is lossless.
 //!
 //! A private encoding, [`crate::ENCODING_VIDEO`], which only a client that
-//! lists it is ever sent. The stream is H.264; or VP9 at 4:4:4 where the
-//! client lists [`crate::ENCODING_VP9`] beside it; or H.264 at 4:4:4 in
-//! three planes where it lists [`crate::ENCODING_PLANES`] ([`Codec`]), and
-//! nothing else in the list says what it is to be: the dial and every setting
+//! lists it is ever sent. The stream is H.264; or, where the client lists
+//! [`crate::ENCODING_444`] beside it, the picture at 4:4:4, which is H.264
+//! in three planes ([`Codec`]); and nothing else in the list says what it
+//! is to be: the dial and every setting
 //! are the server's. Its rectangle always covers the whole framebuffer, and
 //! its body is a length word and one frame ([`frame_header`]):
 //!
 //! ```text
 //! u32 length   the frame's bytes, at most MAX_BODY
-//! u8[length]   one H.264 access unit, Annex B, or one VP9 frame, or the
-//!              three planes' access units behind their lengths
+//! u8[length]   one H.264 access unit, Annex B, or the three planes'
+//!              access units behind their lengths
 //! ```
 //!
 //! The rectangles of successive updates are one stream, each frame coded
@@ -27,10 +27,8 @@
 //! Every H.264 frame is 8-bit 4:2:0 converted from the framebuffer as BT.601
 //! at studio swing, which the stream's VUI says so a decoder does not guess,
 //! of the framebuffer's size rounded up to even sides: a decoder draws the
-//! picture at the rectangle, cut to it from its top-left. Every VP9 frame is
-//! profile 1, 8-bit 4:4:4, the same conversion, which its header says
-//! (BT.601, studio swing), of the framebuffer's own size, one frame a
-//! rectangle with none hidden. The client's pixel format does not apply to
+//! picture at the rectangle, cut to it from its top-left. The client's pixel
+//! format does not apply to
 //! this encoding; what it decodes to is its own business.
 //!
 //! A stream whose desktop has stopped changing is sent frames of no damage
@@ -111,49 +109,32 @@ use thiserror::Error;
 pub enum Codec {
     /// The encoding alone: H.264 at 4:2:0.
     H264,
-    /// `WLS9` ([`crate::ENCODING_VP9`]) beside it: VP9 at 4:4:4, profile 1.
-    Vp9,
-    /// `WLS4` ([`crate::ENCODING_PLANES`]) beside it: H.264 at 4:4:4, each
-    /// of the picture's three planes a stream at 4:2:0.
+    /// `WLS4` ([`crate::ENCODING_444`]) beside it: the picture at 4:4:4,
+    /// H.264 with each of its three planes a stream at 4:2:0.
     H264Planes,
-}
-
-/// Why a list's video stream is not one.
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum VideoListError {
-    #[error(
-        "the list names both WLS9 and WLS4 beside the video, which are two codecs for one stream"
-    )]
-    TwoCodecs,
 }
 
 impl Codec {
     /// The codec `encodings` asks for, or `None` where the list does not name
-    /// the video encoding. A list that names two codecs beside it is fatal:
-    /// the stream is one.
-    pub fn listed(encodings: &[i32]) -> Result<Option<Self>, VideoListError> {
+    /// the video encoding.
+    pub fn listed(encodings: &[i32]) -> Option<Self> {
         let has = |e: i32| encodings.contains(&e);
-        if !has(crate::ENCODING_VIDEO) {
-            return Ok(None);
-        }
-        Ok(Some(
-            match (has(crate::ENCODING_VP9), has(crate::ENCODING_PLANES)) {
-                (false, false) => Self::H264,
-                (true, false) => Self::Vp9,
-                (false, true) => Self::H264Planes,
-                (true, true) => return Err(VideoListError::TwoCodecs),
-            },
-        ))
+        has(crate::ENCODING_VIDEO).then(|| {
+            if has(crate::ENCODING_444) {
+                Self::H264Planes
+            } else {
+                Self::H264
+            }
+        })
     }
 
-    /// The list that asks for this stream: the encoding, and `WLS9` where it
-    /// is VP9 or `WLS4` where it is H.264 in three planes. A client puts it
-    /// ahead of the rest of its list, and lists no tiles beside it.
+    /// The list that asks for this stream: the encoding, and `WLS4` where it
+    /// is the picture at 4:4:4. A client puts it ahead of the rest of its
+    /// list, and lists no tiles beside it.
     pub fn encodings(self) -> Vec<i32> {
         match self {
             Self::H264 => vec![crate::ENCODING_VIDEO],
-            Self::Vp9 => vec![crate::ENCODING_VIDEO, crate::ENCODING_VP9],
-            Self::H264Planes => vec![crate::ENCODING_VIDEO, crate::ENCODING_PLANES],
+            Self::H264Planes => vec![crate::ENCODING_VIDEO, crate::ENCODING_444],
         }
     }
 }

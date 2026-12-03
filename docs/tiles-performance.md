@@ -32,11 +32,13 @@ street driven down in daylight, with nothing black in it, and nothing here
 has been measured on those yet.
 
 The dials and `--quality` the runs name are the options the lists then had.
-The tiles beside the video of the whole desktop are measured as both are
-now, the progressive tiles and VP9 at 4:4:4, the stream that keeps text's
-colour as they do, over the samples and over the whole window and mixed
-sessions on links of 5 Mbit/s and up
-([VP9 at 4:4:4 in software](video-performance.md#vp9-at-444-in-software)).
+The progressive tiles beside a stream of the whole desktop that keeps
+text's colour as they do are measured against VP9 at 4:4:4 over the
+samples and over the whole window and mixed sessions on links of 5 Mbit/s
+and up
+([VP9 at 4:4:4 in software](video-performance.md#vp9-at-444-in-software)),
+and against H.264 at 4:4:4 in three planes over the samples
+([H.264 at 4:4:4 in three planes](video-performance.md#h264-at-444-in-three-planes)).
 
 ## Held and walked
 

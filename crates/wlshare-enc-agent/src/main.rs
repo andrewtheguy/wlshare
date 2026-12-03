@@ -7,8 +7,10 @@
 //! which the agent looks for once, at startup, as a daemon does
 //! ([`vaapi::find`]), where it has one and the daemon's `video_encoder`
 //! prefers it, and by libx264 ([`x264`]) where it has none or the daemon
-//! prefers software; VP9 at 4:4:4 by libvpx ([`encoders`]). Then it
-//! listens, for connections from where it was told its daemon is and nowhere
+//! prefers software ([`encoders`]). A stream the daemon asks for in HEVC at
+//! 4:4:4 gets a mock, in the place of the hardware encoder of it that is not
+//! written yet: its frames are records of what it was handed and no stream,
+//! and no session asks for one. Then it listens, for connections from where it was told its daemon is and nowhere
 //! else (`--allow`, which has no default), and every one that proves the
 //! pre-shared key is one stream ([`serve`]), for one daemon at a time, whose
 //! hardware streams share a VA display. The key is a file, generated on a
@@ -41,7 +43,7 @@ use wlshare_core::h264::{vaapi, x264};
     name = "wlshare-enc-agent",
     version,
     about = "Codes a wlshare daemon's video on this machine, for a daemon on another (experimental)",
-    long_about = "Codes a wlshare daemon's video on this machine, for a daemon on another: every stream the daemon would have coded, by the encoders it would have coded it by. H.264 by this machine's hardware encoder, through VA-API, where it has one and the daemon prefers the hardware, and by libx264 otherwise; VP9 at 4:4:4 by libvpx. The daemon names this one in its [enc_agent] table and holds a copy of the key file. For two machines with a fast link of their own: a virtual machine or container and its host, or a sibling there, or two wired machines on a LAN, gigabit or faster, the daemon packing its pictures on their way. --allow says where the daemon is, and a connection from anywhere else is closed unanswered, as is one with another key: name the daemon's own address, since an agent that allows a whole network lets every machine on it try the key. One daemon at a time: while one has a stream open, nobody is let in from any other address. Experimental: the pictures cross the network in the clear, so this is for a trusted LAN, or inside a tunnel."
+    long_about = "Codes a wlshare daemon's video on this machine, for a daemon on another: every stream the daemon would have coded, by the encoders it would have coded it by. H.264 by this machine's hardware encoder, through VA-API, where it has one and the daemon prefers the hardware, and by libx264 otherwise. The daemon names this one in its [enc_agent] table and holds a copy of the key file. For two machines with a fast link of their own: a virtual machine or container and its host, or a sibling there, or two wired machines on a LAN, gigabit or faster, the daemon packing its pictures on their way. --allow says where the daemon is, and a connection from anywhere else is closed unanswered, as is one with another key: name the daemon's own address, since an agent that allows a whole network lets every machine on it try the key. One daemon at a time: while one has a stream open, nobody is let in from any other address. Experimental: the pictures cross the network in the clear, so this is for a trusted LAN, or inside a tunnel."
 )]
 struct Args {
     /// The address and port to listen on for daemons.
@@ -81,12 +83,12 @@ fn main() -> anyhow::Result<()> {
     let hardware = vaapi::find(vaapi::moves_its_quantizer);
     if hardware.is_some() {
         info!(
-            "H.264 by that hardware for a daemon that prefers it and by libx264 at {} for one that does not; VP9 at 4:4:4 by libvpx",
+            "H.264 by that hardware for a daemon that prefers it and by libx264 at {} for one that does not",
             x264::PRESET
         );
     } else {
         info!(
-            "no hardware H.264 encoder here (RUST_LOG=debug says what was tried): H.264 by libx264 at {}; VP9 at 4:4:4 by libvpx",
+            "no hardware H.264 encoder here (RUST_LOG=debug says what was tried): H.264 by libx264 at {}",
             x264::PRESET
         );
     }

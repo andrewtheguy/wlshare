@@ -6,9 +6,8 @@
 //! whole desktop, by the [`VideoCoder`] the daemon hands the encoder. H.264's
 //! is one access unit, 8-bit 4:2:0 converted from the framebuffer as BT.601
 //! at studio swing, by its host's hardware encoder, or libx264 where it has
-//! none; VP9's, for a client that asks for it, is one frame at 4:4:4, the
-//! same conversion, by libvpx (`src/vp9/`); H.264's at 4:4:4, for a client
-//! that asks for that, is three access units behind their lengths, one a
+//! none; H.264's at 4:4:4, for a client that asks for 4:4:4, is three
+//! access units behind their lengths, one a
 //! plane of the picture (`src/h264/three_planes.rs`). Each frame is
 //! coded at the dial it is handed, the walk's ([`crate::walk`]), from wlshare's
 //! dial ([`crate::rfb::QUALITY`]) down: no bitrate, no dropped frames, so every

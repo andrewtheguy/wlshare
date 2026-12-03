@@ -35,7 +35,6 @@ mod session;
 mod shared;
 mod state;
 mod sway;
-mod vp9;
 mod walk;
 mod watch;
 // The capture file, which the daemon writes and the tools in `examples/` read

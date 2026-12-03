@@ -9,9 +9,9 @@
 //! own.
 //!
 //! - **The video encoding** ([`ENCODING_VIDEO`]), the whole framebuffer as one
-//!   stream, H.264 or, where the client lists [`ENCODING_VP9`] beside it, VP9
-//!   at 4:4:4, or, where it lists [`ENCODING_PLANES`], H.264 at 4:4:4, each
-//!   of the picture's three planes a stream at 4:2:0 ([`video`]).
+//!   stream, H.264 or, where the client lists [`ENCODING_444`] beside it, the
+//!   picture at 4:4:4, today H.264 with each of its three planes a stream at
+//!   4:2:0 ([`video`]).
 //! - **The tiles encoding** ([`ENCODING_TILES`]), the desktop as lossless WebP
 //!   tiles where it is still and an H.264 stream for each region that moves
 //!   ([`tiles`]); or, where the dial walks, every tile RemoteFX Progressive,
@@ -55,22 +55,20 @@ pub use version::PROTOCOL_VERSION;
 
 /// The video encoding, the ASCII bytes `WLSV`: a client that lists it is sent
 /// every picture as one rectangle over the whole framebuffer, a frame of one
-/// stream ([`video`]): H.264, or VP9 at 4:4:4 with [`ENCODING_VP9`] beside
-/// it, or H.264 at 4:4:4 in three planes with [`ENCODING_PLANES`]. It wins
+/// stream ([`video`]): H.264, or the picture at 4:4:4 with [`ENCODING_444`]
+/// beside it, today H.264 in three planes. It wins
 /// over ZRLE wherever it is listed, and nothing else beside it says what the
 /// stream is to be: the dial and the settings are the server's.
 pub const ENCODING_VIDEO: i32 = 0x574c_5356;
-/// Listed beside [`ENCODING_VIDEO`], asks for the stream as VP9 at 4:4:4 in
-/// place of H.264 ([`video::Codec`]): a colour sample for every pixel, for
-/// text that is to stay crisp, in a stream a browser's own decoder takes. The
-/// ASCII bytes `WLS9`.
-pub const ENCODING_VP9: i32 = 0x574c_5339;
-/// Listed beside [`ENCODING_VIDEO`], asks for the stream as H.264 at 4:4:4
-/// with each of the picture's three planes a stream of its own at 4:2:0, a
-/// grey picture ([`video::Codec`]): a colour sample for every pixel from an
-/// encoder that codes 4:2:0 alone, as a hardware H.264 encoder does, in
-/// streams any H.264 decoder takes. The ASCII bytes `WLS4`.
-pub const ENCODING_PLANES: i32 = 0x574c_5334;
+/// Listed beside [`ENCODING_VIDEO`], asks for the picture at 4:4:4, a colour
+/// sample for every pixel, for text that is to stay crisp
+/// ([`video::Codec`]). It names no codec: the stream is the one way of
+/// coding 4:4:4 this version has, H.264 with each of the picture's three
+/// planes a stream of its own at 4:2:0, a grey picture
+/// ([`video::Codec::H264Planes`]), from an encoder that codes 4:2:0 alone,
+/// as a hardware H.264 encoder does, in streams any H.264 decoder takes. The
+/// ASCII bytes `WLS4`.
+pub const ENCODING_444: i32 = 0x574c_5334;
 /// The tiles encoding, the ASCII bytes `WLST`: a client that lists it is sent
 /// the desktop as RemoteFX Progressive tiles; with [`ENCODING_HELD`] beside
 /// it as lossless WebP tiles where it is still and a video stream for each

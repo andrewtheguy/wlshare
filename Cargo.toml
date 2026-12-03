@@ -2,10 +2,9 @@
 # root; beside it the bytes of its private extensions, `wlshare-proto`, which
 # the zDesk gateway depends on too (see docs/architecture.md); what the daemon
 # shares with the encoding agent, `wlshare-core`, the video's encoders and
-# the agent's link; the agent, `wlshare-enc-agent`, experimental; and
-# libvpx's bindings, `wlshare-vpx-sys`, for the VP9 encoder there
-# (wlshare-core's src/vp9.rs). The FLAC coding is sound-flac and the Opus coding sound-opus,
-# each its own repository.
+# the agent's link; and the agent, `wlshare-enc-agent`, experimental. The
+# FLAC coding is sound-flac and the Opus coding sound-opus, each its own
+# repository.
 #
 # All are default members, so a plain `cargo test` and `cargo clippy` on the
 # Linux host the daemon builds on check the whole workspace, the Opus tests
@@ -13,12 +12,12 @@
 # libpam, libpipewire and libavcodec and only runs against a Wayland
 # compositor; elsewhere the protocol crate is tested with `-p wlshare-proto`.
 [workspace]
-members = ["crates/wlshare-proto", "crates/wlshare-core", "crates/wlshare-enc-agent", "crates/wlshare-vpx-sys"]
-default-members = [".", "crates/wlshare-proto", "crates/wlshare-core", "crates/wlshare-enc-agent", "crates/wlshare-vpx-sys"]
+members = ["crates/wlshare-proto", "crates/wlshare-core", "crates/wlshare-enc-agent"]
+default-members = [".", "crates/wlshare-proto", "crates/wlshare-core", "crates/wlshare-enc-agent"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.144"
+version = "0.0.145"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/andrewtheguy/wlshare"
@@ -45,9 +44,8 @@ path = "src/main.rs"
 # and writes them with too.
 wlshare-proto = { path = "crates/wlshare-proto" }
 # What the daemon shares with the encoding agent (`wlshare-enc-agent`): the
-# video's encoders, H.264 by the hardware through libva and by libx264 and
-# VP9 at 4:4:4 by libvpx, and the link to an agent that codes them on
-# another machine.
+# video's encoders, H.264 by the hardware through libva and by libx264, and
+# the link to an agent that codes them on another machine.
 wlshare-core = { path = "crates/wlshare-core" }
 anyhow.workspace = true
 log.workspace = true
@@ -186,8 +184,7 @@ desktop's applications a camera and a microphone fed from the client's."""
 section = "net"
 priority = "optional"
 # libpipewire, libpam, libavcodec/libavutil (the camera's H.264 decoder),
-# libx264 and libva/libva-drm (the H.264 encoders) and libvpx (the VP9
-# encoder) are linked, so $auto names them from the binary.
+# libx264 and libva/libva-drm (the H.264 encoders) are linked, so $auto names them from the binary.
 # libxkbcommon too. libopus, the audio extension's Opus encoder, libwebp, the
 # tiles' lossless stills, and jemalloc, the allocator, are linked statically
 # and need nothing; its FLAC encoder is

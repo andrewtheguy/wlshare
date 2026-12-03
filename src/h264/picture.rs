@@ -1,7 +1,8 @@
 //! A stream's picture in front of its encoder, the video's or a region's,
-//! H.264's or VP9's: the planes its encoder takes ([`Planes`]), converted
-//! from the framebuffer where it changed, BT.601 at studio swing, NV12 for
-//! H.264 and 4:4:4 for VP9; and the encoder, local or an agent's
+//! the planes its encoder takes ([`Planes`]), converted from the framebuffer
+//! where it changed, BT.601 at studio swing, NV12 for H.264 and 4:4:4 for
+//! the mock of the hardware HEVC encoder at 4:4:4 on an encoding agent's
+//! link; and the encoder, local or an agent's
 //! ([`Backend`]), each frame at the quantizer its codec has for the dial.
 
 use wlshare_core::h264::{Backend, Format, Planes};

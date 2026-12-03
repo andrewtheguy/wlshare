@@ -32,11 +32,11 @@ extended-description = """The experimental encoding agent of wlshare: a wlshare 
 machine delegates the encoding of its video to it, over a fast link the two
 have between them. It codes every stream the daemon would have coded, by the
 encoders the daemon would have used: H.264 by this machine's hardware encoder,
-through VA-API, where it has one and the daemon prefers it, else by libx264,
-and VP9 at 4:4:4 by libvpx."""
+through VA-API, where it has one and the daemon prefers it, else by
+libx264."""
 section = "net"
 priority = "optional"
-# libva and libva-drm, libx264 and libvpx are all the agent links beside the
+# libva and libva-drm and libx264 are all the agent links beside the
 # C library, which $auto names from the binary; the build stops if it names
 # anything else (docker/Dockerfile). libva's bindings
 # are written out by hand

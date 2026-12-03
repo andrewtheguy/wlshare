@@ -836,7 +836,6 @@ mod tests {
                     .unwrap()
                     .expect("a picture for every unit");
                 assert_eq!((decoded.width, decoded.height), (W + 1, H + 1));
-                assert!(!decoded.full_chroma, "a plane's picture is at 4:2:0");
                 let luma = decoded.width * decoded.height;
                 let off = out[luma..].iter().map(|sample| sample.abs_diff(128)).max();
                 assert!(

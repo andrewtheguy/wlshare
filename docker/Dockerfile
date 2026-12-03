@@ -7,21 +7,20 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # The daemon links libxkbcommon, libpam, libpipewire, libavcodec (the
 # camera's H.264 decoder), libx264 and libva (the H.264 encoders of the
-# video and the tiles' regions) and libvpx (VP9 at 4:4:4) — the Wayland protocol is wayland-client's own Rust,
+# video and the tiles' regions) — the Wayland protocol is wayland-client's own Rust,
 # with no libwayland; cargo-deb reads the resulting .so
 # dependencies into the package's Depends. libopus, the audio extension's
 # Opus encoder, is a static archive the build downloads, its FLAC encoder
 # plain Rust; jemalloc, the
 # allocator, is built from source with build-essential. libclang-dev is a build-time need
-# with nothing to link: pipewire-sys, libspa-sys, ffmpeg-sys-next, x264-sys and
-# wlshare-vpx-sys generate their bindings with bindgen, which loads libclang, and
-# without it a clean build fails with "Unable to find libclang". libvpx-dev is
-# for the last, the VP9 encoder's bindings, and libvpx is linked as libx264 is.
+# with nothing to link: pipewire-sys, libspa-sys, ffmpeg-sys-next and x264-sys
+# generate their bindings with bindgen, which loads libclang, and without it a
+# clean build fails with "Unable to find libclang".
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         build-essential ca-certificates curl pkg-config \
         libxkbcommon-dev libpam0g-dev \
-        libpipewire-0.3-dev libspa-0.2-dev libavcodec-dev libx264-dev libva-dev libvpx-dev libclang-dev dpkg-dev xz-utils && \
+        libpipewire-0.3-dev libspa-0.2-dev libavcodec-dev libx264-dev libva-dev libclang-dev dpkg-dev xz-utils && \
     rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable && \
@@ -50,8 +49,8 @@ COPY . /build
 # The encoding agent is a package of its own beside the daemon's,
 # wlshare-enc-agent-<suite>-<arch>.deb, built and named the same way. It is for
 # a machine that codes the daemon's video and has nothing else of wlshare's,
-# so its Depends is held to the C library and the video's encoders, libva,
-# libx264 and libvpx, and a systemd-sysusers for its unit's render group:
+# so its Depends is held to the C library and the video's encoders, libva
+# and libx264, and a systemd-sysusers for its unit's render group:
 # anything else there stops the build, as does a
 # package whose scripts do not restart a running agent on an upgrade and stop
 # it on removal.
@@ -73,9 +72,9 @@ RUN set -eux; \
     done; \
     dpkg-deb --field "/out/wlshare-enc-agent-${suite}-${arch}.deb" Depends | sed 's/ ([^)]*)//g; s/, */\n/g' | while read -r needed; do \
         case "${needed}" in \
-            libc6|libgcc-s1|libva2|libva-drm2|libx264-[0-9]*|libvpx[0-9]*) ;; \
+            libc6|libgcc-s1|libva2|libva-drm2|libx264-[0-9]*) ;; \
             "systemd-standalone-sysusers | systemd | systemd-sysusers") ;; \
-            *) echo "the agent's package depends on ${needed}, which is none of libc, libva, libx264, libvpx and a systemd-sysusers" >&2; exit 1 ;; \
+            *) echo "the agent's package depends on ${needed}, which is none of libc, libva, libx264 and a systemd-sysusers" >&2; exit 1 ;; \
         esac; \
     done; \
     dpkg-deb --info "/out/wlshare-enc-agent-${suite}-${arch}.deb" postinst | grep -F 'deb-systemd-invoke try-restart wlshare-enc-agent.service'; \
