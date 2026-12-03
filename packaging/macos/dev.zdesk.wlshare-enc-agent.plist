@@ -11,8 +11,9 @@
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.zdesk.wlshare-enc-agent.plist
 
   The key is generated on its first start at ~/.config/wlshare/enc_agent.key,
-  which the daemon's [enc_agent] table needs a copy of. docs/enc-agent.md,
-  "On a Mac", has the rest.
+  which the daemon's [enc_agent] table needs a copy of. "On a Mac" in
+  https://github.com/andrewtheguy/wlshare/blob/main/docs/enc-agent.md#on-a-mac
+  has the rest.
 -->
 <plist version="1.0">
 <dict>

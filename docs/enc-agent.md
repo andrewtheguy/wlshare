@@ -187,8 +187,8 @@ three planes. It is best effort
 ([As HEVC at 4:4:4, from a Mac's agent](architecture.md#as-hevc-at-444-from-a-macs-agent)).
 
 Each [release](https://github.com/andrewtheguy/wlshare/releases) has
-`wlshare-enc-agent-macos-arm64.tar.gz`: the binary, a launchd agent to run
-it with, and this guide. It links libx264 from [Homebrew](https://brew.sh),
+`wlshare-enc-agent-macos-arm64.tar.gz`: the binary and a launchd agent to
+run it with; this guide is read here, not shipped in it. It links libx264 from [Homebrew](https://brew.sh),
 as the Debian package links Debian's, and nothing else past macOS's own:
 
 ```sh

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Build the encoding agent for macOS on Apple silicon, network only, into
 # dist/macos/arm64/wlshare-enc-agent-macos-arm64.tar.gz with a SHA256SUMS
-# beside it: the binary, its launchd agent and its guide. Run on a Mac with
+# beside it: the binary and its launchd agent, no guide, which is read online
+# where it is kept current. Run on a Mac with
 # Homebrew's x264 (`brew install x264`) and Rust; the release runs it on a
 # macOS runner (.github/workflows/release.yml).
 #
@@ -61,6 +62,5 @@ trap 'rm -rf "${STAGE}"' EXIT
 mkdir -p "${STAGE}/${NAME}" "${OUT}"
 cp "${BIN}" "${STAGE}/${NAME}/"
 cp packaging/macos/dev.zdesk.wlshare-enc-agent.plist "${STAGE}/${NAME}/"
-cp docs/enc-agent.md "${STAGE}/${NAME}/"
 tar -C "${STAGE}" -czf "${OUT}/${NAME}.tar.gz" "${NAME}"
 (cd "${OUT}" && shasum -a 256 "${NAME}.tar.gz" > SHA256SUMS && cat SHA256SUMS)
