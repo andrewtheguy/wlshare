@@ -17,7 +17,8 @@ its figures stay as what they were measured against; motion-bench's
 picture, or the lossless one with `--lossless`, and the progressive tiles
 were measured by `tiles-walk-sim` on a link and by `progressive-bench` and
 `progressive-stills` on the samples ([Progressive
-tiles](#progressive-tiles)).
+tiles](#progressive-tiles)), last together in
+[0.0.147's examples](https://github.com/andrewtheguy/wlshare/tree/v0.0.147/examples).
 
 The held picture's stills in every section before [WebP stills and the
 eased settle](#webp-stills-and-the-eased-settle) are the fast PNG they were
@@ -572,7 +573,9 @@ coarser one. About a fifth of the first passes were at 75 on the LAN and
 almost none at 500 kbit/s, and most were at full where the tile was flat.
 Its stages are what the protocol's are built on.
 
-**The stages.** `examples/progressive-stills.rs` coded the samples' stills
+**The stages.** 0.0.102's
+[`progressive-stills`](https://github.com/andrewtheguy/wlshare/blob/v0.0.102/crates/wlshare/examples/progressive-stills.rs)
+coded the samples' stills
 and moving tiles at each first stage. The host's stage of 50 costs about
 what a row's run of WebP at 20 does (0.97 to 0.98 of it on the mixed session
 and the window) and shows 4 to 5 dB less; its first pass and the upgrades
@@ -618,10 +621,12 @@ every column of a row at once, and each row's even and odd samples apart,
 to 2.4 times. The median update codes in 3.5 to 4 ms and the worst in 23 to
 32, where the adaptive tiles take 1.7 to 3.1 and 49 to 56.
 
-**The walk.** `tiles-walk-sim` with lab1's own encode times, the regions by
-libx264, every capture and link of [the walk's
-verdicts](#the-walks-verdicts) walked: the adaptive tiles, then the
-progressive ones.
+**The walk.** `tiles-walk-sim` without `--held`, with lab1's own encode
+times, the regions by libx264, every capture and link of [the walk's
+verdicts](#the-walks-verdicts) walked: the adaptive tiles by
+[0.0.101's](https://github.com/andrewtheguy/wlshare/blob/v0.0.101/crates/wlshare/examples/tiles-walk-sim.rs),
+then the progressive ones by
+[0.0.102's](https://github.com/andrewtheguy/wlshare/blob/v0.0.102/crates/wlshare/examples/tiles-walk-sim.rs).
 
 | Capture | Link | fps | p50 ms | p95 ms | Mbit/s | dB mean | dB end |
 |---|---|---|---|---|---|---|---|
