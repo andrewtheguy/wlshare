@@ -15,7 +15,7 @@ moves an H.264 stream walked with it. Progressive tiles replaced it, and
 its figures stay as what they were measured against; motion-bench's
 `--walk-at`, which coded it, went with it. motion-bench now codes the held
 picture, or the lossless one with `--lossless`, and the progressive tiles
-are measured by `tiles-walk-sim` on a link and by `progressive-bench` and
+were measured by `tiles-walk-sim` on a link and by `progressive-bench` and
 `progressive-stills` on the samples ([Progressive
 tiles](#progressive-tiles)).
 

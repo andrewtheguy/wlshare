@@ -62,8 +62,8 @@ def check_section(name, rows):
 
 def walk_section(rows):
     # walk-sim's video is at wlshare's dial throughout, its walk the frames'
-    # alone and never held; tiles-walk-sim's walks the dial from its ceiling,
-    # holds it, or, lossless, has none and walks the frames alone.
+    # alone and never held; tiles-walk-sim's holds it or, lossless, has none
+    # and walks the frames alone.
     out = ["## walk-sim", "", "| capture | picture | link Mbit/s | rtt | ceiling | walk | frames/s | motion q mean | p10 | shown mean ms | p50 | p95 | max | delivery p50 ms | p95 | Mbit/s | moves | down |", "|---|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for r in rows:
         link = ", ".join(f"{s['mbps']:g}" + (f" from {s['from_s']:g} s" if s["from_s"] else "") for s in r["link"])

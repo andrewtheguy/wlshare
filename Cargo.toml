@@ -90,9 +90,9 @@ sound-opus = { git = "https://github.com/andrewtheguy/sound-opus", tag = "v0.0.9
 # asked for — so nothing is needed to build or to run. Its encoder alone is
 # spoken to.
 libwebp-sys = "0.14"
-# The progressive tiles' first passes (src/rfb/progressive.rs), coded ahead on
-# its pool: a thread per core, kept for the process and shared by every
-# session, not spawned for each update.
+# The lossless tiles' runs (src/rfb/tiles.rs), coded on its pool: a thread
+# per core, kept for the process and shared by every session, not spawned for
+# each update.
 rayon = "1"
 # The hash the tiles' cache keys a tile by (src/rfb/tiles.rs).
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
@@ -150,7 +150,7 @@ cpu-time = "1"
 # libwebp they are coded by.
 image-webp = "0.2"
 # The pictures `--shot` writes (examples/sim), and the fast PNG the stills are
-# measured against (examples/tile-recurrence.rs, examples/progressive-stills.rs).
+# measured against (examples/tile-recurrence.rs).
 png = "0.18"
 # The FLAC encoder's tests read every frame back with symphonia's decoder,
 # which shares nothing with `sound-flac`'s encoder; only the FLAC bundle of it

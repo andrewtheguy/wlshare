@@ -18,7 +18,7 @@ mod rfb;
 mod wlcap;
 
 use rfb::planar::{Rows, encode};
-use rfb::progressive::TILE;
+use rfb::zrle::TILE;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

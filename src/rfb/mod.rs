@@ -25,9 +25,8 @@
 //!   quality its owner sets ([`video`]), for a desktop that moves; **the tiles
 //!   encoding**, another for the gateway, the desktop as lossless WebP tiles where
 //!   it is still and a video stream for each region that moves, for a link
-//!   with room to spare ([`tiles`]), or every tile RemoteFX Progressive, still
-//!   or moving ([`progressive`]). Raw is produced for a client whose list
-//!   names neither. Tight, Hextile, RRE, CopyRect and every other lossy
+//!   with room to spare, or every tile lossless, still or moving ([`tiles`]).
+//!   Raw is produced for a client whose list names neither. Tight, Hextile, RRE, CopyRect and every other lossy
 //!   encoding are absent.
 //! - **32-bit true colour only.** The server's native format is the compositor's
 //!   XRGB8888, which is the `B, G, R, X` byte order the gateway forces. A client may
@@ -66,7 +65,6 @@ pub mod median;
 pub mod msg;
 pub mod pixel;
 pub mod planar;
-pub mod progressive;
 mod rect;
 pub mod rsa_aes;
 pub mod tiles;
@@ -106,9 +104,8 @@ pub const QUALITY_MIN: u8 = 1;
 /// The finest end of the dial.
 pub const QUALITY_MAX: u8 = 100;
 
-/// The dial wlshare codes at: the ceiling the video stream and a walked tiles
-/// picture's first passes are walked down from, and a held tiles picture's
-/// streams' quality. The server's alone — no client names one — so there is one
+/// The dial wlshare codes at: the ceiling the video stream is walked down
+/// from, and the tiles picture's streams' quality. The server's alone — no client names one — so there is one
 /// way to code each picture. 90 is QP 18 in H.264, where a desktop's text
 /// reads sharp in motion.
 pub const QUALITY: u8 = 90;

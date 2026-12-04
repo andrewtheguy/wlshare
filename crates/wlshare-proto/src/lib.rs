@@ -15,10 +15,8 @@
 //!   the server codes it ([`video`]).
 //! - **The tiles encoding** ([`ENCODING_TILES`]), the desktop as lossless WebP
 //!   tiles where it is still and an H.264 stream for each region that moves
-//!   ([`tiles`]); or, where the dial walks, every tile RemoteFX Progressive,
-//!   whose tables and stream are [`progressive`]'s; or every tile lossless,
-//!   what is still RDP's planar codec and what moves a median predictor's
-//!   residuals.
+//!   ([`tiles`]); or every tile lossless, what is still RDP's planar codec
+//!   and what moves a median predictor's residuals.
 //! - **The density extension** ([`ENCODING_DENSITY`]), the scale the
 //!   framebuffer is drawn at ([`density`]).
 //! - **The outputs extension** ([`ENCODING_OUTPUTS`]), which outputs the
@@ -46,7 +44,6 @@ pub mod camera;
 pub mod density;
 pub mod microphone;
 pub mod outputs;
-pub mod progressive;
 pub mod scroll;
 pub mod tiles;
 pub mod version;
@@ -78,11 +75,10 @@ pub const ENCODING_444: i32 = 0x574c_5334;
 /// which. Beside no [`ENCODING_444`] it says nothing. The ASCII bytes `WLH4`.
 pub const ENCODING_HEVC_444: i32 = 0x574c_4834;
 /// The tiles encoding, the ASCII bytes `WLST`: a client that lists it is sent
-/// the desktop as RemoteFX Progressive tiles; with [`ENCODING_HELD`] beside
-/// it as lossless WebP tiles where it is still and a video stream for each
-/// region that moves; with [`ENCODING_LOSSLESS`] beside it as lossless tiles,
-/// still or moving, whose moving ones are a median predictor's residuals
-/// ([`tiles`]). It
+/// the desktop as lossless WebP tiles where it is still and a video stream
+/// for each region that moves; with [`ENCODING_LOSSLESS`] beside it as
+/// lossless tiles, still or moving, whose moving ones are a median
+/// predictor's residuals ([`tiles`]). It
 /// wins over ZRLE wherever it is listed; listed beside [`ENCODING_VIDEO`] it
 /// is fatal.
 pub const ENCODING_TILES: i32 = 0x574c_5354;
@@ -108,12 +104,6 @@ pub const ENCODING_AUDIO_OPUS: i32 = 0x574c_4f50;
 pub const fn private(encoding: i32) -> bool {
     encoding >> 16 == 0x574c
 }
-
-/// Listed beside [`ENCODING_TILES`], asks for the tiles picture held rather
-/// than walked: every still a lossless WebP and each region that moves a stream
-/// of its own, at the server's dial whatever the link does
-/// ([`tiles::TilesPicture`]). The ASCII bytes `WLSD`.
-pub const ENCODING_HELD: i32 = 0x574c_5344;
 
 /// Listed beside [`ENCODING_TILES`], asks for the tiles picture lossless:
 /// every tile that changed, still or moving, exact, and no H.264 stream, the

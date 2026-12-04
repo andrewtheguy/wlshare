@@ -22,7 +22,7 @@ beside the three planes below
 ([VP9 at 4:4:4 in software](#vp9-at-444-in-software)). What H.264 at
 4:4:4 in three planes costs and sends, by libx264 and by the hardware, is
 [H.264 at 4:4:4 in three planes](#h264-at-444-in-three-planes), and
-libx264's beside the progressive tiles over whole sessions
+libx264's beside the progressive tiles over whole sessions is
 [Beside the progressive tiles, whole sessions](#beside-the-progressive-tiles-whole-sessions). What hardware
 encoders of HEVC at 4:4:4 code, a Mac's and NVIDIA's, and whether each
 machine decodes the other's, is
