@@ -225,8 +225,9 @@ page reads off the decoder's own picture
 ([As H.264 at 4:4:4, in three planes](architecture.md#as-h264-at-444-in-three-planes)),
 measured [below](#h264-at-444-in-three-planes).
 
-**How.** `walk-sim` and `tiles-walk-sim` over the window captures at
-1920x1080, 2880x1800@2 and 3840x2160@2 and the mixed sessions at 1920x1080
+**How.** `walk-sim` and `tiles-walk-sim` of 0.0.124, the 4:4:4 stream
+patched into `walk-sim`, over the window captures at 1920x1080,
+2880x1800@2 and 3840x2160@2 and the mixed sessions at 1920x1080
 and 2880x1800@2, at 5, 10 and 25 Mbit/s, libx264 by `--libx264`: on lab1
 (four vCPUs of an AMD EPYC Rome, two cores of two threads, 8 GB, idle and
 alone, swap off) with its own encode times, so libx264 had two threads, and
@@ -395,7 +396,7 @@ to BT.601 studio swing at 4:4:4. Two threads each, what the daemon gives
 libx264 on four; `zerolatency`, a constant QP 18 on every picture (the
 dial's 90), one keyframe, psy off, since with it x265 sets 4:4:4's chroma
 six coarser. Processor time is the process's user and system time a frame,
-reading the file included. The progressive tiles are `tiles-walk-sim` on a
+reading the file included. The progressive tiles are `tiles-walk-sim` of 0.0.135 on a
 link of 100 Mbit/s over the same samples, each update's processor time and
 bytes summed. PSNR is over R, G and B: FFmpeg's of each decoded stream
 against the source, and for the tiles the simulator's own, so the two sit
@@ -561,7 +562,7 @@ over the six scenarios at 1920x1080 (120 frames, each captured frame once),
 the lower processor time of two passes, FFmpeg decoding each stream for the
 PSNR over R, G and B. For the walk, a `walk-sim` with libvpx behind it,
 and `walk-sim --vp9` with the same bytes, beside
-`tiles-walk-sim --libx264` on the same modelled links, the samples first
+`tiles-walk-sim --libx264` of 0.0.135 on the same modelled links, the samples first
 and whole sessions the day after (Whole sessions, below). The runs, their
 scripts and the tables are the artifacts' `bench/vp9-444-20261128/`.
 
@@ -771,7 +772,7 @@ frame, so they are coded one after another.
 **How.** lab1 (the instance of 2026-12-02: four vCPUs of an AMD EPYC 9845,
 four cores of one thread, 8 GB), idle and alone, swap off, libx264 by
 `--libx264` with the machine's own encode times: `walk-sim` (`--planes`,
-`--vp9`) and `tiles-walk-sim` over twelve samples of 120 frames (terminal,
+`--vp9`) and `tiles-walk-sim` as they are at 0.0.142 over twelve samples of 120 frames (terminal,
 drag, uncover, browser, window and video at 1920x1080 and 2880x1800@2) at
 100 Mbit/s, where the walk stays at the ceiling, twice, the second round
 in the reverse order; then the 1920x1080 six at 10 and 5 Mbit/s and four
