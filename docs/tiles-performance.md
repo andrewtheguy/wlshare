@@ -15,9 +15,10 @@ moves an H.264 stream walked with it. Progressive tiles replaced it, and
 its figures stay as what they were measured against; motion-bench's
 `--walk-at`, which coded it, went with it. motion-bench now codes the held
 picture, or the lossless one with `--lossless`, and the progressive tiles
-are measured by `tiles-walk-sim` on a link and by `progressive-bench` and
+were measured by `tiles-walk-sim` on a link and by `progressive-bench` and
 `progressive-stills` on the samples ([Progressive
-tiles](#progressive-tiles)).
+tiles](#progressive-tiles)), last together in
+[0.0.147's examples](https://github.com/andrewtheguy/wlshare/tree/v0.0.147/examples).
 
 The held picture's stills in every section before [WebP stills and the
 eased settle](#webp-stills-and-the-eased-settle) are the fast PNG they were
@@ -572,7 +573,9 @@ coarser one. About a fifth of the first passes were at 75 on the LAN and
 almost none at 500 kbit/s, and most were at full where the tile was flat.
 Its stages are what the protocol's are built on.
 
-**The stages.** `examples/progressive-stills.rs` coded the samples' stills
+**The stages.** 0.0.102's
+[`progressive-stills`](https://github.com/andrewtheguy/wlshare/blob/v0.0.102/crates/wlshare/examples/progressive-stills.rs)
+coded the samples' stills
 and moving tiles at each first stage. The host's stage of 50 costs about
 what a row's run of WebP at 20 does (0.97 to 0.98 of it on the mixed session
 and the window) and shows 4 to 5 dB less; its first pass and the upgrades
@@ -618,10 +621,12 @@ every column of a row at once, and each row's even and odd samples apart,
 to 2.4 times. The median update codes in 3.5 to 4 ms and the worst in 23 to
 32, where the adaptive tiles take 1.7 to 3.1 and 49 to 56.
 
-**The walk.** `tiles-walk-sim` with lab1's own encode times, the regions by
-libx264, every capture and link of [the walk's
-verdicts](#the-walks-verdicts) walked: the adaptive tiles, then the
-progressive ones.
+**The walk.** `tiles-walk-sim` without `--held`, with lab1's own encode
+times, the regions by libx264, every capture and link of [the walk's
+verdicts](#the-walks-verdicts) walked: the adaptive tiles by
+[0.0.101's](https://github.com/andrewtheguy/wlshare/blob/v0.0.101/crates/wlshare/examples/tiles-walk-sim.rs),
+then the progressive ones by
+[0.0.102's](https://github.com/andrewtheguy/wlshare/blob/v0.0.102/crates/wlshare/examples/tiles-walk-sim.rs).
 
 | Capture | Link | fps | p50 ms | p95 ms | Mbit/s | dB mean | dB end |
 |---|---|---|---|---|---|---|---|
@@ -682,7 +687,11 @@ mixed session at 1920x1080 sent the same updates, passes and bytes before
 and after. The seventh does: on a walked list, a copy from a settled source
 is settled (see [The tiles encoding](architecture.md#the-tiles-encoding)),
 so a page scrolled after its upgrades goes again only where the scroll
-uncovered it. Before the six, then after all seven (`ddc147b`):
+uncovered it. Before the six, main's
+[`tiles-walk-sim` at `6953a0e`](https://github.com/andrewtheguy/wlshare/blob/6953a0e/crates/wlshare/examples/tiles-walk-sim.rs) with the
+processor read as the branch's reads it (the archive's `base-sim.patch`),
+then after all seven, [`ddc147b`'s](https://github.com/andrewtheguy/wlshare/blob/ddc147b/crates/wlshare/examples/tiles-walk-sim.rs), released as
+0.0.103:
 
 | Capture | Session | Busiest second | Median update |
 |---|---|---|---|
@@ -750,7 +759,8 @@ then the branch, two runs each:
 | 1920x1080 | 32% → 24–25% | 32k → 32–33k |
 
 `tiles-walk-sim` on lab1 with its own encode times and a link of 100
-Mbit/s, the capture at 30 Hz in both, main then the branch: the frame rates
+Mbit/s, the capture at 30 Hz in both, main's ([0.0.104](https://github.com/andrewtheguy/wlshare/blob/v0.0.104/crates/wlshare/examples/tiles-walk-sim.rs))
+then the branch's ([0.0.105](https://github.com/andrewtheguy/wlshare/blob/v0.0.105/crates/wlshare/examples/tiles-walk-sim.rs)): the frame rates
 and the pictures as they were, and the scrolls' bytes 10 to 16% fewer for
 the copies the search no longer misses.
 
@@ -776,8 +786,9 @@ was found. The samples were recut that day: browser, drag, video and window
 had begun with two whole pictures and 1.4 to 1.6 s with nothing moving,
 which every figure above counts, so main (0.0.108) was walked again on the
 recut samples first, and every comparison here is against that. lab1 (eight
-cores of EPYC Rome), alone, with its own encode times: `tiles-walk-sim` over
-every scenario at 1280x800, 1920x1080, 2880x1800@2 and 3840x2160@2 and the
+cores of EPYC Rome), alone, with its own encode times: `tiles-walk-sim`,
+main's ([0.0.108](https://github.com/andrewtheguy/wlshare/blob/v0.0.108/examples/tiles-walk-sim.rs)) and the branch's
+([0.0.109](https://github.com/andrewtheguy/wlshare/blob/v0.0.109/examples/tiles-walk-sim.rs)), over every scenario at 1280x800, 1920x1080, 2880x1800@2 and 3840x2160@2 and the
 mixed session at its two sizes, on links of 5, 10, 25 and 100 Mbit/s, 136
 runs; changes that move no byte checked the same with `--encode 20`, which
 is deterministic; and the encoder alone over the samples, the walk held at

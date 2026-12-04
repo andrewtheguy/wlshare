@@ -69,8 +69,7 @@
   on Linux, and after a change to `wlshare-core` or the agent the Mac's
   tests and clippy above too.
   The daemon has no cross-target check to run: nothing in it is
-  architecture-specific but the progressive tiles' coder (`code_tile` in
-  `src/rfb/progressive.rs`) and the lossless tiles' (`encode` in
+  architecture-specific but the lossless tiles' coder (`encode` in
   `src/rfb/planar.rs`, and `residuals` in `src/rfb/median.rs`), each compiled
   a second time for AVX2 on x86-64 and chosen at run time, the same source,
   which a test holds to the baseline's bytes, as `wlshare-core` does the
@@ -129,9 +128,8 @@
   iPad among them), and the one whose working there comes first. A browser
   whose decoder takes no H.264 is an edge case not accommodated: nothing is
   added or kept for one. Every other picture, the lossless ones included,
-  is not the base: the lossy ones — the video at 4:4:4 (`WLS4`) and the
-  progressive tiles (`WLST` on a walked
-  list) — are not promised on a mobile client, Safari on iOS among them:
+  is not the base: the lossy one, the video at 4:4:4 (`WLS4`), is not
+  promised on a mobile client, Safari on iOS among them:
   one may work there, but a change to it is not held back for one, and one
   that fails there is greyed or left as it is, not fixed at the base's
   expense; and the lossless ones are not meant for a mobile client, though
@@ -139,8 +137,8 @@
 - The lossless pictures — the lossless tiles (`WLSL`: every changed tile
   exact, planar where the desktop is still and the median predictor's
   residuals where it moves, no H.264 stream; zDesk's *Fully lossless
-  (experimental)*) and the tiles with motion (`WLSD`, zDesk's *Settles to
-  lossless*, a held list: lossless WebP where the desktop is still and
+  (experimental)*) and the tiles with motion (`WLST` alone, zDesk's
+  *Settles to lossless*: lossless WebP where the desktop is still and
   H.264 regions where it moves, coded as the video is: by the encoding
   agent where one is configured, else the hardware through VA-API, else
   libx264; "settle" alone is the step of a still tile's WebP) — are not

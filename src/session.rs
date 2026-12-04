@@ -74,18 +74,13 @@
 //! client's last update is copied out of the framebuffer under the lock into
 //! the encoder's own picture, and coded on the worker once it is let go, as a
 //! video frame is; a damage that changes nothing the client holds sends nothing.
-//! wlshare's dial is a ceiling the same walk of the link moves the encoder
-//! below, unless the list holds it: each update's fence is the
-//! walk's verdict as a video frame's is, a picture sent whole counting as a
-//! keyframe and one of the tick alone as no verdict, a settle once the
-//! desktop has stopped, and every
-//! tile a RemoteFX Progressive tile whose first pass follows the dial,
-//! owed its upgrades to the full stage ([`TilesEncoder::set_pace`]), with
-//! no stream; a list that holds the dial is sent every still lossless. A
-//! slowed walk paces the updates as it paces the video's frames. What the
-//! encoder still owes once the desktop stops — a stream to end, a tile a
-//! stream carried to send as a WebP, a progressive tile's upgrade — is
-//! looked for on its tick ([`TilesEncoder::tick_at`]), each an update that
+//! The streams are coded at wlshare's dial whatever the link does, and every
+//! still is lossless; the walk of the link paces the updates as it paces the
+//! video's frames, each update's fence its verdict as a video frame's is, a
+//! picture sent whole counting as a keyframe and one of the tick alone as no
+//! verdict, a settle once the desktop has stopped. What the encoder still
+//! owes once the desktop stops — a stream to end, a tile a stream carried to
+//! send as a WebP — is looked for on its tick ([`TilesEncoder::tick_at`]), each an update that
 //! waits for a request and the fence as any other. A new size starts it over,
 //! and so does a non-incremental request, which ends every stream; a list that
 //! drops it is answered with the whole framebuffer in the encoding it selected.
@@ -791,7 +786,7 @@ impl Session {
             video_coded_in: None,
             tiles: None,
             use_tiles: false,
-            tiles_picture: TilesPicture::Progressive,
+            tiles_picture: TilesPicture::Held,
             tiles_origin: Instant::now(),
             tiles_quiet: false,
             video_quiet: false,
@@ -1134,11 +1129,6 @@ impl Session {
                     let changed = !self.use_tiles || picture != self.tiles_picture;
                     if changed {
                         match picture {
-                            TilesPicture::Progressive => info!(
-                                "client {}: asked for progressive tiles up to quality {}, walked by its lag",
-                                self.id.0,
-                                crate::rfb::QUALITY
-                            ),
                             TilesPicture::Held => info!(
                                 "client {}: asked for tiles at quality {}, held there, H.264 by {}",
                                 self.id.0,
@@ -1161,8 +1151,7 @@ impl Session {
                         self.tiles = None;
                         self.seen = 0;
                     } else if picture != self.tiles_picture {
-                        // A new walk is a new picture: what the
-                        // client holds was coded against the old one, so it
+                        // A new picture: what the client holds was coded against the old one, so it
                         // starts over whole at the next update, whether or not
                         // the desktop changed, every live stream ended first.
                         if let Some(encoder) = &mut self.tiles {
@@ -1172,13 +1161,9 @@ impl Session {
                     }
                     self.tiles_picture = picture;
                     if changed {
-                        // A fresh walk from the ceiling, which the running
-                        // streams follow with no keyframe.
+                        // A fresh walk, which paces the running streams'
+                        // frames with no keyframe.
                         self.walk = QualityWalk::tiles(picture, self.config.capture);
-                        let (quality, coarse) = self.tiles_pace();
-                        if let Some(encoder) = &mut self.tiles {
-                            encoder.set_pace(quality, coarse);
-                        }
                     }
                 } else if self.use_tiles {
                     // What the client holds may be a stream's lossy picture
@@ -1368,9 +1353,6 @@ impl Session {
                         let now = Instant::now();
                         let delivery = now.saturating_duration_since(sent);
                         let moved = self.walk.fenced(delivery, verdict, now);
-                        if let Some(encoder) = self.tiles.as_mut().filter(|_| self.use_tiles) {
-                            encoder.delivered(delivery.saturating_sub(self.walk.floor()));
-                        }
                         if moved.is_some() {
                             debug!(
                                 "client {}: the frame before took {}ms to deliver",
@@ -1917,8 +1899,6 @@ impl Session {
                             .with_context(|| {
                                 format!("starting the tiles picture of a {width}x{height} desktop")
                             })?;
-                    let (quality, coarse) = self.tiles_pace();
-                    encoder.set_pace(quality, coarse);
                     encoder.set_debug(self.config.motion_debug);
                     // The client keeps its cache of tiles through the new
                     // size, and so does the record of it.
@@ -2361,12 +2341,6 @@ impl Session {
         self.tiles_quiet = update.stopped;
         self.frame_sent = Some(sent);
         let now = Instant::now();
-        if !self.fence_supported {
-            self.tiles
-                .as_mut()
-                .expect("made for the read")
-                .delivered(now.saturating_duration_since(sent));
-        }
         if verdict {
             let moved = self.walk.written(
                 now.saturating_duration_since(sent),
@@ -2397,10 +2371,9 @@ impl Session {
         Some(self.frame_at().map_or(at, |held| at.max(held)))
     }
 
-    /// Move the tiles picture's dial to where the walk went, if it went
-    /// anywhere; an encoder made later starts there anyway. The video stream
-    /// reads the walk's quality as it codes each frame, and the interval the
-    /// walk asks for is read when a frame goes out, the video stream's as the
+    /// Say where the walk went, if it went anywhere. The video stream reads
+    /// the walk's quality as it codes each frame, and the interval the walk
+    /// asks for is read when a frame goes out, the video stream's as the
     /// tiles picture's.
     fn follow_walk(&mut self, moved: Option<Pace>) {
         let Some(pace) = moved else {
@@ -2415,16 +2388,6 @@ impl Session {
         } else {
             debug!("client {}: quality {}", self.id.0, pace.quality);
         }
-        let (quality, coarse) = self.tiles_pace();
-        if let Some(encoder) = &mut self.tiles {
-            encoder.set_pace(quality, coarse);
-        }
-    }
-
-    /// The dial and the coarseness the tiles picture is coded at
-    /// ([`QualityWalk::tiles_pace`]).
-    fn tiles_pace(&self) -> (u8, bool) {
-        self.walk.tiles_pace(self.tiles_picture)
     }
 
     /// The damaged rectangles, each as ZRLE or — for a client that never listed
@@ -2728,16 +2691,11 @@ mod pacing_tests {
     use crate::shared::{Displays, Geometry};
     use crate::walk::QUALITY_FLOOR;
 
-    /// A session on a 256x128 desktop that lists the tiles picture and asked
-    /// for continuous updates, its picture sent and its stills owed their
-    /// refinement: a tick owed.
-    fn ticking() -> Session {
-        ticking_with(Arc::new(crate::h264::Encoder::find(false, None).unwrap()))
-    }
-
-    /// [`ticking`], its H.264 coded by `h264`.
-    fn ticking_with(h264: Arc<crate::h264::Encoder>) -> Session {
-        let (w, h) = (256u16, 128u16);
+    /// A session on a 512x256 desktop that lists the tiles picture and asked
+    /// for continuous updates, with no tiles encoder yet, its H.264 coded by
+    /// `h264`.
+    fn session_with(h264: Arc<crate::h264::Encoder>) -> Session {
+        let (w, h) = (512u16, 256u16);
         let (commands, _rx) = calloop::channel::channel();
         let shared = Arc::new(Shared::new(
             Framebuffer::new(w, h),
@@ -2758,7 +2716,7 @@ mod pacing_tests {
             output: None,
             output_wait: Duration::ZERO,
             capture_frames: None,
-            h264: h264.clone(),
+            h264,
             motion_debug: false,
         };
         let (events, frames) = (
@@ -2776,17 +2734,46 @@ mod pacing_tests {
         );
         session.use_tiles = true;
         session.continuous = true;
-        let mut tiles =
-            TilesEncoder::new(w, h, session.tiles_picture, Box::new(h264.coder().unwrap()))
-                .unwrap();
+        session
+    }
+
+    /// [`session_with`] by the encoder the machine has, with a tiles
+    /// encoder that has coded nothing.
+    fn tiled() -> Session {
+        let mut session = session_with(Arc::new(crate::h264::Encoder::find(false, None).unwrap()));
+        let (w, h) = session.known_size;
+        session.tiles = Some(
+            TilesEncoder::new(
+                w,
+                h,
+                session.tiles_picture,
+                Box::new(session.config.h264.coder().unwrap()),
+            )
+            .unwrap(),
+        );
+        session
+    }
+
+    /// [`tiled`], its first picture sent as a region: a tick owed.
+    fn ticking() -> Session {
+        let mut session = tiled();
+        let (w, h) = session.known_size;
+        let tiles = session.tiles.as_mut().unwrap();
+        // Noise, past what an update's stills carry: the first picture goes
+        // as a region, whose end and stills the tick is owed.
+        let mut state = 0x9e37_79b9u32;
         let pixels: Vec<u8> = (0..usize::from(w) * usize::from(h) * 4)
-            .map(|i| (i * 7 % 251) as u8)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state as u8
+            })
             .collect();
         tiles
             .read(&pixels, usize::from(w) * 4, None, Duration::ZERO)
             .unwrap();
         tiles.encode(Duration::ZERO, &mut Vec::new()).unwrap();
-        session.tiles = Some(tiles);
         session
     }
 
@@ -2796,9 +2783,8 @@ mod pacing_tests {
     #[test]
     fn a_settle_frame_is_due_half_a_second_after_the_last_frame() {
         use crate::rfb::video::SETTLE_AFTER;
-        let mut session = ticking();
+        let mut session = session_with(Arc::new(crate::h264::Encoder::find(false, None).unwrap()));
         session.use_tiles = false;
-        session.tiles = None;
         session.use_video = true;
         let (w, h) = (256u16, 128u16);
         let mut coder = session.config.h264.coder().unwrap();
@@ -2848,9 +2834,8 @@ mod pacing_tests {
             |(w, h): (u16, u16)| picture_bytes(Format::Nv12, (usize::from(w), usize::from(h)));
         let room = bytes(large);
         assert!(room >= bytes(small) && room < bytes(large) + bytes(small));
-        let mut session = ticking_with(Arc::new(crate::h264::tests::sharing_agent_of(room as u64)));
+        let mut session = session_with(Arc::new(crate::h264::tests::sharing_agent_of(room as u64)));
         session.use_tiles = false;
-        session.tiles = None;
         session.use_video = true;
         let mut out = Vec::new();
         for (w, h) in [large, small, large, small] {
@@ -2872,9 +2857,8 @@ mod pacing_tests {
         use std::sync::atomic::Ordering;
         use wlshare_proto::video::{FRAME_HEADER_LEN, parse_frame_header, split_planes};
         let (agent, connections) = crate::h264::tests::agent_hanging_up().await;
-        let mut session = ticking_with(Arc::new(agent));
+        let mut session = session_with(Arc::new(agent));
         session.use_tiles = false;
-        session.tiles = None;
         let (w, h) = (256u16, 128u16);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2901,11 +2885,10 @@ mod pacing_tests {
             connections.load(Ordering::SeqCst) > asked,
             "the three planes did not ask the agent"
         );
-        let mut session = ticking_with(Arc::new(crate::h264::tests::agent(
+        let mut session = session_with(Arc::new(crate::h264::tests::agent(
             crate::h264::Encoder::X264,
         )));
         session.use_tiles = false;
-        session.tiles = None;
         session
             .handle(ClientMsg::SetEncodings(encodings), &mut writer)
             .await
@@ -2966,9 +2949,8 @@ mod pacing_tests {
             sealer: None,
         };
         let mut first_frame = async |h264: crate::h264::Encoder| {
-            let mut session = ticking_with(Arc::new(h264));
+            let mut session = session_with(Arc::new(h264));
             session.use_tiles = false;
-            session.tiles = None;
             session
                 .handle(ClientMsg::SetEncodings(encodings.clone()), &mut writer)
                 .await
@@ -3011,7 +2993,7 @@ mod pacing_tests {
     /// and an update between would be drawn on nothing the client holds.
     #[tokio::test]
     async fn a_cache_emptied_makes_the_next_update_whole() {
-        let mut session = ticking();
+        let mut session = tiled();
         session.seen = 3;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let socket = TcpStream::connect(listener.local_addr().unwrap())

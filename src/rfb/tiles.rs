@@ -1,9 +1,7 @@
 //! The tiles encoding's server side: the desktop as lossless WebP tiles where it
 //! is still, and a video stream of its own for each region that moves, for a
-//! client on a link with room to spare — or, on a list whose dial walks, every
-//! tile a RemoteFX Progressive tile, still or moving, and no stream, for a
-//! client that wants the walk more than a picture that ends lossless — or, on
-//! a list that asks for it lossless, every tile that changed exact as it is
+//! client on a link with room to spare — or, on a list that asks for it
+//! lossless, every tile that changed exact as it is
 //! sent, planar where it is still and a median predictor's residuals where
 //! it moves ([`planar`], [`median`]).
 //!
@@ -16,20 +14,11 @@
 //! only here are the compositor's pixels and damage coded once. A region's
 //! stream is H.264, by the host's hardware encoder or by libx264.
 //!
-//! **The dial walks, where the list lets it.** wlshare's dial
-//! ([`crate::rfb::QUALITY`]) is a ceiling, and the session's walk of the link ([`crate::walk`]) moves
-//! the encoder below it ([`TilesEncoder::set_pace`]). A list whose dial walks is progressive: every tile, still or
-//! moving, a RemoteFX Progressive tile ([`progressive`],
-//! [`wlshare_proto::tiles::KIND_PROGRESSIVE`]), and no stream. A tile's first
-//! pass is at 75 while the walk stands at the ceiling and is not coarse, at
-//! 50 below it, and at a stage coarser still once the dial is under
-//! [`PROGRESSIVE_COARSE_BELOW`]; or whole, where that costs little more.
-//! Nothing is owed a lossless picture: a first pass below the full stage is
-//! owed its upgrades, and the debts are paid while the walk is not slowed: a link that
-//! is behind is not handed finer pictures of what it has already seen. An
-//! update of the tick alone, what the desktop stopping owes, is no verdict
-//! for the walk ([`Update`]). A list that holds the dial never walks: every
-//! still is a lossless WebP, and every region that moves a stream at the dial.
+//! **The dial is held.** Every still is a lossless WebP, and every region
+//! that moves a stream at wlshare's dial ([`crate::rfb::QUALITY`]), whatever
+//! the link does: the session's walk of the link ([`crate::walk`]) slows the
+//! frames alone. An update of the tick alone, what the desktop stopping owes,
+//! is no verdict for the walk ([`Update`]).
 //!
 //! **Which tiles move.** The desktop is in 64×64 tiles from its top-left. The
 //! damage a read is told of is compared, tile by tile, with what the client
@@ -67,14 +56,10 @@
 //! hash of its pixels, goes as a draw of that slot
 //! ([`wlshare_proto::tiles::KIND_CACHED`]) instead, the run coded around it.
 //! A window switched back to, a menu opened again or a page scrolled back is
-//! then a few bytes a tile. A progressive tile stored below the full stage
-//! is owed it when drawn, as a copy of one is; settled by its upgrades, it is
-//! stored again in its slot, settled. A picture that starts over
+//! then a few bytes a tile. A picture that starts over
 //! ([`TilesEncoder::forget`]) keeps the cache, as the client does, so a
 //! whole picture of tiles it was shown is a draw of a slot for each: an
-//! output switched back to, a new size, another dial. A tile a walked list
-//! stored is not lossless, so a held list draws none of them until it is stored
-//! again ([`TilesEncoder::set_picture`]). The client says when its cache is
+//! output switched back to, a new size. The client says when its cache is
 //! gone ([`TilesEncoder::forget_cache`]), and a new size hands the record to
 //! the encoder made for it ([`TilesEncoder::keep_cache`]).
 //!
@@ -104,11 +89,10 @@
 //! What a scroll or a drag uncovers is stills whatever its size, and so is
 //! the rest where the coder refuses the stream or every stream is taken.
 //!
-//! **It settles.** Every tile a stream carried is owed a WebP, and every
-//! progressive tile below the full stage its next upgrade, once it has been
-//! still for half a second, looked for every quarter of a second
-//! ([`TilesEncoder::tick_at`]), the coarsest and longest owed first, at most
-//! 320 tiles at a time. On a held list a look keeps to the link's pace, the
+//! **It settles.** Every tile a stream carried is owed a WebP once it has
+//! been still for half a second, looked for every quarter of a second
+//! ([`TilesEncoder::tick_at`]), the longest owed first, at most 320 tiles at
+//! a time. A look keeps to the link's pace, the
 //! most the desktop's own changes were found sending over a second since
 //! something was last owed, and eases in to it: its rate rises to the pace
 //! over the second after the settle began paying, its share of the look's
@@ -117,20 +101,14 @@
 //! one on the heels of the last ([`TilesEncoder::paced_budget`]), and a run
 //! cut to what is left of the look's bytes by what its tiles are taken to
 //! cost ([`TilesEncoder::tick`]). So a desktop that stops settles at no
-//! more than the rate its motion had of the link, with no step up to it. On a walked list the
-//! look follows the walk: 256 KiB at the ceiling; below it, where the link
-//! is short of bytes, 8 KiB while the desktop moves and what the link was
-//! found to take once it is still, a look cut short owed again at the next
-//! update's turn ([`TilesEncoder::delivered`]) — and sent after the stream's
-//! END, so a
-//! desktop that stops is lossless on a held list and at the full stage on a
-//! walked one.
+//! more than the rate its motion had of the link, with no step up to it. A
+//! tile's still is sent after its stream's END, so a desktop that stops is
+//! lossless.
 //!
 //! The measurements these rules were chosen by are the daemon crate's
 //! `examples/motion-bench.rs`, which plays the kept captures through this
 //! encoder and through the video encoding's, both on the daemon's H.264, and
-//! `examples/tiles-walk-sim.rs`, which walks the progressive tiles over a
-//! slow link.
+//! `examples/tiles-walk-sim.rs`, which walks the tiles over a slow link.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque};
@@ -175,29 +153,7 @@ const TILE: u16 = wlshare_proto::tiles::TILE;
 
 use rayon::prelude::*;
 
-use super::{median, planar, progressive};
-
-/// A progressive first pass whole costs at most this many times the one at
-/// its stage.
-const PROGRESSIVE_SLACK: f32 = 1.25;
-
-/// The dial below which a progressive first pass is coded at the stage
-/// coarser than 50 (measured: over the mixed session at 5 Mbit/s, 70 and 60
-/// alike sent 7% fewer bytes than 50 alone and showed a change 11% sooner,
-/// 0.8 dB coarser on the mean; 70 the window's sooner too).
-const PROGRESSIVE_COARSE_BELOW: u8 = 70;
-
-/// The fewest first passes an update codes ahead on the pool
-/// ([`TilesEncoder::precode`]); fewer are coded as they are sent.
-const PRECODE_LEAST: usize = 4;
-
-/// What a progressive tile is sent as: its first pass, or the upgrades from
-/// the stage it stands at.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ProgressivePass {
-    First,
-    Upgrade,
-}
+use super::{median, planar};
 
 /// A rectangle of the desktop, its edges inclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -441,20 +397,8 @@ const MIN_STREAM_CELLS: u32 = 5;
 const CLEANUP_IDLE: Duration = Duration::from_millis(500);
 /// How often what is owed is looked for.
 pub const CLEANUP_TICK: Duration = Duration::from_millis(250);
-/// How long the desktop is still before what is owed is paid while the walk
-/// is coarse: the link that slowed it hears of nothing more once the desktop
-/// is quiet, so the walk would never say otherwise, and the picture would stay
-/// lossy. Longer than [`CLEANUP_IDLE`], so a pause in typing is not chased
-/// while the link is behind.
-const COARSE_QUIET: Duration = Duration::from_millis(2000);
 /// The most tiles a tick codes.
 const SETTLE_TILES: usize = 320;
-/// The bytes after which a tick sends no more while a walked list's walk
-/// stands at the ceiling, and at most below it, where what it may send on a
-/// quiet desktop walks between this and [`SETTLE_BYTES_LEAST`] on how long
-/// the updates that carried a settle took to cross
-/// ([`TilesEncoder::delivered`]).
-const SETTLE_BYTES: usize = 256 * 1024;
 /// A held list's stills: the bytes of them an update carries at once where
 /// nothing moved, a change past it going as video
 /// ([`TilesEncoder::held_stills`]). The least of the three measured
@@ -471,15 +415,6 @@ const HELD_BYTES: usize = 128 * 1024;
 /// an update carries, which decide how a picture starts where this decides
 /// how fast one settles (measured in `docs/tiles-performance.md`).
 const SETTLE_MOST: usize = 128 * 1024;
-/// The fewest bytes a tick may send before it stops, and what it starts at:
-/// 13 ms of a 5 Mbit/s link.
-const SETTLE_BYTES_LEAST: usize = 8 * 1024;
-/// An update that crossed within this had the link to itself: the next tick
-/// may send twice as much. The walk's own word for a link that is clear.
-const SETTLE_QUICK: Duration = Duration::from_millis(30);
-/// An update that took this long or more to cross queued on the link: the
-/// next tick sends half as much.
-const SETTLE_LATE: Duration = Duration::from_millis(60);
 /// How far back the updates go whose bytes are what the link has been
 /// carrying, which a held list's settle keeps to ([`TilesEncoder::pace`]).
 const PACE_WINDOW: Duration = Duration::from_millis(1000);
@@ -1027,12 +962,7 @@ const MAX_SCAN_STEP: u16 = 4;
 const HASH_BASE: u64 = 0x0000_0100_0000_01b3;
 
 /// A rectangle the client draws from what it holds: `dst` from the same size
-/// at `src`, and whether it is owed what settles it: where its source is. On
-/// a walked list a copy from a settled source is settled too, as a cached
-/// tile stored at the full stage is: what it draws is the full stage's
-/// pixels, though the client holds no progressive coefficients of them where
-/// they now are, so the next change to one of its tiles is a first pass that
-/// is no difference.
+/// at `src`, and whether it is owed what settles it: where its source is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CopyRect {
     dst: Area,
@@ -1087,12 +1017,11 @@ fn run_hash(pixels: &[u8], stride: usize, x: u16, y: u16) -> u64 {
 
 // ── What the client keeps ────────────────────────────────────────────────────
 
-/// One slot of the client's cache of tiles, as the encoder records it.
+/// One slot of the client's cache of tiles, as the encoder records it:
+/// every tile is stored lossless, so one drawn from it is owed nothing.
 #[derive(Clone, Copy)]
 struct Kept {
     hash: u64,
-    /// Stored lossless, or at the full stage: a tile drawn from it is owed nothing.
-    settled: bool,
     /// When it was last stored or drawn from; the least recent is evicted first.
     used: u64,
 }
@@ -1119,18 +1048,9 @@ impl Cache {
         self.by_use.clear();
     }
 
-    /// No slot is settled: what each keeps is owed a picture finer than it
-    /// was stored as, and is stored again once settled.
-    fn unsettle(&mut self) {
-        for kept in self.slots.values_mut() {
-            kept.settled = false;
-        }
-    }
-
-    /// The slot that keeps the tile hashed `hash`, and whether it is settled.
-    fn find(&self, hash: u64) -> Option<(u16, bool)> {
-        let slot = *self.by_hash.get(&hash)?;
-        Some((slot, self.slots[&slot].settled))
+    /// The slot that keeps the tile hashed `hash`.
+    fn find(&self, hash: u64) -> Option<u16> {
+        self.by_hash.get(&hash).copied()
     }
 
     /// `slot` was drawn from: it is the most recently used.
@@ -1143,10 +1063,10 @@ impl Cache {
         }
     }
 
-    /// Keep the tile hashed `hash`, `settled` or not, in a slot: the one it is
-    /// in already, else the first never filled, else the least recently used,
-    /// whose tile is forgotten. The slot, which the client is told to store it in.
-    fn store(&mut self, hash: u64, settled: bool) -> u16 {
+    /// Keep the tile hashed `hash` in a slot: the one it is in already, else
+    /// the first never filled, else the least recently used, whose tile is
+    /// forgotten. The slot, which the client is told to store it in.
+    fn store(&mut self, hash: u64) -> u16 {
         self.stamp += 1;
         let slot = match self.by_hash.get(&hash) {
             Some(&slot) => slot,
@@ -1170,7 +1090,6 @@ impl Cache {
             slot,
             Kept {
                 hash,
-                settled,
                 used: self.stamp,
             },
         );
@@ -1382,8 +1301,7 @@ pub struct TilesEncoder {
     live: Vec<Live>,
     /// The tiles a live stream carries.
     covered: HashSet<(u16, u16)>,
-    /// Tile → when a stream last carried it, owed a WebP, or a progressive
-    /// pass below the full stage went out, owed its upgrade.
+    /// Tile → when a stream last carried it, owed a WebP.
     debts: HashMap<(u16, u16), Duration>,
     /// What the client keeps of the tiles it was shown.
     cache: Cache,
@@ -1415,11 +1333,6 @@ pub struct TilesEncoder {
     /// A read came since the last encode, which owes a round of the streams.
     read: bool,
     next_tick: Duration,
-    /// The bytes the next tick may send ([`SETTLE_BYTES_LEAST`] to
-    /// [`SETTLE_BYTES`]), and whether the update in flight carried a settle,
-    /// whose crossing moves it.
-    settle_bytes: usize,
-    settling: bool,
     /// The updates of the last [`PACE_WINDOW`]: when each went, and the bytes
     /// the reads brought it, the tick's left out.
     sent: VecDeque<(Duration, usize)>,
@@ -1433,13 +1346,8 @@ pub struct TilesEncoder {
     /// What the last piece a held list's settle coded cost a pixel that
     /// differs from the one to its left, in bytes.
     settle_rate: f64,
-    /// wlshare's dial: what the streams are coded at, and the finest the walk
-    /// asks for.
-    ceiling: u8,
-    /// The walk's dial, which a progressive first pass's stage follows.
-    quality: u8,
-    /// The walk has slowed the frames: no debt is paid until it has not.
-    coarse: bool,
+    /// wlshare's dial: what the streams are coded at.
+    dial: u8,
     /// The fewest moving tiles a region is laid out over, for the scale the
     /// output is drawn at ([`stream_cells`]).
     stream_cells: u32,
@@ -1447,16 +1355,10 @@ pub struct TilesEncoder {
     changed_at: Duration,
     /// The coder every stream is opened on.
     coder: Box<dyn VideoCoder>,
-    /// The cache's key of each whole tile [`Self::precode`] looked up, for
-    /// the still it goes in to take rather than hash it again.
-    keys: HashMap<(u16, u16), (u64, bool)>,
-    /// The picture the client's list asks for.
+    /// The picture the client's list asks for: on a held one every still is
+    /// a WebP, and on a lossless one every still tile a planar bitmap and
+    /// every moving one a median predictor's residuals.
     picture: TilesPicture,
-    /// The progressive encoder, where the list walks and every tile is a
-    /// progressive tile; where it holds every still is a WebP, and where it
-    /// is lossless every still tile a planar bitmap and every moving one a
-    /// median predictor's residuals.
-    progressive: Option<progressive::Encoder>,
     /// A lossless list's still stream, from its first STILL; none where it
     /// starts over, with the picture or the client's cache.
     still_stream: Option<planar::StillStream>,
@@ -1466,8 +1368,7 @@ pub struct TilesEncoder {
 
 impl TilesEncoder {
     /// An encoder for a `width`×`height` desktop whose streams are `coder`'s,
-    /// of the picture the client's list asks for: whether the dial walks, from
-    /// wlshare's own as its ceiling. The client holds nothing
+    /// of the picture the client's list asks for. The client holds nothing
     /// of it yet.
     pub fn new(
         width: u16,
@@ -1503,22 +1404,15 @@ impl TilesEncoder {
             ended: Vec::new(),
             read: false,
             next_tick: Duration::ZERO,
-            settle_bytes: SETTLE_BYTES_LEAST,
-            settling: false,
             sent: VecDeque::new(),
             pace: 0,
             easing_from: None,
             settle_rate: SETTLE_RATE_GUESS,
-            ceiling: crate::rfb::QUALITY,
-            quality: crate::rfb::QUALITY,
-            coarse: false,
+            dial: crate::rfb::QUALITY,
             stream_cells: MIN_STREAM_CELLS,
             changed_at: Duration::ZERO,
             coder,
-            keys: HashMap::new(),
             picture,
-            progressive: (picture == TilesPicture::Progressive)
-                .then(|| progressive::Encoder::new(width, progressive::Tables::protocol())),
             still_stream: None,
             debug: false,
         };
@@ -1529,26 +1423,6 @@ impl TilesEncoder {
     /// The desktop size this encoder codes.
     pub fn size(&self) -> (u16, u16) {
         self.size
-    }
-
-    /// The walk's dial, which `examples/motion-bench.rs` reads.
-    #[allow(dead_code)]
-    pub fn quality(&self) -> u8 {
-        self.quality
-    }
-
-    /// Where the walk stands: `quality` is the dial the progressive first
-    /// passes' stage follows from here ([`Self::first_stage`]); `coarse` says
-    /// the walk has slowed the frames, which holds the upgrades owed until
-    /// it has not. A held list's pace is its ceiling, never coarse.
-    pub fn set_pace(&mut self, quality: u8, coarse: bool) {
-        // A walk that steps down found the link short of what it was: what a
-        // settle was found to take before says nothing of it now.
-        if quality < self.quality || (coarse && !self.coarse) {
-            self.settle_bytes = SETTLE_BYTES_LEAST;
-        }
-        self.coarse = coarse;
-        self.quality = quality;
     }
 
     /// The scale the output is drawn at, 1 until it is said: the fewest
@@ -1572,19 +1446,12 @@ impl TilesEncoder {
         self.debug = debug;
     }
 
-    /// A new picture, a walk the list did not name before: what the client
+    /// A new picture, one the list did not name before: what the client
     /// holds was coded against the old one, and nothing of it is owed what the
     /// new one would owe, so the picture starts over as [`Self::forget`]
-    /// starts it, every live stream's END owed first. The cache is kept, but a held or a
-    /// lossless list is owed lossless pixels, which no tile a walked list stored is.
+    /// starts it, every live stream's END owed first. The cache is kept:
+    /// every tile in it is lossless.
     pub fn set_picture(&mut self, picture: TilesPicture) {
-        if self.picture == TilesPicture::Progressive && picture != TilesPicture::Progressive {
-            self.cache.unsettle();
-        }
-        if (picture == TilesPicture::Progressive) != self.progressive.is_some() {
-            self.progressive = (picture == TilesPicture::Progressive)
-                .then(|| progressive::Encoder::new(self.size.0, progressive::Tables::protocol()));
-        }
         self.picture = picture;
         self.forget();
     }
@@ -1617,9 +1484,6 @@ impl TilesEncoder {
         self.unknown = tiles_of(Area::whole(self.size))
             .map(|(cell, _)| cell)
             .collect();
-        if let Some(enc) = &mut self.progressive {
-            enc.forget();
-        }
     }
 
     /// The client's cache holds nothing it can count on: no slot is drawn
@@ -1635,147 +1499,6 @@ impl TilesEncoder {
     /// it, draws from what `old`, the size before's, stored.
     pub fn keep_cache(&mut self, mut old: TilesEncoder) {
         self.cache = std::mem::take(&mut old.cache);
-    }
-
-    /// The stage a progressive first pass is coded at: 75 while the walk is
-    /// at the ceiling and not coarse, 50 while its dial is at
-    /// [`PROGRESSIVE_COARSE_BELOW`] or above, else the coarser stage.
-    fn first_stage(&self) -> usize {
-        if !self.coarse && self.quality >= self.ceiling {
-            2
-        } else if self.quality >= PROGRESSIVE_COARSE_BELOW {
-            1
-        } else {
-            0
-        }
-    }
-
-    /// Code the first passes of the progressive tiles of `stills` ahead, on
-    /// rayon's threads where there are two or more, each tile the client's
-    /// cache does not hold now; [`Self::progressive_tile`] takes each as it comes
-    /// to it, in order, where nothing has touched the tile since.
-    fn precode(&mut self, stills: &[Area]) {
-        if self.progressive.is_none() || rayon::current_num_threads() < 2 {
-            return;
-        }
-        let mut seen = HashSet::new();
-        let (mirror, stride, size, cache, keys) = (
-            &self.mirror,
-            self.stride,
-            self.size,
-            &self.cache,
-            &mut self.keys,
-        );
-        let cell_area = |cell: (u16, u16)| {
-            CellBox::of(cell)
-                .to_area(size)
-                .expect("a tile of the desktop")
-        };
-        let jobs: Vec<progressive::Job> = stills
-            .iter()
-            .flat_map(|&area| tiles_of(area))
-            .filter(|&(cell, part)| {
-                let whole = part.w() == TILE && part.h() == TILE && part == cell_area(cell);
-                seen.insert(cell)
-                    && !(whole
-                        && cache
-                            .find(
-                                keys.entry(cell)
-                                    .or_insert_with(|| tile_key(mirror, stride, part))
-                                    .0,
-                            )
-                            .is_some())
-            })
-            .map(|(cell, _)| {
-                let area = cell_area(cell);
-                progressive::Job {
-                    cell,
-                    at: usize::from(area.top) * stride + usize::from(area.left) * 4,
-                    w: usize::from(area.w()),
-                    h: usize::from(area.h()),
-                }
-            })
-            .collect();
-        // A few tiles are coded as they are sent, on this thread: waking the
-        // pool for them costs more than it saves.
-        if jobs.len() < PRECODE_LEAST {
-            return;
-        }
-        let stage = self.first_stage();
-        self.progressive.as_mut().expect("progressive").precode(
-            &jobs,
-            &self.mirror,
-            self.stride,
-            stage,
-            PROGRESSIVE_SLACK,
-        );
-    }
-
-    /// Send tile `cell` as a progressive tile: a first pass at
-    /// [`Self::first_stage`] — 75 while the walk is at the ceiling and not
-    /// coarse, as the host's passes are at 75 while its link has room — or
-    /// whole where that costs little more; or, settling, the upgrade
-    /// to the stage after the one it stands at, a whole first pass where the
-    /// client holds no coefficients of it. Owed the next stage until full.
-    fn progressive_tile(
-        &mut self,
-        cell: (u16, u16),
-        pass: ProgressivePass,
-        now: Duration,
-        out: &mut Out,
-    ) -> Result<bool, TilesError> {
-        let area = self.cell_area(cell);
-        let at = usize::from(area.top) * self.stride + usize::from(area.left) * 4;
-        let stage = self.first_stage();
-        let enc = self.progressive.as_mut().expect("progressive");
-        let full = enc.tables.stages.len() - 1;
-        let (w, h) = (usize::from(area.w()), usize::from(area.h()));
-        let block = match (pass, enc.stage_of(cell)) {
-            (ProgressivePass::Upgrade, Some(stage)) => enc.upgrade(cell, (stage + 1).min(full)),
-            (ProgressivePass::Upgrade, None) => Some(
-                enc.first(cell, &self.mirror[at..], self.stride, w, h, full)
-                    .block,
-            ),
-            (ProgressivePass::First, _) => Some(
-                enc.first_or_full(
-                    cell,
-                    &self.mirror[at..],
-                    self.stride,
-                    w,
-                    h,
-                    stage,
-                    PROGRESSIVE_SLACK,
-                )
-                .block,
-            ),
-        };
-        let settled = enc.stage_of(cell) == Some(full);
-        if let Some(block) = block {
-            let from = out.out.len();
-            let header = TileHeader::Progressive { len: 0 };
-            let header_at = out.header(area, header);
-            out.out.extend_from_slice(&block);
-            out.length(from, header_at, header)?;
-        }
-        // An upgrade is no change: the tile stays owed from when it last
-        // changed, so its next stage is ready at once.
-        if settled {
-            self.debts.remove(&cell);
-        } else if pass == ProgressivePass::First {
-            self.debts.insert(cell, now);
-        } else {
-            self.debts.entry(cell).or_insert(now);
-        }
-        Ok(settled)
-    }
-
-    /// What the client shows of tile `cell` from the progressive passes it
-    /// was sent, 64×64 `B, G, R, X`, or `None` where it holds none: the
-    /// encoder's model of the decoder, which zDesk's shows byte for byte;
-    /// `examples/tiles-walk-sim.rs` reads it.
-    #[allow(dead_code)]
-    pub fn progressive_shown(&mut self, cell: (u16, u16)) -> Option<Vec<u8>> {
-        self.progressive.as_mut()?.shown(cell)
     }
 
     /// The picture as it is now — [`Self::size`] of `B, G, R, X` pixels whose
@@ -1847,9 +1570,6 @@ impl TilesEncoder {
         // is paid where the copy draws it whole from a source owed nothing.
         for copy in &copies {
             for (cell, _) in tiles_of(copy.dst) {
-                if let Some(enc) = &mut self.progressive {
-                    enc.forget_tile(cell);
-                }
                 if copy.owed {
                     self.debts.insert(cell, now);
                 } else if copy.dst.contains(self.cell_area(cell)) {
@@ -2490,9 +2210,6 @@ impl TilesEncoder {
     /// Tens of milliseconds for a desktop that changed all over. An error
     /// takes back the rectangle it was in, and leaves the ones before it.
     pub fn encode(&mut self, now: Duration, out: &mut Vec<u8>) -> Result<Update, TilesError> {
-        // Keys of the picture an encode that failed was coding, before
-        // anything here can fail.
-        self.keys.clear();
         let from = out.len();
         let mut out = Out {
             out,
@@ -2526,7 +2243,7 @@ impl TilesEncoder {
             self.expire_unstarted(now);
             owed_round = self.held_stills(stills, fresh, &carried, moved, now, &mut out)?;
         } else {
-            self.stills(stills, now, &mut out)?;
+            self.lossless_stills(stills, now, &mut out)?;
         }
         if std::mem::take(&mut self.read) || owed_round {
             self.round(now, &mut out)?;
@@ -2537,23 +2254,11 @@ impl TilesEncoder {
         // video then playing is the pace its settle will keep to.
         self.observe_pace(now, out.out.len() - from);
         if now >= self.next_tick {
-            let more = self.tick(now, &mut out)?;
-            self.next_tick = if self.picture == TilesPicture::Held {
-                // A held list's settle keeps to its pace: never a tick on the
-                // heels of the last, however much is owed.
-                now + self.tick_interval()
-            } else if more && self.quiet(now) {
-                // On a quiet desktop a tick its budget cut short is owed again at
-                // the next update's turn, which waits for this one's fence: the
-                // settle goes as fast as the link takes it. While it moves, a
-                // tick alone between its updates would hold back the next, and
-                // start the walk's verdicts over.
-                now
-            } else {
-                now + CLEANUP_TICK
-            };
+            self.tick(now, &mut out)?;
+            // The settle keeps to its pace: never a tick on the heels of the
+            // last, however much is owed.
+            self.next_tick = now + self.tick_interval();
         }
-        self.settling = out.count > brought;
         let after_tick = out.out.len();
         // What the streams that ended here had not carried, after their ENDs;
         // a region it is more than an update's stills for started at once.
@@ -2566,11 +2271,7 @@ impl TilesEncoder {
             }
             self.recover(now, &mut out)?;
         } else {
-            self.stills(stills, now, &mut out)?;
-        }
-        if let Some(enc) = &mut self.progressive {
-            enc.drop_ready();
-            self.keys.clear();
+            self.lossless_stills(stills, now, &mut out)?;
         }
         // And what the streams that ended here brought; a settle's own bytes
         // are none of the pace, or it would raise the rate it keeps to.
@@ -2605,26 +2306,6 @@ impl TilesEncoder {
         })
     }
 
-    /// How long the last update queued on its way: its fence's round trip
-    /// less the link's own, the least of the last minute's as the walk keeps
-    /// it ([`crate::walk::QualityWalk::floor`]), or where the client has no
-    /// fence how long its write blocked. One that
-    /// carried a settle and crossed within [`SETTLE_QUICK`] lets the next
-    /// tick send twice the bytes, up to [`SETTLE_BYTES`]; one that took
-    /// [`SETTLE_LATE`] or more, half, down to [`SETTLE_BYTES_LEAST`]. So a
-    /// desktop that stops settles as fast as the link carries it, whatever
-    /// the walk's dial, and a settle never queues on a link with no room.
-    pub fn delivered(&mut self, took: Duration) {
-        if !std::mem::take(&mut self.settling) {
-            return;
-        }
-        if took <= SETTLE_QUICK {
-            self.settle_bytes = (self.settle_bytes * 2).min(SETTLE_BYTES);
-        } else if took >= SETTLE_LATE {
-            self.settle_bytes = (self.settle_bytes / 2).max(SETTLE_BYTES_LEAST);
-        }
-    }
-
     /// No tile has changed for [`CLEANUP_IDLE`].
     fn quiet(&self, now: Duration) -> bool {
         now.saturating_sub(self.changed_at) >= CLEANUP_IDLE
@@ -2655,9 +2336,8 @@ impl TilesEncoder {
     }
 
     /// Send `area` of the picture, a run of tiles along one row, as a still:
-    /// on a held list a WebP, lossless; on a walked one each tile a progressive
-    /// tile ([`Self::progressive_still`]). A whole tile of it the client's
-    /// cache keeps lossless goes as a draw of its slot instead, and the run is
+    /// a WebP, lossless. A whole tile of it the client's
+    /// cache keeps goes as a draw of its slot instead, and the run is
     /// coded around it ([`Self::coded`]). A WebP pays the debt of every tile it
     /// covers whole, and so does a draw.
     fn still(
@@ -2671,9 +2351,6 @@ impl TilesEncoder {
             self.picture != TilesPicture::Lossless,
             "a lossless list's stills are packed together"
         );
-        if self.progressive.is_some() {
-            return self.progressive_still(area, now, out);
-        }
         let tiles: Vec<StillTile> = tiles_of(area)
             .map(|(cell, part)| {
                 let whole = part.w() == TILE && part.h() == TILE && part == self.cell_area(cell);
@@ -2690,11 +2367,7 @@ impl TilesEncoder {
         // client would have written it over before the draw.
         let hits: Vec<Option<u16>> = tiles
             .iter()
-            .map(|(_, _, key)| {
-                key.and_then(|(hash, _)| self.cache.find(hash))
-                    .filter(|(_, kept)| *kept)
-                    .map(|(slot, _)| slot)
-            })
+            .map(|(_, _, key)| key.and_then(|(hash, _)| self.cache.find(hash)))
             .collect();
         for slot in hits.iter().flatten() {
             self.cache.touch(*slot);
@@ -2711,28 +2384,20 @@ impl TilesEncoder {
         self.coded(&tiles[run..], change.then_some(now), out)
     }
 
-    /// Send `stills`, each a run of tiles along one row: on a lossless list
-    /// packed together ([`Self::lossless_stills`]), on any other one at a
-    /// time ([`Self::still`]), a walked list's first passes coded ahead.
-    fn stills(
+    /// A lossless list's `stills` ([`Self::lossless_runs`]); where they fail,
+    /// the still stream starts over: its bytes are the stream's, and what a
+    /// client was sent of it is not.
+    fn lossless_stills(
         &mut self,
         stills: Vec<Area>,
         now: Duration,
         out: &mut Out,
     ) -> Result<(), TilesError> {
-        if self.picture == TilesPicture::Lossless {
-            let sent = self.lossless_stills(stills, now, out);
-            if sent.is_err() {
-                // Its bytes are the stream's, and what a client was sent of it is not.
-                self.still_stream = None;
-            }
-            return sent;
+        let sent = self.lossless_runs(stills, now, out);
+        if sent.is_err() {
+            self.still_stream = None;
         }
-        self.precode(&stills);
-        for area in stills {
-            self.still(area, now, true, out)?;
-        }
-        Ok(())
+        sent
     }
 
     /// A lossless list's `stills`, as a held list's would go but every run a
@@ -2746,7 +2411,7 @@ impl TilesEncoder {
     /// every run coded on rayon's threads where there are two or more and
     /// two runs to code, the moving ones framed; and written in order, the
     /// still ones through the stream. Nothing is owed: every pixel goes exact.
-    fn lossless_stills(
+    fn lossless_runs(
         &mut self,
         stills: Vec<Area>,
         now: Duration,
@@ -2780,11 +2445,7 @@ impl TilesEncoder {
             // stored, as a held list's are.
             let hits: Vec<Option<u16>> = tiles
                 .iter()
-                .map(|(_, _, key)| {
-                    key.and_then(|(hash, _)| self.cache.find(hash))
-                        .filter(|(_, kept)| *kept)
-                        .map(|(slot, _)| slot)
-                })
+                .map(|(_, _, key)| key.and_then(|(hash, _)| self.cache.find(hash)))
                 .collect();
             for slot in hits.iter().flatten() {
                 self.cache.touch(*slot);
@@ -2795,7 +2456,7 @@ impl TilesEncoder {
                 for run in tiles.chunk_by(|a, b| moving(a.0) == moving(b.0)) {
                     let (first, last) = (run[0], run[run.len() - 1]);
                     let stores = run.iter().filter_map(|(_, part, key)| match key {
-                        Some((hash, false)) => Some((*part, cache.store(*hash, true))),
+                        Some((hash, false)) => Some((*part, cache.store(*hash))),
                         _ => None,
                     });
                     plan.push(Piece::Run {
@@ -2889,53 +2550,6 @@ impl TilesEncoder {
         Ok(())
     }
 
-    /// The progressive still of a run: each tile a first pass, a whole tile
-    /// the client's cache keeps a draw of its slot, which leaves the client
-    /// holding its pixels and no coefficients.
-    fn progressive_still(
-        &mut self,
-        area: Area,
-        now: Duration,
-        out: &mut Out,
-    ) -> Result<(), TilesError> {
-        let tiles: Vec<StillTile> = tiles_of(area)
-            .map(|(cell, part)| {
-                let whole = part.w() == TILE && part.h() == TILE && part == self.cell_area(cell);
-                (
-                    cell,
-                    part,
-                    whole.then(|| {
-                        self.keys
-                            .remove(&cell)
-                            .unwrap_or_else(|| tile_key(&self.mirror, self.stride, part))
-                    }),
-                )
-            })
-            .collect();
-        for (cell, part, key) in tiles {
-            if let Some((slot, kept)) = key.and_then(|(hash, _)| self.cache.find(hash)) {
-                self.cache.touch(slot);
-                out.header(part, TileHeader::Cached { slot });
-                self.progressive
-                    .as_mut()
-                    .expect("progressive")
-                    .forget_tile(cell);
-                if kept {
-                    self.debts.remove(&cell);
-                } else {
-                    self.debts.insert(cell, now);
-                }
-                continue;
-            }
-            let settled = self.progressive_tile(cell, ProgressivePass::First, now, out)?;
-            if let Some((hash, false)) = key {
-                let slot = self.cache.store(hash, settled);
-                out.header(part, TileHeader::Store { slot });
-            }
-        }
-        Ok(())
-    }
-
     /// Code `tiles`, a run of parts of tiles along one row with each whole
     /// tile's key, as one WebP, or as many as its width takes ([`WEBP_TILES`]),
     /// and store every whole tile of each that is not one colour in the
@@ -2983,7 +2597,7 @@ impl TilesEncoder {
                 self.debts.remove(cell);
             }
             if let Some((hash, false)) = key {
-                let slot = self.cache.store(*hash, true);
+                let slot = self.cache.store(*hash);
                 out.header(*part, TileHeader::Store { slot });
             }
         }
@@ -3028,7 +2642,7 @@ impl TilesEncoder {
                     headed = true;
                     let header_at = out.header(live.area, header);
                     Ok((
-                        live.stream.encode(!live.started, self.ceiling, out.out)?,
+                        live.stream.encode(!live.started, self.dial, out.out)?,
                         header_at,
                     ))
                 });
@@ -3463,7 +3077,6 @@ impl TilesEncoder {
         now: Duration,
         out: &mut Out,
     ) -> Result<bool, TilesError> {
-        self.precode(&stills);
         let from = out.out.len();
         let mut rest: Vec<Area> = Vec::new();
         for area in &stills {
@@ -3630,7 +3243,7 @@ impl TilesEncoder {
             && self
                 .cache
                 .find(tile_key(&self.mirror, self.stride, part).0)
-                .is_some_and(|(_, kept)| kept)
+                .is_some()
         {
             return None;
         }
@@ -3650,22 +3263,13 @@ impl TilesEncoder {
     }
 
     /// The streams whose motion stopped ended, and the tiles still for
-    /// [`CLEANUP_IDLE`] settled — a WebP, or a progressive tile's next
-    /// upgrade — as runs along a row, the oldest
-    /// runs first until the tick's bytes are sent: on a held list its eased
-    /// pace's share ([`Self::paced_budget`]), each run cut to what is left of
-    /// it by what its tiles are taken to cost ([`Self::settle_activity`]), so
-    /// no tick is past its bytes by more than a piece that cost more than it
-    /// was taken to; on a walked one [`SETTLE_BYTES`] while
-    /// the walk stands at
-    /// the ceiling, below it [`SETTLE_BYTES_LEAST`] while the desktop moves,
-    /// and once it is quiet the bytes the link was found to take
-    /// ([`Self::delivered`]); of the [`SETTLE_TILES`]
-    /// longest owed — none while the walk is
-    /// coarse, since the link is behind on what it has, until the desktop has
-    /// been still for [`COARSE_QUIET`]. Whether it stopped short of a tile
-    /// that was ready.
-    fn tick(&mut self, now: Duration, out: &mut Out) -> Result<bool, TilesError> {
+    /// [`CLEANUP_IDLE`] settled, each a WebP, as runs along a row, the oldest
+    /// runs first until the tick's bytes are sent: its eased pace's share
+    /// ([`Self::paced_budget`]), each run cut to what is left of it by what
+    /// its tiles are taken to cost ([`Self::settle_activity`]), so no tick is
+    /// past its bytes by more than a piece that cost more than it was taken
+    /// to; of the [`SETTLE_TILES`] longest owed.
+    fn tick(&mut self, now: Duration, out: &mut Out) -> Result<(), TilesError> {
         let mut unsent = Vec::new();
         // A stream that has not started within its second, whatever moves
         // in it and however often the layouts keep it, of which the client
@@ -3683,9 +3287,6 @@ impl TilesEncoder {
         // owed since it was laid out, which the settle would pay in part
         // and the recovery then send again whole.
         self.recover(now, out)?;
-        if self.coarse && now.saturating_sub(self.changed_at) < COARSE_QUIET {
-            return Ok(false);
-        }
 
         let mut ready: Vec<((u16, u16), Duration)> = self
             .debts
@@ -3695,140 +3296,92 @@ impl TilesEncoder {
             })
             .map(|(cell, at)| (*cell, *at))
             .collect();
-        // The coarsest progressive tiles first, so the picture is refined
-        // all over a stage at a time, as the host's is; then the longest owed.
-        let stage = |cell: (u16, u16)| {
-            self.progressive
-                .as_ref()
-                .and_then(|enc| enc.stage_of(cell))
-                .unwrap_or(0)
-        };
-        ready.sort_unstable_by_key(|&(cell, at)| (stage(cell), at, cell.1, cell.0));
-        let mut more = ready.len() > SETTLE_TILES;
+        // The longest owed first.
+        ready.sort_unstable_by_key(|&(cell, at)| (at, cell.1, cell.0));
         ready.truncate(SETTLE_TILES);
         ready.sort_unstable_by_key(|((col, row), _)| (*row, *col));
-        // Each run with the coarsest stage of its tiles and the time its
-        // oldest was owed from, and sent coarsest, then oldest, first.
-        let mut runs: Vec<(CellBox, (usize, Duration))> = Vec::new();
+        // Each run with the time its oldest was owed from, and sent oldest
+        // first.
+        let mut runs: Vec<(CellBox, Duration)> = Vec::new();
         for ((col, row), at) in ready {
-            let first = (stage((col, row)), at);
             match runs.last_mut() {
                 Some((run, oldest)) if run.r0 == row && run.c1.checked_add(1) == Some(col) => {
                     run.c1 = col;
-                    *oldest = (*oldest).min(first);
+                    *oldest = (*oldest).min(at);
                 }
-                _ => runs.push((CellBox::of((col, row)), first)),
+                _ => runs.push((CellBox::of((col, row)), at)),
             }
         }
         runs.sort_by_key(|(run, oldest)| (*oldest, run.r0, run.c0));
-        // At the ceiling the walk found the link with room: the most. Below
-        // it the link is short of bytes, for the motion itself while the
-        // desktop moves: the least; once it is quiet, what the link was found
-        // to take.
-        let budget = if self.picture == TilesPicture::Held {
-            if runs.is_empty() {
-                // Nothing to pay: the next settle eases in from its start.
-                self.easing_from = None;
-                self.settle_rate = SETTLE_RATE_GUESS;
-                return Ok(more);
-            }
-            self.paced_budget(now)
-        } else if self.quality >= self.ceiling {
-            SETTLE_BYTES
-        } else if self.quiet(now) {
-            self.settle_bytes
-        } else {
-            SETTLE_BYTES_LEAST
-        };
+        if runs.is_empty() {
+            // Nothing to pay: the next settle eases in from its start.
+            self.easing_from = None;
+            self.settle_rate = SETTLE_RATE_GUESS;
+            return Ok(());
+        }
+        let budget = self.paced_budget(now);
         let from = out.out.len();
         'runs: for (run, _) in runs {
             if out.out.len() - from >= budget {
-                more = true;
                 break;
             }
             if let Some(area) = run.to_area(self.size) {
-                if self.progressive.is_some() {
-                    // A whole tile not one colour that settles is stored
-                    // settled, as a WebP is. The bytes are counted a tile at
-                    // a time, a row of them being up to 60 of a 4K desktop.
-                    for (cell, part) in tiles_of(area) {
-                        if out.out.len() - from >= budget {
-                            more = true;
-                            break 'runs;
-                        }
-                        let settled =
-                            self.progressive_tile(cell, ProgressivePass::Upgrade, now, out)?;
-                        more |= !settled;
-                        if settled
-                            && part == self.cell_area(cell)
-                            && part.w() == TILE
-                            && part.h() == TILE
-                            && let (hash, false) = tile_key(&self.mirror, self.stride, part)
-                        {
-                            let slot = self.cache.store(hash, true);
-                            out.header(part, TileHeader::Store { slot });
-                        }
+                // The run cut to what is left of the budget, each tile
+                // taken to cost what its pixels' changes along their
+                // rows did of the piece before, and one the cache keeps
+                // as its piece is sized its draw (a piece before may have
+                // put it out): a row of a photograph is more than a tick's
+                // bytes, and sent whole would be the burst the pace is
+                // there to keep off the link.
+                let parts: Vec<((u16, u16), Area)> = tiles_of(area).collect();
+                let mut at = 0;
+                while at < parts.len() {
+                    let left = budget.saturating_sub(out.out.len() - from);
+                    if left == 0 {
+                        break 'runs;
                     }
-                } else {
-                    // The run cut to what is left of the budget, each tile
-                    // taken to cost what its pixels' changes along their
-                    // rows did of the piece before, and one the cache keeps
-                    // its draw: a row of a photograph is more than a tick's
-                    // bytes, and sent whole would be the burst the pace is
-                    // there to keep off the link.
-                    let parts: Vec<(Area, Option<usize>)> = tiles_of(area)
-                        .map(|(cell, part)| (part, self.settle_activity(cell, part)))
-                        .collect();
-                    let mut at = 0;
-                    while at < parts.len() {
-                        let left = budget.saturating_sub(out.out.len() - from);
-                        if left == 0 {
-                            more = true;
-                            break 'runs;
-                        }
-                        // Half of what is left at most, so a piece that costs
-                        // more than it was taken to overshoots by little; its
-                        // first tile whatever it costs.
-                        let (mut end, mut cost, mut activity) = (at, 0.0, 0);
-                        while let Some((_, tile)) = parts.get(end) {
-                            let more = match tile {
-                                Some(activity) => {
-                                    SETTLE_TILE_LEAST + *activity as f64 * self.settle_rate
-                                }
-                                None => SETTLE_TILE_LEAST,
-                            };
-                            if end > at && cost + more > left as f64 / 2.0 {
-                                break;
+                    // Half of what is left at most, so a piece that costs
+                    // more than it was taken to overshoots by little; its
+                    // first tile whatever it costs.
+                    let (mut end, mut cost, mut activity) = (at, 0.0, 0);
+                    while let Some(&(cell, part)) = parts.get(end) {
+                        let tile = self.settle_activity(cell, part);
+                        let more = match tile {
+                            Some(activity) => {
+                                SETTLE_TILE_LEAST + activity as f64 * self.settle_rate
                             }
-                            cost += more;
-                            activity += tile.unwrap_or(0);
-                            end += 1;
-                        }
-                        let piece = Area {
-                            left: parts[at].0.left,
-                            right: parts[end - 1].0.right,
-                            ..area
+                            None => SETTLE_TILE_LEAST,
                         };
-                        let before = out.out.len();
-                        self.still(piece, now, false, out)?;
-                        // A piece with little in it says little of the next.
-                        if activity >= usize::from(TILE) {
-                            let rate = (out.out.len() - before) as f64 / activity as f64;
-                            self.settle_rate = rate.max(self.settle_rate / 2.0);
+                        if end > at && cost + more > left as f64 / 2.0 {
+                            break;
                         }
-                        at = end;
+                        cost += more;
+                        activity += tile.unwrap_or(0);
+                        end += 1;
                     }
+                    let piece = Area {
+                        left: parts[at].1.left,
+                        right: parts[end - 1].1.right,
+                        ..area
+                    };
+                    let before = out.out.len();
+                    self.still(piece, now, false, out)?;
+                    // A piece with little in it says little of the next.
+                    if activity >= usize::from(TILE) {
+                        let rate = (out.out.len() - before) as f64 / activity as f64;
+                        self.settle_rate = rate.max(self.settle_rate / 2.0);
+                    }
+                    at = end;
                 }
             }
         }
-        Ok(more)
+        Ok(())
     }
 }
 
 /// The encoder read back as a client would: every rectangle parsed by the
 /// client's parser, each WebP by `image-webp`'s decoder ([`super::webp::decoder`]), plain Rust
-/// that shares nothing with the libwebp it was coded by, each progressive tile by the tests' own RemoteFX Progressive
-/// decoder ([`super::progressive::decoder`]), and each region by reading back the
+/// that shares nothing with the libwebp it was coded by, and each region by reading back the
 /// frames of a coder standing in for the daemon's H.264 one, whose own tests
 /// decode it with libavcodec.
 #[cfg(test)]
@@ -3850,9 +3403,6 @@ mod tests {
         marked: usize,
         /// The cache of tiles, each slot a tile's `B, G, R, X` rows.
         slots: HashMap<u16, Vec<u8>>,
-        /// The progressive tiles' decoder, the tests' own.
-        decoder: super::progressive::decoder::Decoder,
-        progressives: usize,
         medians: usize,
         /// The still stream as the page reads it.
         stills: super::planar::decoder::StillReader,
@@ -3878,8 +3428,6 @@ mod tests {
                 marks: HashMap::new(),
                 marked: 0,
                 slots: HashMap::new(),
-                decoder: Default::default(),
-                progressives: 0,
                 medians: 0,
                 stills: Default::default(),
                 still_count: 0,
@@ -4068,29 +3616,6 @@ mod tests {
                             .expect("the still stream's bitmap of the rectangle");
                         self.paste((x, y, w, h), &rgb);
                     }
-                    TileBody::Progressive(block) => {
-                        self.progressives += 1;
-                        let cell =
-                            wlshare_proto::progressive::tile_of(&block).expect("a tile block");
-                        assert!(
-                            x == cell.0 * TILE && y == cell.1 * TILE && w <= TILE && h <= TILE,
-                            "the block's tile is the rectangle's: {cell:?} at {w}x{h}+{x}+{y}"
-                        );
-                        let shown = self.decoder.decode(&wlshare_proto::progressive::stream(
-                            0,
-                            &[(x, y, w, h)],
-                            &[&block],
-                        ));
-                        let [(_, tile)] = &shown[..] else {
-                            panic!("one tile")
-                        };
-                        let line = usize::from(w) * 4;
-                        for row in 0..usize::from(h) {
-                            let at = ((usize::from(y) + row) * self.w + usize::from(x)) * 4;
-                            self.canvas[at..at + line]
-                                .copy_from_slice(&tile[row * usize::from(TILE) * 4..][..line]);
-                        }
-                    }
                 }
             }
         }
@@ -4120,35 +3645,15 @@ mod tests {
                 .count()
         }
 
-        /// How close the page is to `pixels`, the PSNR over B, G and R.
-        fn psnr(&self, pixels: &[u8]) -> f64 {
-            let se: f64 = self
-                .canvas
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(pixels.as_chunks::<4>().0)
-                .flat_map(|(a, b)| a[..3].iter().zip(&b[..3]))
-                .map(|(a, b)| f64::from(a.abs_diff(*b)).powi(2))
-                .sum();
-            if se == 0.0 {
-                f64::INFINITY
-            } else {
-                10.0 * (255.0f64.powi(2) * (self.canvas.len() / 4 * 3) as f64 / se).log10()
-            }
-        }
-
-        /// How far the page is from `pixels`: the sum over every sample of B,
-        /// G and R of how much it differs.
-        fn distance(&self, pixels: &[u8]) -> u64 {
-            self.canvas
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(pixels.as_chunks::<4>().0)
-                .flat_map(|(a, b)| a[..3].iter().zip(&b[..3]))
-                .map(|(a, b)| u64::from(a.abs_diff(*b)))
-                .sum()
+        /// How many pixels of `rect` the page holds unlike `pixels`.
+        fn off_in(&self, pixels: &[u8], rect: Rect) -> usize {
+            (usize::from(rect.y)..usize::from(rect.y + rect.height))
+                .flat_map(|y| {
+                    (usize::from(rect.x)..usize::from(rect.x + rect.width))
+                        .map(move |x| (y * self.w + x) * 4)
+                })
+                .filter(|&at| self.canvas[at..at + 3] != pixels[at..at + 3])
+                .count()
         }
     }
 
@@ -4203,18 +3708,13 @@ mod tests {
         TilesPicture::Held
     }
 
-    /// A list that lets the dial walk: every tile progressive.
-    fn progressive() -> TilesPicture {
-        TilesPicture::Progressive
-    }
-
     /// A list that asks for every tile lossless: planar where it is still,
     /// median residuals where it moves.
     fn lossless() -> TilesPicture {
         TilesPicture::Lossless
     }
 
-    /// A desktop a progressive tile settles close to: a soft gradient with
+    /// A desktop of a soft gradient with
     /// text over it.
     fn soft(w: u16, h: u16, seed: u32) -> Vec<u8> {
         let mut pixels: Vec<u8> = (0..usize::from(h))
@@ -4386,7 +3886,6 @@ mod tests {
         encoder.read(pixels, stride, changed, now).unwrap();
         let mut out = Vec::new();
         let update = encoder.encode(now, &mut out).unwrap();
-        encoder.delivered(Duration::ZERO);
         page.draw(update.rects, &out);
         update
     }
@@ -4399,7 +3898,6 @@ mod tests {
             now = now.max(at);
             out.clear();
             let update = encoder.encode(now, &mut out).unwrap();
-            encoder.delivered(Duration::ZERO);
             page.draw(update.rects, &out);
             assert!(now < ms(60_000), "never settled");
         }
@@ -4494,139 +3992,6 @@ mod tests {
         );
     }
 
-    /// A first pass below the full stage is owed its upgrades once still;
-    /// coarse, they wait until the desktop has been quiet.
-    #[test]
-    fn a_first_pass_is_owed_its_upgrades_which_wait_while_coarse() {
-        let (w, h) = (256u16, 128u16);
-        let mut pixels = noise(w, h, 12);
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        step(&mut encoder, &mut page, &pixels, None, ms(0));
-        let now = settle(&mut encoder, &mut page, ms(0));
-        assert!(!encoder.owed());
-
-        encoder.set_pace(30, false);
-        let busy = Rect {
-            x: 64,
-            y: 0,
-            width: 64,
-            height: 64,
-        };
-        paint(&mut pixels, w, busy, 13);
-        let sent = page.progressives;
-        let first = update(
-            &mut encoder,
-            &mut page,
-            &pixels,
-            Some(&[busy]),
-            now + ms(100),
-        );
-        assert_eq!(
-            (page.progressives - sent, first.keyframe),
-            (1, false),
-            "one tile that changed, no keyframe"
-        );
-        assert!(
-            encoder.owed() && encoder.tick_at().is_some(),
-            "a first pass below the full stage is owed"
-        );
-        let coarse = page.distance(&pixels);
-        let now = settle(&mut encoder, &mut page, now + ms(100));
-        assert!(
-            page.distance(&pixels) < coarse,
-            "finer once upgraded: {} from {coarse}",
-            page.distance(&pixels)
-        );
-        assert!(!encoder.owed());
-
-        // Coarse: the upgrades wait.
-        encoder.set_pace(20, true);
-        paint(&mut pixels, w, busy, 14);
-        let changed = now + ms(100);
-        step(&mut encoder, &mut page, &pixels, Some(&[busy]), changed);
-        let sent = page.progressives;
-        let mut out = Vec::new();
-        for at in [1000, 1750] {
-            assert_eq!(
-                encoder.encode(changed + ms(at), &mut out).unwrap().rects,
-                0,
-                "nothing is paid while coarse and lately changed"
-            );
-        }
-        assert!(encoder.owed(), "the debt stands");
-        // Quiet long enough, it is paid though the walk is still coarse: a
-        // still desktop tells the walk nothing that would lift it.
-        let paid_at = settle(&mut encoder, &mut page, changed + ms(1750));
-        assert!(paid_at >= changed + COARSE_QUIET, "paid at {paid_at:?}");
-        assert!(
-            page.progressives > sent,
-            "upgraded while coarse, once quiet"
-        );
-        assert!(!encoder.owed());
-    }
-
-    /// On a progressive list every rectangle is a progressive tile, a COPY,
-    /// a CACHED or a STORE: no WebP or stream, even where the desktop
-    /// moves. Each settles to the full stage, close to the desktop, and owes
-    /// nothing then.
-    #[test]
-    fn a_progressive_list_is_sent_progressive_tiles_alone() {
-        let (w, h) = (256u16, 128u16);
-        let mut pixels = soft(w, h, 0);
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        let first = update(&mut encoder, &mut page, &pixels, None, ms(0));
-        assert!(first.keyframe, "the first picture is one");
-        assert_eq!(
-            (page.progressives, page.webps),
-            (8, 0),
-            "every tile a progressive tile"
-        );
-        settle(&mut encoder, &mut page, ms(0));
-        assert!(!encoder.owed(), "settled at full");
-        assert!(
-            page.psnr(&pixels) > 40.0,
-            "settled close: {:.1} dB",
-            page.psnr(&pixels)
-        );
-
-        // Moving: no stream, every frame progressive tiles.
-        encoder.set_pace(40, false);
-        let busy = Rect {
-            x: 64,
-            y: 0,
-            width: 128,
-            height: 64,
-        };
-        for n in 0..12 {
-            paint(&mut pixels, w, busy, n);
-            step(
-                &mut encoder,
-                &mut page,
-                &pixels,
-                Some(&[busy]),
-                ms(100 + 50 * u64::from(n)),
-            );
-        }
-        assert_eq!(
-            (page.starts, page.webps),
-            (0, 0),
-            "no stream, no still but progressive"
-        );
-        assert!(encoder.owed(), "below the ceiling, owed the stages after");
-        encoder.set_pace(80, false);
-        pixels = soft(w, h, 3);
-        step(&mut encoder, &mut page, &pixels, None, ms(1000));
-        settle(&mut encoder, &mut page, ms(1000));
-        assert!(!encoder.owed());
-        assert!(
-            page.psnr(&pixels) > 40.0,
-            "settled close again: {:.1} dB",
-            page.psnr(&pixels)
-        );
-    }
-
     /// A lossless list is sent exact tiles alone, still or moving: what is
     /// still planar in the still stream, what moves a MEDIAN each, every
     /// update exact, no H.264 stream however long a region moves, and
@@ -4640,13 +4005,8 @@ mod tests {
         let first = update(&mut encoder, &mut page, &pixels, None, ms(0));
         assert!(first.keyframe, "the first picture is one");
         assert_eq!(
-            (
-                page.still_count,
-                page.medians,
-                page.webps,
-                page.progressives
-            ),
-            (3, 0, 0, 0),
+            (page.still_count, page.medians, page.webps),
+            (3, 0, 0),
             "the whole picture in three bands of still runs"
         );
         assert_eq!(page.still_starts, 1, "one stream");
@@ -4674,8 +4034,8 @@ mod tests {
             assert_eq!(page.off(&pixels), 0, "every frame exact");
         }
         assert_eq!(
-            (page.starts, page.webps, page.progressives),
-            (0, 0, 0),
+            (page.starts, page.webps),
+            (0, 0),
             "no H.264 stream: what moves is lossless too"
         );
         assert!(
@@ -4741,41 +4101,6 @@ mod tests {
         assert_eq!(page.off(&soft(w, h, 3)), 0);
     }
 
-    /// A walked list's tiles are not lossless: a lossless list draws none
-    /// that it stored, and one stored lossless again is drawn.
-    #[test]
-    fn a_lossless_list_draws_no_tile_a_walked_one_stored() {
-        let (w, h) = (128u16, 64u16);
-        let mut pixels = soft(w, h, 0);
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        step(&mut encoder, &mut page, &pixels, None, ms(0));
-        settle(&mut encoder, &mut page, ms(0));
-        encoder.set_picture(lossless());
-        step(&mut encoder, &mut page, &pixels, None, ms(5000));
-        assert_eq!(
-            (page.cached, page.still_count),
-            (0, 1),
-            "nothing a walked list stored is drawn on a lossless one"
-        );
-        assert_eq!(page.off(&pixels), 0, "the picture exact");
-        same_tile(&mut pixels, w, (0, 0), (64, 0));
-        step(
-            &mut encoder,
-            &mut page,
-            &pixels,
-            Some(&[Rect {
-                x: 64,
-                y: 0,
-                width: 64,
-                height: 64,
-            }]),
-            ms(5100),
-        );
-        assert_eq!(page.cached, 1, "a slot stored lossless is drawn");
-        assert_eq!(page.off(&pixels), 0);
-    }
-
     /// A lossless page scrolled is a copy and the strip it uncovered.
     #[test]
     fn a_lossless_scroll_is_a_copy() {
@@ -4806,263 +4131,6 @@ mod tests {
         assert_eq!(page.copies, 1);
         assert_eq!(page.off(&pixels), 0, "the page exact");
         assert!(!encoder.owed(), "a copy of lossless pixels owes nothing");
-    }
-
-    /// A settled page scrolled is copies of settled tiles, which are settled
-    /// where they land: only the strip the scroll uncovered is owed its
-    /// upgrades, and the settle ends at the picture a client sent it fresh
-    /// would hold.
-    #[test]
-    fn a_progressive_copy_of_a_settled_page_is_not_sent_again() {
-        let (w, h) = (256u16, 256u16);
-        let document = noise(w, 3 * h, 21);
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        step(
-            &mut encoder,
-            &mut page,
-            &scrolled(&document, w, 0, h),
-            None,
-            ms(0),
-        );
-        let now = settle(&mut encoder, &mut page, ms(0));
-        assert!(!encoder.owed());
-        let pixels = scrolled(&document, w, 24, h);
-        step(
-            &mut encoder,
-            &mut page,
-            &pixels,
-            Some(&[Rect {
-                x: 0,
-                y: 0,
-                width: w,
-                height: h,
-            }]),
-            now + ms(100),
-        );
-        assert_eq!(page.copies, 1, "scrolled as a copy");
-        // The tiles the copy draws whole are settled; the strip it uncovered,
-        // the last row of tiles, is owed its upgrades.
-        assert!(
-            encoder.debts.keys().all(|&(_, row)| row == 3),
-            "owed {:?}",
-            encoder.debts.keys().collect::<Vec<_>>()
-        );
-        settle(&mut encoder, &mut page, now + ms(200));
-        let mut fresh = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut sent = Page::new(w, h);
-        step(&mut fresh, &mut sent, &pixels, None, ms(0));
-        settle(&mut fresh, &mut sent, ms(0));
-        let (scrolled_db, fresh_db) = (page.psnr(&pixels), sent.psnr(&pixels));
-        assert!(
-            scrolled_db > fresh_db - 0.5,
-            "the scrolled page settled at {scrolled_db:.1} dB, a fresh one at {fresh_db:.1}"
-        );
-    }
-
-    /// A page scrolled below the ceiling is copies of tiles owed their
-    /// upgrades: each tile a copy draws over is sent again from what the
-    /// desktop shows there, as a first pass, and the settle ends at the
-    /// picture a client sent it fresh would hold, not at the tile the copy
-    /// drew over.
-    #[test]
-    fn a_progressive_copy_is_sent_again_from_the_desktop() {
-        let (w, h) = (256u16, 256u16);
-        let document = noise(w, 3 * h, 21);
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        encoder.set_pace(30, false);
-        step(
-            &mut encoder,
-            &mut page,
-            &scrolled(&document, w, 0, h),
-            None,
-            ms(0),
-        );
-        let mut pixels = Vec::new();
-        for (n, top) in [24, 48, 72, 96].into_iter().enumerate() {
-            pixels = scrolled(&document, w, top, h);
-            step(
-                &mut encoder,
-                &mut page,
-                &pixels,
-                Some(&[Rect {
-                    x: 0,
-                    y: 0,
-                    width: w,
-                    height: h,
-                }]),
-                ms(100 * (n as u64 + 1)),
-            );
-        }
-        assert_eq!(page.copies, 4, "scrolled as copies");
-        encoder.set_pace(80, false);
-        settle(&mut encoder, &mut page, ms(500));
-        assert!(!encoder.owed());
-        let mut fresh = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut sent = Page::new(w, h);
-        step(&mut fresh, &mut sent, &pixels, None, ms(0));
-        settle(&mut fresh, &mut sent, ms(0));
-        let (scrolled_db, fresh_db) = (page.psnr(&pixels), sent.psnr(&pixels));
-        assert!(
-            scrolled_db > fresh_db - 0.5,
-            "the scrolled page settled at {scrolled_db:.1} dB, a fresh one at {fresh_db:.1}"
-        );
-    }
-
-    /// A tile shown again is a draw of its cache slot, which leaves the
-    /// client holding no coefficients the encoder counts on: the next change
-    /// there is a first pass whole, and the page ends right.
-    #[test]
-    fn a_progressive_tile_drawn_from_the_cache_starts_over() {
-        let (w, h) = (256u16, 128u16);
-        let (a, b) = (soft(w, h, 0), soft(w, h, 90));
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        step(&mut encoder, &mut page, &a, None, ms(0));
-        settle(&mut encoder, &mut page, ms(0));
-        step(&mut encoder, &mut page, &b, None, ms(1000));
-        settle(&mut encoder, &mut page, ms(1000));
-        let cached = page.cached;
-        step(&mut encoder, &mut page, &a, None, ms(2000));
-        assert!(
-            page.cached > cached,
-            "the first picture again, from the cache"
-        );
-        settle(&mut encoder, &mut page, ms(2000));
-        assert!(page.psnr(&a) > 40.0, "{:.1} dB", page.psnr(&a));
-        let mut c = a.clone();
-        paint(
-            &mut c,
-            w,
-            Rect {
-                x: 0,
-                y: 0,
-                width: 64,
-                height: 64,
-            },
-            4,
-        );
-        step(
-            &mut encoder,
-            &mut page,
-            &c,
-            Some(&[Rect {
-                x: 0,
-                y: 0,
-                width: 64,
-                height: 64,
-            }]),
-            ms(3000),
-        );
-        settle(&mut encoder, &mut page, ms(3000));
-        assert!(!encoder.owed());
-        assert!(page.psnr(&c) > 30.0, "{:.1} dB", page.psnr(&c));
-    }
-
-    /// A tile that settles by its upgrades is stored settled: shown again,
-    /// it is a draw of its slot that owes nothing.
-    #[test]
-    fn a_progressive_tile_settled_by_upgrades_is_kept_settled() {
-        let (w, h) = (256u16, 128u16);
-        let (a, b) = (noise(w, h, 3), noise(w, h, 4));
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        step(&mut encoder, &mut page, &a, None, ms(0));
-        assert!(encoder.owed(), "first passes below the full stage");
-        settle(&mut encoder, &mut page, ms(0));
-        step(&mut encoder, &mut page, &b, None, ms(1000));
-        settle(&mut encoder, &mut page, ms(1000));
-        let (cached, progressives) = (page.cached, page.progressives);
-        step(&mut encoder, &mut page, &a, None, ms(2000));
-        assert_eq!(
-            (page.cached - cached, page.progressives - progressives),
-            (8, 0),
-            "every tile from the cache"
-        );
-        assert!(!encoder.owed(), "kept settled");
-    }
-
-    /// Below the ceiling, on a quiet desktop, a tick sends the oldest owed
-    /// until its bytes are spent, and the next is owed at once:
-    /// [`SETTLE_BYTES_LEAST`] at first, twice that after an update that
-    /// crossed quickly, half after one that queued, and the least again once
-    /// the walk steps down.
-    #[test]
-    fn a_tick_sends_the_oldest_until_its_bytes_are_spent() {
-        let (w, h) = (1024u16, 1024u16);
-        let mut pixels = noise(w, h, 16);
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        encoder.set_pace(20, false);
-        step(&mut encoder, &mut page, &pixels, None, ms(0));
-        let row = Rect {
-            x: 0,
-            y: 0,
-            width: w,
-            height: 64,
-        };
-        paint(&mut pixels, w, row, 17);
-        step(&mut encoder, &mut page, &pixels, Some(&[row]), ms(300));
-        assert_eq!(
-            encoder.debts.len(),
-            256,
-            "every tile owed, the top row from later"
-        );
-        // The top row's tiles owed from the read that changed them, which no
-        // tick has upgraded since.
-        let top = |encoder: &TilesEncoder| {
-            (0..16).all(|col| encoder.debts.get(&(col, 0)) == Some(&ms(300)))
-        };
-
-        // Each tick's bytes, and the tiles it sent, its fence back in `took`.
-        let tick = |encoder: &mut TilesEncoder, page: &mut Page, took: Duration| {
-            let mut out = Vec::new();
-            // Quiet from the top row's change on.
-            let at = encoder.tick_at().unwrap().max(ms(300) + CLEANUP_IDLE);
-            let sent = page.progressives;
-            let tick = encoder.encode(at, &mut out).unwrap();
-            encoder.delivered(took);
-            page.draw(tick.rects, &out);
-            assert_eq!(encoder.tick_at(), Some(at), "more owed at once");
-            (at, out.len(), page.progressives - sent)
-        };
-        let (at, first, tiles) = tick(&mut encoder, &mut page, Duration::ZERO);
-        assert!(at >= CLEANUP_IDLE, "the first owed once still: {at:?}");
-        let tile = first / tiles;
-        assert!(
-            first >= SETTLE_BYTES_LEAST && first < SETTLE_BYTES_LEAST + 2 * tile,
-            "{first} bytes, {tiles} tiles"
-        );
-        assert!(top(&encoder), "the oldest first");
-        let (_, quick, _) = tick(&mut encoder, &mut page, SETTLE_LATE);
-        assert!(
-            quick >= 2 * SETTLE_BYTES_LEAST && quick < 2 * SETTLE_BYTES_LEAST + 2 * tile,
-            "twice after a quick one: {quick}"
-        );
-        let (_, late, _) = tick(&mut encoder, &mut page, Duration::ZERO);
-        assert!(
-            late >= SETTLE_BYTES_LEAST && late < SETTLE_BYTES_LEAST + 2 * tile,
-            "half after a late one: {late}"
-        );
-        assert!(top(&encoder), "the oldest first");
-        // Twice that after a quick one, until the walk steps down: then the
-        // least again.
-        encoder.set_pace(10, false);
-        let (_, stepped, _) = tick(&mut encoder, &mut page, Duration::ZERO);
-        assert!(
-            stepped >= SETTLE_BYTES_LEAST && stepped < SETTLE_BYTES_LEAST + 2 * tile,
-            "the least after a step down: {stepped}"
-        );
-        // At the ceiling, the most.
-        encoder.set_pace(90, false);
-        let (at, most, _) = tick(&mut encoder, &mut page, SETTLE_LATE);
-        assert!(
-            most >= SETTLE_BYTES && most < SETTLE_BYTES + 2 * tile,
-            "at the ceiling: {most}"
-        );
-        settle(&mut encoder, &mut page, at);
-        assert!(!encoder.owed());
     }
 
     /// A change of more than an update's stills where nothing moved — the
@@ -7097,116 +6165,122 @@ mod tests {
     }
 
     /// An update is the tick's when all it sends is what the desktop
-    /// stopping owes — a progressive tile's upgrade, a stream's end —
-    /// with a read before it that changed nothing or none, and not once a
-    /// read brought anything; the session hands the walk no verdict of it.
+    /// stopping owes — the stills of what a stream carried — with a read
+    /// before it that changed nothing or none, and not once a read brought
+    /// anything, a stream's end at a layout among it; the session hands the
+    /// walk no verdict of it.
     /// Stopped where nothing changed for half a second before it, and not
     /// between a typist's keys.
     #[test]
     fn an_update_of_the_tick_alone_says_so() {
-        let (w, h) = (256u16, 128u16);
-        let mut pixels = noise(w, h, 21);
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        let first = update(&mut encoder, &mut page, &pixels, None, ms(0));
-        assert!(first.keyframe && !first.tick, "{first:?}");
-        let now = settle(&mut encoder, &mut page, ms(0));
-        encoder.set_pace(30, false);
-        let busy = Rect {
-            x: 64,
+        let (w, h) = (512u16, 256u16);
+        let video = Rect {
+            x: 0,
             y: 0,
+            width: 256,
+            height: 192,
+        };
+        let key = Rect {
+            x: 384,
+            y: 192,
             width: 64,
             height: 64,
         };
-        paint(&mut pixels, w, busy, 22);
-        let lossy = update(
-            &mut encoder,
-            &mut page,
-            &pixels,
-            Some(&[busy]),
-            now + ms(100),
-        );
-        assert!(
-            lossy.rects == 2 && !lossy.tick,
-            "what the read brought, and its store: {lossy:?}"
-        );
+        /// A video played over `video` from `from` and stopped: when it
+        /// last moved.
+        fn play(
+            encoder: &mut TilesEncoder,
+            page: &mut Page,
+            pixels: &mut [u8],
+            video: Rect,
+            from: Duration,
+            seed: u32,
+        ) -> Duration {
+            let w = encoder.size().0;
+            for n in 1..=12u32 {
+                paint(pixels, w, video, seed + n);
+                let one = update(
+                    encoder,
+                    page,
+                    pixels,
+                    Some(&[video]),
+                    from + ms(u64::from(n) * 50),
+                );
+                assert!(!one.tick, "a read's: {one:?}");
+            }
+            from + ms(600)
+        }
+        let mut pixels = noise(w, h, 21);
+        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut page = Page::new(w, h);
+        let t0 = begin(&mut encoder, &mut page, &pixels);
+        let last = play(&mut encoder, &mut page, &mut pixels, video, t0, 700);
+        assert!(!page.streams.is_empty(), "a stream live");
         // The read the session makes with nothing changed, as it does at a
-        // tick, until the debt is old enough to be paid.
+        // tick, until what the stream carried is owed its stills: the
+        // stream's end is the read's, the layout's that ends it.
         let paid = loop {
-            let at = encoder
-                .tick_at()
-                .expect("a first pass below the full stage is owed");
+            let at = encoder.tick_at().expect("the stream's stills are owed");
             let paid = update(&mut encoder, &mut page, &pixels, Some(&[]), at);
-            if paid.rects > 0 {
+            if paid.rects > 0 && paid.tick {
                 break paid;
             }
-            assert!(paid.tick);
         };
-        assert!(
-            paid.rects > 0 && paid.tick && paid.stopped,
-            "the debt, an upgrade, the desktop stopped: {paid:?}"
-        );
-        let now = settle(&mut encoder, &mut page, now + ms(100));
+        assert!(paid.stopped, "the stills, the desktop stopped: {paid:?}");
+        let now = settle(&mut encoder, &mut page, last);
         assert!(!encoder.owed());
 
-        // A tick between a typist's keys: the first key's debt, paid while
-        // the second's change is under half a second old.
-        let other = Rect {
-            x: 192,
-            y: 64,
-            width: 64,
-            height: 64,
-        };
-        paint(&mut pixels, w, busy, 25);
+        // A tick between a typist's keys: the stream's stills, owed while a
+        // key's change is under half a second old.
+        let last = play(&mut encoder, &mut page, &mut pixels, video, now, 800);
+        paint(&mut pixels, w, key, 26);
         update(
             &mut encoder,
             &mut page,
             &pixels,
-            Some(&[busy]),
-            now + ms(100),
-        );
-        paint(&mut pixels, w, other, 26);
-        update(
-            &mut encoder,
-            &mut page,
-            &pixels,
-            Some(&[other]),
-            now + ms(500),
+            Some(&[key]),
+            last + ms(1100),
         );
         let between = loop {
             let at = encoder.tick_at().expect("owed");
             let paid = update(&mut encoder, &mut page, &pixels, Some(&[]), at);
-            if paid.rects > 0 {
+            if paid.rects > 0 && paid.tick {
                 break paid;
             }
         };
         assert!(
-            between.tick && !between.stopped,
+            !between.stopped,
             "the tick's alone, the desktop not stopped: {between:?}"
         );
-        let now = settle(&mut encoder, &mut page, now + ms(600));
+        let now = settle(&mut encoder, &mut page, last + ms(1100));
 
-        // A change read at the tick's time is the read's, debts and all.
-        paint(&mut pixels, w, busy, 23);
-        update(
-            &mut encoder,
-            &mut page,
-            &pixels,
-            Some(&[busy]),
-            now + ms(100),
-        );
-        let at = encoder.tick_at().expect("owed again");
-        paint(&mut pixels, w, other, 24);
-        let both = update(&mut encoder, &mut page, &pixels, Some(&[other]), at);
+        // A change read at the tick's time is the read's, debts and all:
+        // read when the stream's stills are due, it is sent with them.
+        play(&mut encoder, &mut page, &mut pixels, video, now, 900);
+        let ends = page.ends;
+        while page.ends == ends {
+            let at = encoder.tick_at().expect("the stream's end owed");
+            update(&mut encoder, &mut page, &pixels, Some(&[]), at);
+        }
+        let owed = page.off_in(&pixels, video);
+        assert!(owed > 0, "the stream's stills owed");
+        let at = encoder.tick_at().expect("the stream's stills due");
+        paint(&mut pixels, w, key, 24);
+        let both = update(&mut encoder, &mut page, &pixels, Some(&[key]), at);
         assert!(
             both.rects > 0 && !both.tick,
             "a change and the tick: {both:?}"
         );
+        assert_eq!(page.off_in(&pixels, key), 0, "the change: {both:?}");
+        assert!(
+            page.off_in(&pixels, video) < owed,
+            "and stills the tick owed, outside it: {both:?}"
+        );
     }
 
-    /// A new walk ends every live stream before the picture starts over.
+    /// A new picture ends every live stream before the picture starts over.
     #[test]
-    fn a_new_walk_ends_the_live_streams() {
+    fn a_new_picture_ends_the_live_streams() {
         let (w, h) = (512u16, 256u16);
         let mut pixels = noise(w, h, 31);
         let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
@@ -7233,7 +6307,7 @@ mod tests {
             (2, 1),
             "a stream live, after the first picture's"
         );
-        encoder.set_picture(progressive());
+        encoder.set_picture(lossless());
         let whole = update(
             &mut encoder,
             &mut page,
@@ -7523,90 +6597,6 @@ mod tests {
         assert_eq!(page.off(&pixels), 0);
     }
 
-    /// On a walked list a tile stored below the full stage is drawn from the
-    /// cache, and the tile it draws is owed the full stage, as a copy of one
-    /// is; the settle sends both whole or upgraded and stores the tile again
-    /// in its slot, settled, so a third draw of it owes nothing.
-    #[test]
-    fn a_tile_cached_below_the_full_stage_is_owed_it() {
-        let (w, h) = (256u16, 128u16);
-        let mut pixels = noise(w, h, 51);
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        step(&mut encoder, &mut page, &pixels, None, ms(0));
-        let now = settle(&mut encoder, &mut page, ms(0));
-
-        encoder.set_pace(30, false);
-        let text = Rect {
-            x: 64,
-            y: 0,
-            width: 64,
-            height: 64,
-        };
-        glyphs(&mut pixels, w, text);
-        let (stored, cached) = (page.stored, page.cached);
-        step(
-            &mut encoder,
-            &mut page,
-            &pixels,
-            Some(&[text]),
-            now + ms(100),
-        );
-        assert_eq!(
-            (page.stored - stored, page.cached - cached),
-            (1, 0),
-            "a first pass at the dial, stored"
-        );
-        same_tile(&mut pixels, w, (64, 0), (192, 64));
-        step(
-            &mut encoder,
-            &mut page,
-            &pixels,
-            Some(&[Rect {
-                x: 192,
-                y: 64,
-                width: 64,
-                height: 64,
-            }]),
-            now + ms(200),
-        );
-        assert_eq!(
-            page.cached - cached,
-            1,
-            "the same text elsewhere, below the full stage: drawn from the cache"
-        );
-        assert!(encoder.owed(), "both tiles are owed the full stage");
-        let coarse = page.distance(&pixels);
-
-        encoder.set_pace(80, false);
-        let now = settle(&mut encoder, &mut page, now + ms(200));
-        assert!(page.distance(&pixels) < coarse, "finer at the full stage");
-        assert!(!encoder.owed());
-
-        // Below the ceiling again, the tile settled is drawn from the cache
-        // and owed nothing: it is the full stage's picture.
-        encoder.set_pace(30, false);
-        same_tile(&mut pixels, w, (64, 0), (0, 64));
-        let cached = page.cached;
-        step(
-            &mut encoder,
-            &mut page,
-            &pixels,
-            Some(&[Rect {
-                x: 0,
-                y: 64,
-                width: 64,
-                height: 64,
-            }]),
-            now + ms(100),
-        );
-        assert_eq!(page.cached - cached, 1);
-        assert!(
-            !encoder.owed(),
-            "a tile drawn from a settled slot is owed nothing"
-        );
-    }
-
     /// A picture that starts over keeps the cache, as the client does: what
     /// the client was shown is drawn from its slots, the whole picture with
     /// no still. Once the client says its cache is gone, the picture is
@@ -7711,48 +6701,6 @@ mod tests {
         assert_eq!(bigger.off(&resized), 0);
     }
 
-    /// A walked list's tiles are stored as a progressive tile left them,
-    /// which a held list is not owed: switched to one, the picture again is
-    /// stills, lossless, stored again in the slots they were in, and a tile
-    /// shown after that is drawn from its slot.
-    #[test]
-    fn a_held_list_draws_no_tile_a_walked_one_stored() {
-        let (w, h) = (128u16, 64u16);
-        let mut pixels = soft(w, h, 0);
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        step(&mut encoder, &mut page, &pixels, None, ms(0));
-        settle(&mut encoder, &mut page, ms(0));
-        let stored = page.stored;
-        assert!(stored >= 2, "every tile stored, settled");
-
-        encoder.set_picture(held());
-        step(&mut encoder, &mut page, &pixels, None, ms(5000));
-        assert_eq!(
-            page.cached, 0,
-            "nothing a walked list stored is drawn on a held one"
-        );
-        assert_eq!(page.off(&pixels), 0, "the picture lossless");
-        assert_eq!(page.stored - stored, 2, "and stored again, lossless");
-        assert_eq!(page.slots.len(), 2, "in the slots they were in");
-
-        same_tile(&mut pixels, w, (0, 0), (64, 0));
-        step(
-            &mut encoder,
-            &mut page,
-            &pixels,
-            Some(&[Rect {
-                x: 64,
-                y: 0,
-                width: 64,
-                height: 64,
-            }]),
-            ms(5100),
-        );
-        assert_eq!(page.cached, 1, "a lossless slot is drawn on a held list");
-        assert_eq!(page.off(&pixels), 0);
-    }
-
     /// A picture of a dot in each tile, every tile its own, `cols`×`rows`
     /// tiles: cheap to code as a palette, and more tiles than the cache has
     /// slots where it is big enough.
@@ -7855,25 +6803,85 @@ mod tests {
     fn the_cache_fills_then_evicts_the_least_recently_used() {
         let mut cache = Cache::default();
         for hash in 0..u64::from(CACHE_SLOTS) {
-            assert_eq!(cache.store(hash, true), hash as u16);
+            assert_eq!(cache.store(hash), hash as u16);
         }
-        assert_eq!(cache.find(5), Some((5, true)));
-        assert_eq!(cache.store(5, false), 5, "stored again, in its slot");
-        assert_eq!(cache.find(5), Some((5, false)), "as it was last stored");
+        assert_eq!(cache.find(5), Some(5));
+        assert_eq!(cache.store(5), 5, "stored again, in its slot");
         cache.touch(0);
         cache.touch(1);
         assert_eq!(
-            cache.store(1_000_000, true),
+            cache.store(1_000_000),
             2,
             "slot 2 is the least recently used"
         );
         assert_eq!(cache.find(2), None, "the tile it kept is forgotten");
-        assert_eq!(cache.find(1_000_000), Some((2, true)));
-        assert_eq!(cache.store(1_000_001, true), 3);
-        assert_eq!(cache.store(1_000_002, true), 4);
+        assert_eq!(cache.find(1_000_000), Some(2));
+        assert_eq!(cache.store(1_000_001), 3);
+        assert_eq!(cache.store(1_000_002), 4);
         cache.clear();
         assert_eq!(cache.find(0), None);
-        assert_eq!(cache.store(7, true), 0, "filled from the first slot again");
+        assert_eq!(cache.store(7), 0, "filled from the first slot again");
+    }
+
+    /// A settle's run is sized a piece at a time against the cache as it is
+    /// then: a tile the cache kept when the run was read, put out by the
+    /// stores of a piece before it, is taken to cost what coding it does, not
+    /// a draw, so the tick keeps near its bytes and leaves the rest owed.
+    #[test]
+    fn a_tile_put_out_of_the_cache_mid_run_is_sized_as_coded() {
+        // Along one row: tiles of two colours, cheap; two of noise; and
+        // noise the cache keeps, its least recently used.
+        let (cheap, dear, kept) = (8u16, 2u16, 8u16);
+        let (w, h) = ((cheap + dear + kept) * TILE, TILE);
+        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let busy = noise(w, h, 41);
+        let stride = usize::from(w) * 4;
+        for y in 0..usize::from(h) {
+            for x in 0..usize::from(w) {
+                let at = y * stride + x * 4;
+                let col = (x / usize::from(TILE)) as u8;
+                let px = match (col < cheap as u8, x % usize::from(TILE) < 32) {
+                    (true, true) => [col, 0, 0, 0],
+                    (true, false) => [0, col, 0x80, 0],
+                    (false, _) => busy[at..at + 4].try_into().unwrap(),
+                };
+                encoder.mirror[at..at + 4].copy_from_slice(&px);
+            }
+        }
+        let kept_cols = cheap + dear..cheap + dear + kept;
+        for col in kept_cols.clone() {
+            let part = encoder.cell_area((col, 0));
+            encoder
+                .cache
+                .store(tile_key(&encoder.mirror, encoder.stride, part).0);
+        }
+        for hash in 0..u64::from(CACHE_SLOTS - kept) {
+            encoder.cache.store(hash);
+        }
+        for col in 0..w / TILE {
+            encoder.debts.insert((col, 0), ms(0));
+        }
+
+        let mut bytes = Vec::new();
+        let mut out = Out {
+            out: &mut bytes,
+            count: 0,
+            keyframe: false,
+        };
+        encoder.tick(CLEANUP_IDLE, &mut out).unwrap();
+        let owed = kept_cols
+            .filter(|col| encoder.debts.contains_key(&(*col, 0)))
+            .count();
+        assert!(
+            owed >= usize::from(kept) / 2,
+            "the tiles put out still owed: {owed} of {kept}, {} bytes",
+            bytes.len()
+        );
+        assert!(
+            bytes.len() < 2 * SETTLE_FLOOR,
+            "the tick near its {SETTLE_FLOOR} bytes: {}",
+            bytes.len()
+        );
     }
 
     /// Play a video in the corner for `frames` frames of 50 ms from `from`,
@@ -8199,68 +7207,6 @@ mod tests {
         assert_eq!(page.off(&pixels), 0, "the page lossless");
     }
 
-    /// A picture with no edge that repeats, which a scroll's copy finds at
-    /// one offset alone: three smooth ramps, one of them a product.
-    fn ramps(w: u16, h: u16) -> Vec<u8> {
-        (0..usize::from(h))
-            .flat_map(|y| {
-                (0..usize::from(w)).flat_map(move |x| {
-                    [
-                        ((x + 2 * y) / 3 % 256) as u8,
-                        (x * y / 40 % 256) as u8,
-                        ((3 * x + y) / 5 % 256) as u8,
-                        0,
-                    ]
-                })
-            })
-            .collect()
-    }
-
-    /// On a walked list a copy from a settled source is settled: only the
-    /// strip the scroll uncovered is owed, and the settle sends that alone.
-    #[test]
-    fn a_walked_copy_from_a_settled_source_owes_only_the_uncovered_strip() {
-        let (w, h) = (256u16, 256u16);
-        let document = ramps(w, 3 * h);
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
-        let mut page = Page::new(w, h);
-        step(
-            &mut encoder,
-            &mut page,
-            &scrolled(&document, w, 0, h),
-            None,
-            ms(0),
-        );
-        let now = settle(&mut encoder, &mut page, ms(0)) + ms(100);
-        assert!(!encoder.owed(), "the first picture, settled, owes nothing");
-        let pixels = scrolled(&document, w, 40, h);
-        step(
-            &mut encoder,
-            &mut page,
-            &pixels,
-            Some(&[Rect {
-                x: 0,
-                y: 0,
-                width: w,
-                height: h,
-            }]),
-            now,
-        );
-        assert_eq!(page.copies, 1);
-        // 40 rows uncovered, all in the last row of tiles.
-        let mut owed: Vec<_> = encoder.debts.keys().copied().collect();
-        owed.sort_unstable();
-        assert_eq!(
-            owed,
-            [(0, 3), (1, 3), (2, 3), (3, 3)],
-            "the uncovered strip alone is owed"
-        );
-        let sent = page.progressives;
-        settle(&mut encoder, &mut page, now);
-        assert!(page.progressives > sent, "the uncovered strip sent");
-        assert!(!encoder.owed());
-    }
-
     /// A page that churns everywhere, as a scroll the search missed twice
     /// leaves it, is still looked among while a copy was found within the
     /// churn's window, and not once none was: a video churns so, and moves
@@ -8276,7 +7222,7 @@ mod tests {
             height: h,
         }];
         let scroll = |recently: bool| {
-            let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
             let mut page = Page::new(w, h);
             step(
                 &mut encoder,
@@ -8336,7 +7282,7 @@ mod tests {
             old[at(top + 100)..at(top + 100) + 16 * 4]
                 .copy_from_slice(&new[at(top)..at(top) + 16 * 4]);
         }
-        let mut encoder = TilesEncoder::new(w, h, progressive(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
         let mut page = Page::new(w, h);
         step(&mut encoder, &mut page, &old, None, ms(0));
         let now = settle(&mut encoder, &mut page, ms(0)) + ms(100);
