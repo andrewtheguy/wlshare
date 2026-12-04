@@ -6823,6 +6823,67 @@ mod tests {
         assert_eq!(cache.store(7), 0, "filled from the first slot again");
     }
 
+    /// A settle's run is sized a piece at a time against the cache as it is
+    /// then: a tile the cache kept when the run was read, put out by the
+    /// stores of a piece before it, is taken to cost what coding it does, not
+    /// a draw, so the tick keeps near its bytes and leaves the rest owed.
+    #[test]
+    fn a_tile_put_out_of_the_cache_mid_run_is_sized_as_coded() {
+        // Along one row: tiles of two colours, cheap; two of noise; and
+        // noise the cache keeps, its least recently used.
+        let (cheap, dear, kept) = (8u16, 2u16, 8u16);
+        let (w, h) = ((cheap + dear + kept) * TILE, TILE);
+        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let busy = noise(w, h, 41);
+        let stride = usize::from(w) * 4;
+        for y in 0..usize::from(h) {
+            for x in 0..usize::from(w) {
+                let at = y * stride + x * 4;
+                let col = (x / usize::from(TILE)) as u8;
+                let px = match (col < cheap as u8, x % usize::from(TILE) < 32) {
+                    (true, true) => [col, 0, 0, 0],
+                    (true, false) => [0, col, 0x80, 0],
+                    (false, _) => busy[at..at + 4].try_into().unwrap(),
+                };
+                encoder.mirror[at..at + 4].copy_from_slice(&px);
+            }
+        }
+        let kept_cols = cheap + dear..cheap + dear + kept;
+        for col in kept_cols.clone() {
+            let part = encoder.cell_area((col, 0));
+            encoder
+                .cache
+                .store(tile_key(&encoder.mirror, encoder.stride, part).0);
+        }
+        for hash in 0..u64::from(CACHE_SLOTS - kept) {
+            encoder.cache.store(hash);
+        }
+        for col in 0..w / TILE {
+            encoder.debts.insert((col, 0), ms(0));
+        }
+
+        let mut bytes = Vec::new();
+        let mut out = Out {
+            out: &mut bytes,
+            count: 0,
+            keyframe: false,
+        };
+        encoder.tick(CLEANUP_IDLE, &mut out).unwrap();
+        let owed = kept_cols
+            .filter(|col| encoder.debts.contains_key(&(*col, 0)))
+            .count();
+        assert!(
+            owed >= usize::from(kept) / 2,
+            "the tiles put out still owed: {owed} of {kept}, {} bytes",
+            bytes.len()
+        );
+        assert!(
+            bytes.len() < 2 * SETTLE_FLOOR,
+            "the tick near its {SETTLE_FLOOR} bytes: {}",
+            bytes.len()
+        );
+    }
+
     /// Play a video in the corner for `frames` frames of 50 ms from `from`,
     /// until an encode fails, and return its error.
     fn play_to_failure(
