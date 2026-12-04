@@ -3329,12 +3329,11 @@ impl TilesEncoder {
                 // The run cut to what is left of the budget, each tile
                 // taken to cost what its pixels' changes along their
                 // rows did of the piece before, and one the cache keeps
-                // its draw: a row of a photograph is more than a tick's
+                // as its piece is sized its draw (a piece before may have
+                // put it out): a row of a photograph is more than a tick's
                 // bytes, and sent whole would be the burst the pace is
                 // there to keep off the link.
-                let parts: Vec<(Area, Option<usize>)> = tiles_of(area)
-                    .map(|(cell, part)| (part, self.settle_activity(cell, part)))
-                    .collect();
+                let parts: Vec<((u16, u16), Area)> = tiles_of(area).collect();
                 let mut at = 0;
                 while at < parts.len() {
                     let left = budget.saturating_sub(out.out.len() - from);
@@ -3345,10 +3344,11 @@ impl TilesEncoder {
                     // more than it was taken to overshoots by little; its
                     // first tile whatever it costs.
                     let (mut end, mut cost, mut activity) = (at, 0.0, 0);
-                    while let Some((_, tile)) = parts.get(end) {
+                    while let Some(&(cell, part)) = parts.get(end) {
+                        let tile = self.settle_activity(cell, part);
                         let more = match tile {
                             Some(activity) => {
-                                SETTLE_TILE_LEAST + *activity as f64 * self.settle_rate
+                                SETTLE_TILE_LEAST + activity as f64 * self.settle_rate
                             }
                             None => SETTLE_TILE_LEAST,
                         };
@@ -3360,8 +3360,8 @@ impl TilesEncoder {
                         end += 1;
                     }
                     let piece = Area {
-                        left: parts[at].0.left,
-                        right: parts[end - 1].0.right,
+                        left: parts[at].1.left,
+                        right: parts[end - 1].1.right,
                         ..area
                     };
                     let before = out.out.len();
@@ -3642,6 +3642,17 @@ mod tests {
                 .iter()
                 .zip(pixels.as_chunks::<4>().0)
                 .filter(|(a, b)| a[..3] != b[..3])
+                .count()
+        }
+
+        /// How many pixels of `rect` the page holds unlike `pixels`.
+        fn off_in(&self, pixels: &[u8], rect: Rect) -> usize {
+            (usize::from(rect.y)..usize::from(rect.y + rect.height))
+                .flat_map(|y| {
+                    (usize::from(rect.x)..usize::from(rect.x + rect.width))
+                        .map(move |x| (y * self.w + x) * 4)
+                })
+                .filter(|&at| self.canvas[at..at + 3] != pixels[at..at + 3])
                 .count()
         }
     }
@@ -6243,14 +6254,27 @@ mod tests {
         );
         let now = settle(&mut encoder, &mut page, last + ms(1100));
 
-        // A change read at the tick's time is the read's, debts and all.
+        // A change read at the tick's time is the read's, debts and all:
+        // read when the stream's stills are due, it is sent with them.
         play(&mut encoder, &mut page, &mut pixels, video, now, 900);
-        let at = encoder.tick_at().expect("owed again");
+        let ends = page.ends;
+        while page.ends == ends {
+            let at = encoder.tick_at().expect("the stream's end owed");
+            update(&mut encoder, &mut page, &pixels, Some(&[]), at);
+        }
+        let owed = page.off_in(&pixels, video);
+        assert!(owed > 0, "the stream's stills owed");
+        let at = encoder.tick_at().expect("the stream's stills due");
         paint(&mut pixels, w, key, 24);
         let both = update(&mut encoder, &mut page, &pixels, Some(&[key]), at);
         assert!(
             both.rects > 0 && !both.tick,
             "a change and the tick: {both:?}"
+        );
+        assert_eq!(page.off_in(&pixels, key), 0, "the change: {both:?}");
+        assert!(
+            page.off_in(&pixels, video) < owed,
+            "and stills the tick owed, outside it: {both:?}"
         );
     }
 

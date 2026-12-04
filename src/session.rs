@@ -2692,14 +2692,9 @@ mod pacing_tests {
     use crate::walk::QUALITY_FLOOR;
 
     /// A session on a 512x256 desktop that lists the tiles picture and asked
-    /// for continuous updates, its first picture sent as a region: a tick
-    /// owed.
-    fn ticking() -> Session {
-        ticking_with(Arc::new(crate::h264::Encoder::find(false, None).unwrap()))
-    }
-
-    /// [`ticking`], its H.264 coded by `h264`.
-    fn ticking_with(h264: Arc<crate::h264::Encoder>) -> Session {
+    /// for continuous updates, with no tiles encoder yet, its H.264 coded by
+    /// `h264`.
+    fn session_with(h264: Arc<crate::h264::Encoder>) -> Session {
         let (w, h) = (512u16, 256u16);
         let (commands, _rx) = calloop::channel::channel();
         let shared = Arc::new(Shared::new(
@@ -2721,7 +2716,7 @@ mod pacing_tests {
             output: None,
             output_wait: Duration::ZERO,
             capture_frames: None,
-            h264: h264.clone(),
+            h264,
             motion_debug: false,
         };
         let (events, frames) = (
@@ -2739,9 +2734,31 @@ mod pacing_tests {
         );
         session.use_tiles = true;
         session.continuous = true;
-        let mut tiles =
-            TilesEncoder::new(w, h, session.tiles_picture, Box::new(h264.coder().unwrap()))
-                .unwrap();
+        session
+    }
+
+    /// [`session_with`] by the encoder the machine has, with a tiles
+    /// encoder that has coded nothing.
+    fn tiled() -> Session {
+        let mut session = session_with(Arc::new(crate::h264::Encoder::find(false, None).unwrap()));
+        let (w, h) = session.known_size;
+        session.tiles = Some(
+            TilesEncoder::new(
+                w,
+                h,
+                session.tiles_picture,
+                Box::new(session.config.h264.coder().unwrap()),
+            )
+            .unwrap(),
+        );
+        session
+    }
+
+    /// [`tiled`], its first picture sent as a region: a tick owed.
+    fn ticking() -> Session {
+        let mut session = tiled();
+        let (w, h) = session.known_size;
+        let tiles = session.tiles.as_mut().unwrap();
         // Noise, past what an update's stills carry: the first picture goes
         // as a region, whose end and stills the tick is owed.
         let mut state = 0x9e37_79b9u32;
@@ -2757,7 +2774,6 @@ mod pacing_tests {
             .read(&pixels, usize::from(w) * 4, None, Duration::ZERO)
             .unwrap();
         tiles.encode(Duration::ZERO, &mut Vec::new()).unwrap();
-        session.tiles = Some(tiles);
         session
     }
 
@@ -2767,9 +2783,8 @@ mod pacing_tests {
     #[test]
     fn a_settle_frame_is_due_half_a_second_after_the_last_frame() {
         use crate::rfb::video::SETTLE_AFTER;
-        let mut session = ticking();
+        let mut session = session_with(Arc::new(crate::h264::Encoder::find(false, None).unwrap()));
         session.use_tiles = false;
-        session.tiles = None;
         session.use_video = true;
         let (w, h) = (256u16, 128u16);
         let mut coder = session.config.h264.coder().unwrap();
@@ -2819,9 +2834,8 @@ mod pacing_tests {
             |(w, h): (u16, u16)| picture_bytes(Format::Nv12, (usize::from(w), usize::from(h)));
         let room = bytes(large);
         assert!(room >= bytes(small) && room < bytes(large) + bytes(small));
-        let mut session = ticking_with(Arc::new(crate::h264::tests::sharing_agent_of(room as u64)));
+        let mut session = session_with(Arc::new(crate::h264::tests::sharing_agent_of(room as u64)));
         session.use_tiles = false;
-        session.tiles = None;
         session.use_video = true;
         let mut out = Vec::new();
         for (w, h) in [large, small, large, small] {
@@ -2843,9 +2857,8 @@ mod pacing_tests {
         use std::sync::atomic::Ordering;
         use wlshare_proto::video::{FRAME_HEADER_LEN, parse_frame_header, split_planes};
         let (agent, connections) = crate::h264::tests::agent_hanging_up().await;
-        let mut session = ticking_with(Arc::new(agent));
+        let mut session = session_with(Arc::new(agent));
         session.use_tiles = false;
-        session.tiles = None;
         let (w, h) = (256u16, 128u16);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2872,11 +2885,10 @@ mod pacing_tests {
             connections.load(Ordering::SeqCst) > asked,
             "the three planes did not ask the agent"
         );
-        let mut session = ticking_with(Arc::new(crate::h264::tests::agent(
+        let mut session = session_with(Arc::new(crate::h264::tests::agent(
             crate::h264::Encoder::X264,
         )));
         session.use_tiles = false;
-        session.tiles = None;
         session
             .handle(ClientMsg::SetEncodings(encodings), &mut writer)
             .await
@@ -2937,9 +2949,8 @@ mod pacing_tests {
             sealer: None,
         };
         let mut first_frame = async |h264: crate::h264::Encoder| {
-            let mut session = ticking_with(Arc::new(h264));
+            let mut session = session_with(Arc::new(h264));
             session.use_tiles = false;
-            session.tiles = None;
             session
                 .handle(ClientMsg::SetEncodings(encodings.clone()), &mut writer)
                 .await
@@ -2982,7 +2993,7 @@ mod pacing_tests {
     /// and an update between would be drawn on nothing the client holds.
     #[tokio::test]
     async fn a_cache_emptied_makes_the_next_update_whole() {
-        let mut session = ticking();
+        let mut session = tiled();
         session.seen = 3;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let socket = TcpStream::connect(listener.local_addr().unwrap())
