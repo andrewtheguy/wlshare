@@ -21,7 +21,9 @@ from libvpx against them too, its settings and its walk, and not taken
 beside the three planes below
 ([VP9 at 4:4:4 in software](#vp9-at-444-in-software)). What H.264 at
 4:4:4 in three planes costs and sends, by libx264 and by the hardware, is
-[H.264 at 4:4:4 in three planes](#h264-at-444-in-three-planes). What hardware
+[H.264 at 4:4:4 in three planes](#h264-at-444-in-three-planes), and
+libx264's beside the progressive tiles over whole sessions
+[Beside the progressive tiles, whole sessions](#beside-the-progressive-tiles-whole-sessions). What hardware
 encoders of HEVC at 4:4:4 code, a Mac's and NVIDIA's, and whether each
 machine decodes the other's, is
 [HEVC at 4:4:4 in hardware](#hevc-at-444-in-hardware), and whether a
@@ -919,6 +921,109 @@ sample in colour everywhere, for the finer picture.
 One connection carrying all three planes would save a plane's chroma and
 two round trips a frame. It would not get back a frame the three
 connections lose, so it is not built.
+
+### Beside the progressive tiles, whole sessions
+
+Measured on 2026-12-03, to judge whether libx264's planes could stand in
+for the progressive tiles: the walks above are of 120 frames each and stop
+at 2880x1800@2, so the whole window and mixed sessions were walked, and
+the six samples at 3840x2160@2. Over every run the planes show the desktop
+5 to 10 dB finer while it moves and 2 to 5 dB finer once it is still. At
+5 Mbit/s they keep more frames than the tiles on every session, and at 10
+on all but the window at 1920x1080, since a tile spends more bytes than a
+P frame at its quality. Where the
+link has room and much of a large desktop moves, the planes are held to
+what four processors code: 8 to 12 frames a second at 2880x1800@2 and
+3840x2160@2 where the tiles keep 12 to 21, and a video full screen at
+3840x2160@2 at 3. There the 4:2:0 video keeps two thirds of the tiles'
+frames or more, at 3 to 9 dB finer. The planes take 2.3 to 6.3 times the
+tiles' processor, two to three times the video's. In the browser it is
+the other way round: the browser's hardware decodes the planes, and the
+tiles cost the page 1.9 to 6.1 times their processor.
+
+**How.** lab1 (the instance of 2026-12-03: four vCPUs of an AMD EPYC
+9845, four cores of one thread, 8 GB), idle and alone, swap off, 0.0.147,
+libx264 with the machine's own encode times, one run after another:
+`walk-sim`, `walk-sim --planes` and `tiles-walk-sim` over the window
+captures at 1920x1080, 2880x1800@2 and 3840x2160@2 (20 s) and the mixed
+sessions at 1920x1080 and 2880x1800@2 (300 s) at 5, 10 and 25 Mbit/s,
+once; and over the six samples at 3840x2160@2 at 100 Mbit/s, twice, the
+second round in the reverse order, and at 10, once. The busiest second is
+the most processor any one second of the session's timeline took, 100%
+one core. The runs and the script are the artifacts'
+`bench/planes-vs-tiles-20261203/`.
+
+**The sessions.** The planes, then the progressive tiles, the 4:2:0
+video's in brackets:
+
+| Session | Link | Frames a second | Shown p95 | PSNR | PSNR at the end | Processor | Busiest second |
+|---|---|---|---|---|---|---|---|
+| window 1920x1080 | 5 | 15.8 / 11.4 (18.9) | 550 / 392 ms | 35.7 / 29.3 dB | 47.9 / 45.0 dB | 46 / 10% | 70 / 14% |
+| | 10 | 18.1 / 23.3 (22.9) | 192 / 148 ms | 39.5 / 30.5 dB | 47.7 / 45.0 dB | 52 / 20% | 69 / 24% |
+| | 25 | 21.5 / 25.6 (25.3) | 150 / 66 ms | 44.3 / 36.7 dB | 47.6 / 45.0 dB | 66 / 26% | 85 / 30% |
+| window 2880x1800@2 | 5 | 6.2 / 4.8 (10.0) | 1169 / 443 ms | 36.2 / 31.8 dB | 49.6 / 47.4 dB | 48 / 9% | 67 / 15% |
+| | 10 | 12.3 / 11.0 (18.1) | 373 / 398 ms | 38.6 / 32.1 dB | 49.4 / 47.4 dB | 84 / 19% | 117 / 26% |
+| | 25 | 12.4 / 21.2 (19.1) | 253 / 145 ms | 44.2 / 35.4 dB | 49.1 / 47.4 dB | 92 / 35% | 122 / 42% |
+| window 3840x2160@2 | 5 | 3.6 / 3.2 (8.0) | 2117 / 1176 ms | 36.3 / 31.9 dB | 49.5 / 47.0 dB | 56 / 11% | 96 / 23% |
+| | 10 | 7.1 / 4.9 (9.1) | 850 / 530 ms | 38.2 / 32.7 dB | 49.5 / 47.0 dB | 94 / 15% | 143 / 28% |
+| | 25 | 8.3 / 18.0 (16.2) | 358 / 205 ms | 43.2 / 32.7 dB | 49.2 / 47.0 dB | 120 / 51% | 157 / 63% |
+| mixed 1920x1080 | 5 | 11.4 / 8.9 (14.3) | 313 / 465 ms | 41.4 / 35.7 dB | 52.2 / 47.0 dB | 31 / 7% | 98 / 20% |
+| | 10 | 13.0 / 12.8 (15.0) | 200 / 241 ms | 42.2 / 35.1 dB | 52.0 / 47.0 dB | 39 / 11% | 136 / 31% |
+| | 25 | 12.8 / 15.6 (15.2) | 222 / 133 ms | 45.8 / 36.2 dB | 52.2 / 47.0 dB | 44 / 17% | 142 / 61% |
+| mixed 2880x1800@2 | 5 | 6.0 / 5.2 (9.2) | 649 / 983 ms | 43.4 / 39.8 dB | 52.4 / 47.6 dB | 45 / 10% | 116 / 35% |
+| | 10 | 8.6 / 7.4 (13.3) | 409 / 507 ms | 42.7 / 38.9 dB | 52.4 / 47.6 dB | 63 / 13% | 150 / 41% |
+| | 25 | 8.6 / 12.1 (12.9) | 373 / 201 ms | 47.1 / 37.3 dB | 52.6 / 47.6 dB | 73 / 28% | 183 / 70% |
+
+On the mixed sessions the planes keep more frames than the tiles at 5 and
+10 Mbit/s and show the changes sooner, 313 ms at the 95th percentile
+against 465 at 1920x1080 over 5 Mbit/s; at 25 the video's minutes take
+them below the tiles, 12.8 frames a second against 15.6, and 8.6 against
+12.1 at 2880x1800@2. The tiles' pictures at the end are their upgrades
+to the full stage, 45.0 to 47.6 dB; the planes' are the settle frame's,
+47.6 to 52.6.
+
+**The samples at 3840x2160@2, at the ceiling.** Two rounds' mean:
+
+| Picture | Processor | Bytes | PSNR, the six's mean | Window, frames a second | Video, frames a second | Video, shown p50 |
+|---|---:|---:|---:|---:|---:|---:|
+| H.264 4:2:0 | 19.4 s | 79.8 MB | 48.5 dB | 22.9 | 11.3 | 175 ms |
+| three planes | 39.2 s (2.0×) | 53.4 MB | 50.3 dB | 10.5 | 3.0 | 628 ms |
+| progressive tiles | 17.9 s (0.92×) | 107.8 MB | 40.6 dB | 23.1 | 17.4 | 136 ms |
+
+The planes' bytes are fewer for the frames they do not code: the window
+57 frames of the tiles' 125, the video 20 of 104. Of the samples that do
+not move all over, the planes keep the video's frames at 1.6 to 3.5
+times its processor, the drag the most: 5.6 s where the video's is 1.6
+and the tiles' 0.75. At 10 Mbit/s the window and the video fall to 2.9 and
+1.2 frames a second, against the tiles' 4.7 and 3.7 and the video's 5.1
+and 2.0.
+
+**In the browser.** For reference, what the page spends on each, the
+H.264 decoded by the browser's hardware: wlshare on lab1 under a headless
+sway at 1920x1080 replaying the mixed session's MP4 full screen, through a
+local zDesk gateway to Chrome 158 on an M2 Max, the picture chosen at the
+picker; over 30 s of each part, the processor of all of Chrome's processes,
+two rounds' mean, 100% one core. The replay is the session coded at 4:2:0,
+so its colour is smoother than a desktop's:
+
+| Part | Picture | Batches a second | Mbit/s | Chrome | GPU process | Renderer |
+|---|---|---:|---:|---:|---:|---:|
+| desk work, from 20 s | H.264 4:2:0 | 27.7 | 3.84 | 25.6% | 15.6% | 6.4% |
+| | three planes | 27.5 | 3.88 | 35.4% | 24.1% | 7.7% |
+| | progressive tiles | 27.9 | 11.93 | 68.7% | 47.6% | 18.1% |
+| the video in a window, from 125 s | H.264 4:2:0 | 27.7 | 18.75 | 24.6% | 11.7% | 6.9% |
+| | three planes | 27.8 | 20.94 | 38.5% | 23.3% | 8.6% |
+| | progressive tiles | 28.9 | 18.15 | 85.6% | 58.2% | 24.5% |
+| the video full screen, from 165 s | H.264 4:2:0 | 27.5 | 40.20 | 25.9% | 9.3% | 7.0% |
+| | three planes | 23.3 | 32.36 | 29.1% | 13.8% | 7.2% |
+| | progressive tiles | 23.0 | 32.11 | 177.2% | 123.6% | 49.3% |
+
+The planes cost the page 1.1 to 1.6 times the 4:2:0 video's processor,
+three hardware decodes and the draw that puts them together; the tiles 2.7
+to 6.8 times it, their wavelets decoded on the page's threads and every
+tile's pixels handed to the GPU, so that a video full screen takes nearly
+two cores of the Mac where the planes take less than a third of one. The
+runs are the artifacts' `bench/planes-vs-tiles-20261203/browser/`.
 
 ## HEVC at 4:4:4 in hardware
 
