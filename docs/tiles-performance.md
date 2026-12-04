@@ -687,7 +687,11 @@ mixed session at 1920x1080 sent the same updates, passes and bytes before
 and after. The seventh does: on a walked list, a copy from a settled source
 is settled (see [The tiles encoding](architecture.md#the-tiles-encoding)),
 so a page scrolled after its upgrades goes again only where the scroll
-uncovered it. Before the six, then after all seven (`ddc147b`):
+uncovered it. Before the six, main's
+[`tiles-walk-sim` at `6953a0e`](https://github.com/andrewtheguy/wlshare/blob/6953a0e/crates/wlshare/examples/tiles-walk-sim.rs) with the
+processor read as the branch's reads it (the archive's `base-sim.patch`),
+then after all seven, [`ddc147b`'s](https://github.com/andrewtheguy/wlshare/blob/ddc147b/crates/wlshare/examples/tiles-walk-sim.rs), released as
+0.0.103:
 
 | Capture | Session | Busiest second | Median update |
 |---|---|---|---|
@@ -755,7 +759,8 @@ then the branch, two runs each:
 | 1920x1080 | 32% → 24–25% | 32k → 32–33k |
 
 `tiles-walk-sim` on lab1 with its own encode times and a link of 100
-Mbit/s, the capture at 30 Hz in both, main then the branch: the frame rates
+Mbit/s, the capture at 30 Hz in both, main's ([0.0.104](https://github.com/andrewtheguy/wlshare/blob/v0.0.104/crates/wlshare/examples/tiles-walk-sim.rs))
+then the branch's ([0.0.105](https://github.com/andrewtheguy/wlshare/blob/v0.0.105/crates/wlshare/examples/tiles-walk-sim.rs)): the frame rates
 and the pictures as they were, and the scrolls' bytes 10 to 16% fewer for
 the copies the search no longer misses.
 
@@ -781,8 +786,9 @@ was found. The samples were recut that day: browser, drag, video and window
 had begun with two whole pictures and 1.4 to 1.6 s with nothing moving,
 which every figure above counts, so main (0.0.108) was walked again on the
 recut samples first, and every comparison here is against that. lab1 (eight
-cores of EPYC Rome), alone, with its own encode times: `tiles-walk-sim` over
-every scenario at 1280x800, 1920x1080, 2880x1800@2 and 3840x2160@2 and the
+cores of EPYC Rome), alone, with its own encode times: `tiles-walk-sim`,
+main's ([0.0.108](https://github.com/andrewtheguy/wlshare/blob/v0.0.108/examples/tiles-walk-sim.rs)) and the branch's
+([0.0.109](https://github.com/andrewtheguy/wlshare/blob/v0.0.109/examples/tiles-walk-sim.rs)), over every scenario at 1280x800, 1920x1080, 2880x1800@2 and 3840x2160@2 and the
 mixed session at its two sizes, on links of 5, 10, 25 and 100 Mbit/s, 136
 runs; changes that move no byte checked the same with `--encode 20`, which
 is deterministic; and the encoder alone over the samples, the walk held at
