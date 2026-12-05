@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! tiles-walk-sim CAPTURE [CAPTURE...] [--link MBPS[,MBPS@SECS...]] [--rtt MS]
-//!                [--hop MS] [--paint MS] [--jitter MS]
+//!                [--hop MS] [--uplink MBPS [--socket KB]] [--paint MS] [--jitter MS]
 //!                [--lossless] [--libx264] [--encode MS]
 //!                [--timeline FILE] [--shot MS:FILE | end:FILE]...
 //! ```
@@ -16,7 +16,9 @@
 //! flags are `walk-sim`'s:
 //! `--link` the browser's link in Mbit/s, 10 by default, and the rate it
 //! changes to from each `@` second on; `--rtt` its round trip, 40 ms; `--hop`
-//! the round trip between the session and the gateway, 1 ms; `--paint` how
+//! the round trip between the session and the gateway, 1 ms; `--uplink` and
+//! `--socket` the path from the session to the gateway, as `walk-sim` takes
+//! them; `--paint` how
 //! long the browser takes to paint an update once it has it and the one before
 //! is painted, 5 ms, and `--jitter` up to how much more, at random.
 //! The picture is a held list's, as a client that lists the tiles alone is
@@ -372,6 +374,7 @@ fn main() -> Result<(), Error> {
     let (mut hop, mut picture, mut libx264, mut encode_ms) =
         (1.0, TilesPicture::Held, false, None::<f64>);
     let (mut rtt, mut paint, mut jitter) = (40.0, 5.0, 0.0);
+    let (mut uplink, mut socket_kb) = (None, 256);
     let mut timeline = None;
     let mut shots = Shots::default();
     let mut args = std::env::args().skip(1);
@@ -381,6 +384,8 @@ fn main() -> Result<(), Error> {
             "--link" => rates = sim::link_steps(&value()?)?,
             "--rtt" => rtt = millis(&arg, value()?)?,
             "--hop" => hop = millis(&arg, value()?)?,
+            "--uplink" => uplink = Some(sim::uplink(&arg, value()?)?),
+            "--socket" => socket_kb = sim::socket(&arg, value()?)?,
             "--lossless" => picture = TilesPicture::Lossless,
             "--libx264" => libx264 = true,
             "--encode" => encode_ms = Some(millis(&arg, value()?)?),
@@ -410,11 +415,13 @@ fn main() -> Result<(), Error> {
     };
     let name = sim::run_name(&paths);
     let link_json = sim::rates_json(&rates);
+    let path_json = sim::path_json(uplink, socket_kb);
     let mut source = Source::new(paths);
     let mut gateway = Gateway::new(
         rates,
         Duration::from_secs_f64(rtt / 1e3),
         Duration::from_secs_f64(hop / 1e3),
+        sim::path(uplink, socket_kb),
     );
     let paint = Duration::from_secs_f64(paint / 1e3);
     let mut jitter = sim::jitter(jitter);
@@ -535,7 +542,7 @@ fn main() -> Result<(), Error> {
             (page.w, page.canvas.len() / 4 / page.w),
         )?;
         let size = out.len() + FRAMING;
-        let (painted, back) = gateway.frame(sent, &records(&out)?, paint + jitter());
+        let (painted, back, written) = gateway.frame(sent, &records(&out)?, paint + jitter());
         if update.keyframe {
             walk.keyframe(base + sent);
         }
@@ -563,7 +570,7 @@ fn main() -> Result<(), Error> {
         let interval = walk.interval();
         // The fence comes back; the next update waits for it.
         now = back;
-        let moved = walk.fenced(delivery, Duration::ZERO, verdict, base + now);
+        let moved = walk.fenced(delivery, written - sent, verdict, base + now);
         if let Some(t) = &mut timeline {
             let kind = if update.keyframe {
                 "key"
@@ -609,7 +616,7 @@ fn main() -> Result<(), Error> {
         _ => 0.0,
     };
     println!(
-        "{{\"capture\":{},\"picture\":\"{}\",\"link\":{link_json},\"rtt_ms\":{rtt},\"frames\":{frames},\"motion_frames\":{motion_frames},\"keyframes\":{keyframes},\"ticks\":{ticks},\"fps\":{},\"shown_mean_ms\":{},\"shown_p50_ms\":{},\"shown_p95_ms\":{},\"shown_max_ms\":{},\"delivery_p50_ms\":{},\"delivery_p95_ms\":{},\"mbps\":{},\"moves\":{moves},\"downs\":{downs},\"psnr_mean_db\":{:.2},\"psnr_p10_db\":{:.2},\"psnr_end_db\":{end:.2},\"encoder_cpu_pct\":{:.1}}}",
+        "{{\"capture\":{},\"picture\":\"{}\",\"link\":{link_json},\"rtt_ms\":{rtt},{path_json},\"frames\":{frames},\"motion_frames\":{motion_frames},\"keyframes\":{keyframes},\"ticks\":{ticks},\"fps\":{},\"shown_mean_ms\":{},\"shown_p50_ms\":{},\"shown_p95_ms\":{},\"shown_max_ms\":{},\"delivery_p50_ms\":{},\"delivery_p95_ms\":{},\"mbps\":{},\"moves\":{moves},\"downs\":{downs},\"psnr_mean_db\":{:.2},\"psnr_p10_db\":{:.2},\"psnr_end_db\":{end:.2},\"encoder_cpu_pct\":{:.1}}}",
         json(&name),
         match picture {
             TilesPicture::Held => "tiles",

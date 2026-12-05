@@ -6,7 +6,8 @@
 //!
 //! ```text
 //! walk-sim CAPTURE [CAPTURE...] [--link MBPS[,MBPS@SECS...]] [--rtt MS]
-//!          [--hop MS] [--paint MS] [--jitter MS] [--libx264] [--planes]
+//!          [--hop MS] [--uplink MBPS [--socket KB]] [--paint MS] [--jitter MS]
+//!          [--libx264] [--planes]
 //!          [--encode MS] [--timeline FILE] [--stream FILE]
 //!          [--shot MS:FILE | end:FILE]...
 //! ```
@@ -18,7 +19,10 @@
 //! lists `WLS4`. `--link`
 //! is the browser's link in Mbit/s, 10 by default, and the rate it changes to
 //! from each `@` second on; `--rtt` its round trip, 40 ms; `--hop` the round
-//! trip between the session and the gateway, 1 ms; `--paint` how long the
+//! trip between the session and the gateway, 1 ms; `--uplink` the rate in
+//! Mbit/s of that path, behind a socket that holds `--socket` kilobytes, 256
+//! by default, which the session's write waits on and the walk hears, and
+//! without it a path of no rate; `--paint` how long the
 //! browser takes to paint a frame once it has it and the one before is
 //! painted, 5 ms, and `--jitter` up to how much more, at random. The walk
 //! ([`QualityWalk`]) moves each frame's quality from wlshare's dial
@@ -53,7 +57,8 @@
 //! the processor time the encoder took as a share of one core over the
 //! session (`encoder_cpu_pct`), beside what it was run with: `capture`,
 //! `picture` (`video`), `encoder`, `link` (each rate in Mbit/s and the second
-//! it starts at), `rtt_ms` and `ceiling`.
+//! it starts at), `rtt_ms`, `uplink_mbps` and `socket_kb` (`null` for a path of
+//! no rate) and `ceiling`.
 //! Every frame is decoded as a page decodes it, by libavcodec's software
 //! decoder ([`decode`]), its picture turned back from
 //! BT.601 at studio swing by `yuv`, or with `--planes` each plane by a
@@ -277,6 +282,7 @@ fn main() -> Result<(), Error> {
     let (mut hop, mut libx264, mut encode_ms) = (1.0, false, None::<f64>);
     let mut planes = false;
     let (mut rtt, mut paint, mut jitter) = (40.0, 5.0, 0.0);
+    let (mut uplink, mut socket_kb) = (None, 256);
     let mut timeline = None;
     let mut shots = Shots::default();
     let mut stream = None;
@@ -287,6 +293,8 @@ fn main() -> Result<(), Error> {
             "--link" => rates = sim::link_steps(&value()?)?,
             "--rtt" => rtt = millis(&arg, value()?)?,
             "--hop" => hop = millis(&arg, value()?)?,
+            "--uplink" => uplink = Some(sim::uplink(&arg, value()?)?),
+            "--socket" => socket_kb = sim::socket(&arg, value()?)?,
             "--libx264" => libx264 = true,
             "--planes" => planes = true,
             "--encode" => encode_ms = Some(millis(&arg, value()?)?),
@@ -304,6 +312,7 @@ fn main() -> Result<(), Error> {
     }
     let name = sim::run_name(&paths);
     let link_json = sim::rates_json(&rates);
+    let path_json = sim::path_json(uplink, socket_kb);
     let picture = if planes {
         Picture::Planes
     } else {
@@ -323,6 +332,7 @@ fn main() -> Result<(), Error> {
         rates,
         Duration::from_secs_f64(rtt / 1e3),
         Duration::from_secs_f64(hop / 1e3),
+        sim::path(uplink, socket_kb),
     );
     let paint = Duration::from_secs_f64(paint / 1e3);
     let mut jitter = sim::jitter(jitter);
@@ -469,7 +479,7 @@ fn main() -> Result<(), Error> {
         // The rectangle's body, its length word included, and the thirty
         // bytes this model counts for the framing around it.
         let size = out.len() + 30;
-        let (painted, back) = gateway.frame(sent, &[(size, out.len())], paint + jitter());
+        let (painted, back, written) = gateway.frame(sent, &[(size, out.len())], paint + jitter());
         if keyframe {
             walk.keyframe(base + sent);
         }
@@ -518,7 +528,7 @@ fn main() -> Result<(), Error> {
         }
         // The fence comes back; the next frame waits for it.
         now = back;
-        if let Some(pace) = walk.fenced(delivery, Duration::ZERO, verdict, base + now)
+        if let Some(pace) = walk.fenced(delivery, written - sent, verdict, base + now)
             && pace != pace_was
         {
             moves += 1;
@@ -533,7 +543,7 @@ fn main() -> Result<(), Error> {
     // Through the last frame's paint, which its own fence can come back before.
     let span = now.max(gateway.painted).as_secs_f64();
     println!(
-        "{{\"capture\":{},\"picture\":\"video\",\"encoder\":{},\"link\":{link_json},\"rtt_ms\":{rtt},\"ceiling\":{},\"frames\":{frames},\"motion_frames\":{motion_frames},\"keyframes\":{keyframes},\"settles\":{settles},\"settle_bytes\":{settle_bytes},\"fps\":{},\"motion_q_mean\":{},\"motion_q_p10\":{},\"shown_mean_ms\":{},\"shown_p50_ms\":{},\"shown_p95_ms\":{},\"shown_max_ms\":{},\"delivery_p50_ms\":{},\"delivery_p95_ms\":{},\"mbps\":{},\"moves\":{moves},\"downs\":{downs},\"psnr_mean_db\":{:.2},\"psnr_p10_db\":{:.2},\"psnr_end_db\":{end:.2},\"encoder_cpu_pct\":{:.1}}}",
+        "{{\"capture\":{},\"picture\":\"video\",\"encoder\":{},\"link\":{link_json},\"rtt_ms\":{rtt},{path_json},\"ceiling\":{},\"frames\":{frames},\"motion_frames\":{motion_frames},\"keyframes\":{keyframes},\"settles\":{settles},\"settle_bytes\":{settle_bytes},\"fps\":{},\"motion_q_mean\":{},\"motion_q_p10\":{},\"shown_mean_ms\":{},\"shown_p50_ms\":{},\"shown_p95_ms\":{},\"shown_max_ms\":{},\"delivery_p50_ms\":{},\"delivery_p95_ms\":{},\"mbps\":{},\"moves\":{moves},\"downs\":{downs},\"psnr_mean_db\":{:.2},\"psnr_p10_db\":{:.2},\"psnr_end_db\":{end:.2},\"encoder_cpu_pct\":{:.1}}}",
         json(&name),
         json(&match picture {
             Picture::Planes => format!("{} in three planes", h264.name()),
