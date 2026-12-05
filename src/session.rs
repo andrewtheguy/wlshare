@@ -291,10 +291,23 @@ impl Writer {
     }
 
     async fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
-        match &mut self.sealer {
-            Some(sealer) => self.inner.write_all(&sealer.frame(message)).await,
-            None => self.inner.write_all(message).await,
-        }
+        self.send_timed(message).await.map(drop)
+    }
+
+    /// [`Self::send`], and how long the socket took the message once it was
+    /// sealed: the time it had no room for it, the sealing left out.
+    async fn send_timed(&mut self, message: &[u8]) -> std::io::Result<Duration> {
+        let sealed;
+        let bytes = match &mut self.sealer {
+            Some(sealer) => {
+                sealed = sealer.frame(message);
+                &sealed[..]
+            }
+            None => message,
+        };
+        let start = Instant::now();
+        self.inner.write_all(bytes).await?;
+        Ok(start.elapsed())
     }
 }
 
@@ -2341,7 +2354,12 @@ impl Session {
             self.fence_outstanding = true;
         }
         let sent = Instant::now();
-        writer.send(&self.out).await.context("writing an update")?;
+        // How long the socket had no room for the update, which the walk
+        // hears now or with the fence.
+        let blocked = writer
+            .send_timed(&self.out)
+            .await
+            .context("writing an update")?;
         let verdict = !update.keyframe && !update.tick;
         if update.keyframe {
             // The updates behind it queue behind its crossing.
@@ -2356,9 +2374,6 @@ impl Session {
         self.tiles_quiet = update.stopped;
         self.frame_sent = Some(sent);
         let now = Instant::now();
-        // How long the socket had no room for the update, which the walk
-        // hears now or with the fence.
-        let blocked = now.saturating_duration_since(sent);
         if verdict {
             let moved = self.walk.written(blocked, self.fence_supported, now);
             self.follow_walk(moved);
