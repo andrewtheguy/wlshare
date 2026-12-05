@@ -33,18 +33,12 @@
 //! place through it ([`QualityWalk::settle`]): the link did not get any wider
 //! because the screen stopped.
 //!
-//! A walk that is not lag-aware — the held tiles picture's — hears nothing in
-//! a fence or a paint window, however late, and moves on a blocked write
-//! alone: pressure, the walk's historical shape.
-//!
 //! Pure, and takes `now` rather than reading a clock, so every decision is
 //! testable without waiting for one. The thresholds and steps were settled by
 //! measurement on shaped links, and the reasons are on each.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
-
-use wlshare_proto::tiles::TilesPicture;
 
 use crate::rfb::{QUALITY_MAX, QUALITY_MIN};
 
@@ -108,8 +102,7 @@ const CLEAR_FRAMES: u32 = 4;
 /// second's wait had put the step after. A third of a second, or 20 ms of
 /// queue, cost a drag at 2 Mbit/s 6–7% of its latency. A write that did not
 /// block is no evidence of this: it says nothing of the queue past the
-/// socket, and a walk that hears only writes, or is not lag-aware, climbs at
-/// the pace it did.
+/// socket, and a walk that hears only writes climbs at the pace it did.
 const LAG_IDLE: Duration = Duration::from_millis(15);
 /// See [`LAG_IDLE`].
 const CLIMB_SPAN: Duration = Duration::from_millis(500);
@@ -232,10 +225,6 @@ pub struct Pace {
 pub struct QualityWalk {
     /// The configured quality: the finest this ever asks for.
     ceiling: u8,
-    /// Whether the client's lag, as its fences or its paint window report it,
-    /// is a signal this walk listens to. The held tiles picture's is not: the
-    /// walk keeps its historical shape, pressure only.
-    lag_aware: bool,
     /// The interval frames come at on a link that is not slowed, which a
     /// slowed link's is doubled from.
     frame: Duration,
@@ -284,34 +273,25 @@ pub struct QualityWalk {
 }
 
 impl QualityWalk {
-    /// The walk a tiles picture is paced by, `frame` apart at most. Neither
-    /// is coded at the walk's dial: a held one's streams are at wlshare's
-    /// whatever the link does, and a lossless one has none. A lossless one's
-    /// ceiling is the floor, so the lag slows its frames alone; a held one's
-    /// hears no lag, only a blocked write, and gives up wlshare's dial ahead
-    /// of its frames as the video's does, steps that change nothing it
-    /// sends before the frames go.
-    pub fn tiles(picture: TilesPicture, frame: Duration) -> Self {
-        match picture {
-            TilesPicture::Lossless => Self::new(QUALITY_FLOOR, frame, true),
-            TilesPicture::Held => Self::new(crate::rfb::QUALITY, frame, false),
-        }
+    /// The walk the tiles picture is paced by, `frame` apart at most. Neither
+    /// of its pictures is coded at the walk's dial: a held one's streams are
+    /// at wlshare's whatever the link does, and a lossless one has none. Its
+    /// ceiling is the floor, so the lag slows its frames alone.
+    pub fn tiles(frame: Duration) -> Self {
+        Self::new(QUALITY_FLOOR, frame)
     }
 
     /// A walk that starts at `ceiling` and goes down to [`QUALITY_FLOOR`], on
-    /// frames that come `frame` apart when the link is not slowed; `adaptive`
-    /// is whether the client's lag moves it, and without it only a blocked
-    /// write does.
+    /// frames that come `frame` apart when the link is not slowed.
     ///
     /// `ceiling` is clamped to the dial as the encoder clamps it: a walk above
     /// [`QUALITY_MAX`] would spend its first steps down where the encoder had
     /// already stopped, giving up nothing while the link fell further behind,
     /// and one below [`QUALITY_MIN`] would hold a quality the encoder is not at.
-    pub fn new(ceiling: u8, frame: Duration, adaptive: bool) -> Self {
+    pub fn new(ceiling: u8, frame: Duration) -> Self {
         let ceiling = ceiling.clamp(QUALITY_MIN, QUALITY_MAX);
         Self {
             ceiling,
-            lag_aware: adaptive,
             frame,
             quality: ceiling,
             floor: QUALITY_FLOOR.min(ceiling),
@@ -333,12 +313,6 @@ impl QualityWalk {
     #[cfg(test)]
     pub fn ceiling(&self) -> u8 {
         self.ceiling
-    }
-
-    /// Whether the client's lag is a signal this walk listens to.
-    #[cfg(test)]
-    pub fn lag_aware(&self) -> bool {
-        self.lag_aware
     }
 
     /// The quality in force.
@@ -368,7 +342,7 @@ impl QualityWalk {
 
     /// The link's own round trip: the least delivery of the last
     /// [`BASELINE_WINDOW`], of which the rest of a delivery is queueing;
-    /// zero before one, or on a walk that is not lag-aware.
+    /// zero before one.
     pub fn floor(&self) -> Duration {
         self.recent
             .iter()
@@ -382,12 +356,8 @@ impl QualityWalk {
     /// is one — a delta frame at the walk's quality. A keyframe is the whole
     /// picture again and slow by its nature, and so is what the tiles send on
     /// their tick; the frames behind either carry any lag they cause. Returns
-    /// where the walk stands if the dial moved. Nothing, ever, on a walk that
-    /// is not lag-aware.
+    /// where the walk stands if the dial moved.
     pub fn fenced(&mut self, delivery: Duration, verdict: bool, now: Instant) -> Option<Pace> {
-        if !self.lag_aware {
-            return None;
-        }
         while self
             .recent
             .front()
@@ -404,27 +374,24 @@ impl QualityWalk {
 
     /// A delta frame took `blocked` to write: time the socket had no room for
     /// it, which is queueing already. `fenced` is whether the frame's fence is
-    /// still to come: a lag-aware walk then waits for the delivery it reports,
-    /// which this time is part of, while a walk that is not hears the
-    /// pressure here — the one signal it takes, fence or no fence.
+    /// still to come: the walk then waits for the delivery it reports, which
+    /// this time is part of.
     pub fn written(&mut self, blocked: Duration, fenced: bool, now: Instant) -> Option<Pace> {
-        if fenced && self.lag_aware {
+        if fenced {
             return None;
         }
         self.hear(blocked, None, now)
     }
 
     /// A delta frame's verdict: how long queueing it `blocked`, and how far
-    /// behind the client's `lag` is, already less the link's floor. A walk that
-    /// is not lag-aware reads the first alone. Returns where the walk stands if
-    /// the dial moved.
+    /// behind the client's `lag` is, already less the link's floor. Returns
+    /// where the walk stands if the dial moved.
     pub fn observe(&mut self, blocked: Duration, lag: Duration, now: Instant) -> Option<Pace> {
         self.hear(blocked, Some(lag), now)
     }
 
     /// A delta frame's verdict, its `lag` `None` where nothing measured it.
     fn hear(&mut self, blocked: Duration, lag: Option<Duration>, now: Instant) -> Option<Pace> {
-        let lag = lag.filter(|_| self.lag_aware);
         let queued = lag.map(|lag| lag.max(blocked));
         let lag = lag.unwrap_or_default();
         if self.held_until.is_some_and(|until| now < until) {
@@ -633,10 +600,10 @@ mod tests {
     /// A 60 Hz capture, `max_fps = 60`: slowed once, 30 Hz.
     const CAPTURE: Duration = Duration::from_micros(16_667);
 
-    /// A lag-aware walk that has learnt a 40 ms link floor from one clear
+    /// A walk that has learnt a 40 ms link floor from one clear
     /// delivery.
     fn walk(ceiling: u8, start: Instant) -> QualityWalk {
-        let mut walk = QualityWalk::new(ceiling, CAPTURE, true);
+        let mut walk = QualityWalk::new(ceiling, CAPTURE);
         assert_eq!(walk.fenced(40 * MS, true, start), None);
         walk
     }
@@ -654,8 +621,8 @@ mod tests {
         (moved, at)
     }
 
-    /// `count` frames 33 ms apart from `at` whose push did not block and whose
-    /// window is not behind: the last move, and when they ended.
+    /// `count` frames 33 ms apart from `at` whose write did not block, no fence
+    /// to come: the last move, and when they ended.
     fn clear_pushes(
         walk: &mut QualityWalk,
         count: u32,
@@ -664,7 +631,7 @@ mod tests {
         let mut moved = None;
         for _ in 0..count {
             at += 33 * MS;
-            if let Some(pace) = walk.observe(Duration::ZERO, Duration::ZERO, at) {
+            if let Some(pace) = walk.written(Duration::ZERO, false, at) {
                 moved = Some(pace);
             }
         }
@@ -688,7 +655,7 @@ mod tests {
     #[test]
     fn a_clear_link_stays_on_the_ceiling() {
         let start = Instant::now();
-        let mut walk = QualityWalk::new(30, CAPTURE, false);
+        let mut walk = QualityWalk::new(30, CAPTURE);
         let (moved, _) = clear_pushes(&mut walk, CLEAR_RUN * 4, start);
         assert_eq!(moved, None);
         assert_eq!(
@@ -721,7 +688,7 @@ mod tests {
             walk.fenced(140 * MS, true, start).map(|pace| pace.quality),
             Some(QUALITY_MAX - STEP_DOWN)
         );
-        let bottom = QualityWalk::new(0, CAPTURE, true);
+        let bottom = QualityWalk::new(0, CAPTURE);
         assert_eq!(bottom.ceiling(), QUALITY_MIN);
         assert_eq!(
             bottom.pace(),
@@ -841,26 +808,26 @@ mod tests {
         assert_eq!(walk.quality(), QUALITY_FLOOR);
     }
 
-    /// A push that blocked is the same verdict as a client behind, on a walk
-    /// that is not lag-aware too, and the cooldown holds the next ones off
-    /// without stopping them being counted.
+    /// A write that blocked, no fence to come, is the same verdict as a client
+    /// behind, and the cooldown holds the next ones off without stopping them
+    /// being counted.
     #[test]
     fn a_blocked_push_gives_quality_up_and_a_clear_link_takes_it_back() {
         let start = Instant::now();
-        let mut walk = QualityWalk::new(40, CAPTURE, false);
-        assert_eq!(walk.observe(BEHIND_BLOCK, Duration::ZERO, start), None);
+        let mut walk = QualityWalk::new(40, CAPTURE);
+        assert_eq!(walk.written(BEHIND_BLOCK, false, start), None);
         assert_eq!(
-            walk.observe(BEHIND_BLOCK, Duration::ZERO, start),
+            walk.written(BEHIND_BLOCK, false, start),
             Some(Pace {
                 quality: 30,
                 interval: CAPTURE
             })
         );
-        assert_eq!(walk.observe(BEHIND_BLOCK, Duration::ZERO, start), None);
-        assert_eq!(walk.observe(BEHIND_BLOCK, Duration::ZERO, start), None);
+        assert_eq!(walk.written(BEHIND_BLOCK, false, start), None);
+        assert_eq!(walk.written(BEHIND_BLOCK, false, start), None);
         let later = start + ADJUST_COOLDOWN;
         assert_eq!(
-            walk.observe(BEHIND_BLOCK, Duration::ZERO, later)
+            walk.written(BEHIND_BLOCK, false, later)
                 .map(|pace| pace.quality),
             Some(20)
         );
@@ -899,12 +866,11 @@ mod tests {
                 interval: CAPTURE * 2
             })
         );
-        // The push blocking that long is the same verdict, on a walk that is
-        // not lag-aware too.
-        let mut blocked = QualityWalk::new(90, CAPTURE, false);
-        blocked.observe(LAG_SEVERE, Duration::ZERO, start);
+        // A write blocking that long, no fence to come, is the same verdict.
+        let mut blocked = QualityWalk::new(90, CAPTURE);
+        blocked.written(LAG_SEVERE, false, start);
         assert_eq!(
-            blocked.observe(LAG_SEVERE, Duration::ZERO, start),
+            blocked.written(LAG_SEVERE, false, start),
             Some(Pace {
                 quality: 60,
                 interval: CAPTURE * 2
@@ -1287,19 +1253,9 @@ mod tests {
             "the settle's frames were climbed sooner"
         );
 
-        // A push that did not block says nothing of the queue past the socket.
-        let mut pressed = QualityWalk::new(90, CAPTURE, false);
-        pressed.observe(BEHIND_BLOCK, Duration::ZERO, start);
-        pressed.observe(BEHIND_BLOCK, Duration::ZERO, start);
-        let (moved, at) = clear_pushes(&mut pressed, CLEAR_RUN, start);
-        assert_eq!(moved.map(|pace| pace.quality), Some(83));
-        assert_eq!(
-            clear_pushes(&mut pressed, 17, at).0,
-            None,
-            "a walk that is not lag-aware was climbed sooner"
-        );
-        // Nor does it on a lag-aware walk whose client answers no fence.
-        let mut unfenced = QualityWalk::new(90, CAPTURE, true);
+        // A write that did not block says nothing of the queue past the
+        // socket, where the client answers no fence.
+        let mut unfenced = QualityWalk::new(90, CAPTURE);
         unfenced.written(BEHIND_BLOCK, false, start);
         unfenced.written(BEHIND_BLOCK, false, start);
         let mut at = start;
@@ -1322,7 +1278,7 @@ mod tests {
     #[test]
     fn a_frame_that_is_no_verdict_can_still_teach_the_floor() {
         let start = Instant::now();
-        let mut walk = QualityWalk::new(60, CAPTURE, true);
+        let mut walk = QualityWalk::new(60, CAPTURE);
         for _ in 0..5 {
             assert_eq!(walk.fenced(400 * MS, false, start), None);
         }
@@ -1352,7 +1308,7 @@ mod tests {
         }
         assert_eq!(walk.quality(), 50);
         // The same band on a lag already floored.
-        let mut walk = QualityWalk::new(30, CAPTURE, true);
+        let mut walk = QualityWalk::new(30, CAPTURE);
         walk.observe(BEHIND_BLOCK, Duration::ZERO, start);
         assert_eq!(
             walk.observe(BEHIND_BLOCK, Duration::ZERO, start)
@@ -1439,7 +1395,7 @@ mod tests {
     #[test]
     fn a_blocked_write_is_lag_without_a_floor() {
         let start = Instant::now();
-        let mut walk = QualityWalk::new(60, CAPTURE, true);
+        let mut walk = QualityWalk::new(60, CAPTURE);
         assert_eq!(walk.written(80 * MS, false, start), None);
         assert_eq!(
             walk.written(80 * MS, false, start).map(|pace| pace.quality),
@@ -1447,52 +1403,25 @@ mod tests {
         );
     }
 
-    /// With a fence to come, a lag-aware walk leaves the write to the fence:
-    /// the delivery it reports has the blocked time in it, and hearing both
-    /// would make one frame two verdicts.
+    /// With a fence to come, the walk leaves the write to the fence: the
+    /// delivery it reports has the blocked time in it, and hearing both would
+    /// make one frame two verdicts.
     #[test]
-    fn a_lag_aware_walk_leaves_a_fenced_write_to_its_fence() {
+    fn a_fenced_write_is_left_to_its_fence() {
         let start = Instant::now();
-        let mut walk = QualityWalk::new(60, CAPTURE, true);
+        let mut walk = QualityWalk::new(60, CAPTURE);
         for _ in 0..8 {
             assert_eq!(walk.written(400 * MS, true, start), None);
         }
         assert_eq!(walk.quality(), 60);
     }
 
-    /// The held tiles picture gets a walk that is not lag-aware: its fences
-    /// and its paint window say nothing, however late,
-    /// and only a blocked write — pressure, the walk's historical shape —
-    /// moves it, whether or not a fence follows the write.
+    /// The walk gives quality up on the client's lag alone: the push never
+    /// blocked, which is the case a paint window measures.
     #[test]
-    fn a_walk_that_is_not_lag_aware_hears_nothing_but_pressure() {
+    fn the_walk_gives_up_quality_on_lag_alone() {
         let start = Instant::now();
-        let mut walk = QualityWalk::new(60, CAPTURE, false);
-        assert!(!walk.lag_aware());
-        for _ in 0..8 {
-            assert_eq!(walk.fenced(400 * MS, true, start), None);
-            assert_eq!(walk.observe(Duration::ZERO, LAG_BEHIND * 4, start), None);
-        }
-        assert_eq!(walk.quality(), 60);
-        assert_eq!(walk.written(80 * MS, true, start), None);
-        assert_eq!(
-            walk.written(80 * MS, true, start).map(|pace| pace.quality),
-            Some(50)
-        );
-        let mut walk = QualityWalk::new(60, CAPTURE, false);
-        assert_eq!(walk.written(80 * MS, false, start), None);
-        assert_eq!(
-            walk.written(80 * MS, false, start).map(|pace| pace.quality),
-            Some(50)
-        );
-    }
-
-    /// A lag-aware walk gives quality up on the client's lag alone: the push
-    /// never blocked, which is the case a paint window measures.
-    #[test]
-    fn a_lag_aware_walk_gives_up_quality_on_lag_alone() {
-        let start = Instant::now();
-        let mut walk = QualityWalk::new(30, CAPTURE, true);
+        let mut walk = QualityWalk::new(30, CAPTURE);
         assert_eq!(walk.observe(Duration::ZERO, LAG_BEHIND, start), None);
         assert_eq!(
             walk.observe(Duration::ZERO, LAG_BEHIND, start)

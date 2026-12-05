@@ -61,18 +61,17 @@ def check_section(name, rows):
 
 
 def walk_section(rows):
-    # walk-sim's video is at wlshare's dial throughout, its walk the frames'
-    # alone and never held; tiles-walk-sim's holds it or, lossless, has none
-    # and walks the frames alone.
-    out = ["## walk-sim", "", "| capture | picture | link Mbit/s | rtt | ceiling | walk | frames/s | motion q mean | p10 | shown mean ms | p50 | p95 | max | delivery p50 ms | p95 | Mbit/s | moves | down |", "|---|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    # walk-sim's video walks its dial and its frames; tiles-walk-sim's
+    # pictures are coded at no dial of the walk's, which slows their frames
+    # alone.
+    out = ["## walk-sim", "", "| capture | picture | link Mbit/s | rtt | ceiling | frames/s | motion q mean | p10 | shown mean ms | p50 | p95 | max | delivery p50 ms | p95 | Mbit/s | moves | down |", "|---|---|---|" + "---:|" * 14]
     for r in rows:
         link = ", ".join(f"{s['mbps']:g}" + (f" from {s['from_s']:g} s" if s["from_s"] else "") for s in r["link"])
         video = r["picture"] == "video"
-        ceiling = r["quality"] if video else r["ceiling"]
-        mean, p10 = (ceiling, ceiling) if video else (r["motion_q_mean"], r["motion_q_p10"])
         picture = "WLSV" if video else r["picture"]
-        walk = "lossless" if r["picture"] == "lossless" else "held" if r.get("held") else "walked"
-        out.append(f"| {r['capture']} | {picture} | {link} | {r['rtt_ms']:g} | {ceiling} | {walk} | {r['fps']:.1f} | {mean:.1f} | {p10:.0f} | {r['shown_mean_ms']:.0f} | {r['shown_p50_ms']:.0f} | {r['shown_p95_ms']:.0f} | {r['shown_max_ms']:.0f} | {r['delivery_p50_ms']:.0f} | {r['delivery_p95_ms']:.0f} | {r['mbps']:.2f} | {r['moves']} | {r['downs']} |")
+        ceiling = r["ceiling"] if video else "–"
+        dial = f"{r['motion_q_mean']:.1f} | {r['motion_q_p10']:.0f}" if video else "– | –"
+        out.append(f"| {r['capture']} | {picture} | {link} | {r['rtt_ms']:g} | {ceiling} | {r['fps']:.1f} | {dial} | {r['shown_mean_ms']:.0f} | {r['shown_p50_ms']:.0f} | {r['shown_p95_ms']:.0f} | {r['shown_max_ms']:.0f} | {r['delivery_p50_ms']:.0f} | {r['delivery_p95_ms']:.0f} | {r['mbps']:.2f} | {r['moves']} | {r['downs']} |")
     return out
 
 

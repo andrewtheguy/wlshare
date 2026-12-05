@@ -69,8 +69,8 @@
 //! lossless WebP tiles where the desktop changed and a frame of a stream of its own
 //! for each region that moves ([`crate::rfb::tiles`]): H.264 by the encoder
 //! the daemon found at startup ([`crate::h264`]), the host's hardware or
-//! libx264, on a coder the session opens for each tiles picture it makes; a
-//! coder that cannot be opened, or fails a stream, ends the session. The damage since the
+//! libx264, on a coder the session opens for each held tiles picture it
+//! makes, a lossless one having no stream; a coder that cannot be opened, or fails a stream, ends the session. The damage since the
 //! client's last update is copied out of the framebuffer under the lock into
 //! the encoder's own picture, and coded on the worker once it is let go, as a
 //! video frame is; a damage that changes nothing the client holds sends nothing.
@@ -707,6 +707,31 @@ struct Session {
     out: Vec<u8>,
 }
 
+/// The tiles encoder's picture for the one the client's list asks for: a
+/// held one's regions on a coder of the daemon's H.264 encoder, opened for
+/// them, and a lossless one with none.
+fn tiles_picture(
+    h264: &crate::h264::Encoder,
+    picture: TilesPicture,
+) -> anyhow::Result<crate::rfb::tiles::Picture> {
+    Ok(match picture {
+        TilesPicture::Held => {
+            // Opening a VA-API device blocks, as coding does. Its streams
+            // said to be the tiles' regions.
+            let coder = tokio::task::block_in_place(|| h264.coder())
+                .map(crate::h264::Coder::for_regions)
+                .with_context(|| {
+                    format!(
+                        "opening the H.264 encoder ({}) for the tiles picture",
+                        h264.name()
+                    )
+                })?;
+            crate::rfb::tiles::Picture::Held(Box::new(coder))
+        }
+        TilesPicture::Lossless => crate::rfb::tiles::Picture::Lossless,
+    })
+}
+
 /// A damaged rectangle and its pixels, taken out of the framebuffer.
 struct Piece {
     rect: Rect,
@@ -770,7 +795,7 @@ impl Session {
         frames: watch::Receiver<u64>,
         known_size: (u16, u16),
     ) -> Self {
-        let walk = QualityWalk::new(crate::rfb::QUALITY, config.capture, true);
+        let walk = QualityWalk::new(crate::rfb::QUALITY, config.capture);
         Self {
             id,
             desk,
@@ -1106,7 +1131,7 @@ impl Session {
                 if video && (!self.use_video || self.use_tiles || recoded) {
                     // The walk was the tiles picture's, where that was listed,
                     // or the other codec's stream's.
-                    self.walk = QualityWalk::new(crate::rfb::QUALITY, self.config.capture, true);
+                    self.walk = QualityWalk::new(crate::rfb::QUALITY, self.config.capture);
                 }
                 if recoded {
                     // The encoder is made again at the next frame, whose
@@ -1150,21 +1175,19 @@ impl Session {
                     if !self.use_tiles {
                         self.tiles = None;
                         self.seen = 0;
+                        // The walk was the video stream's, whose dial the
+                        // tiles picture is not coded at, or none's.
+                        self.walk = QualityWalk::tiles(self.config.capture);
                     } else if picture != self.tiles_picture {
                         // A new picture: what the client holds was coded against the old one, so it
                         // starts over whole at the next update, whether or not
                         // the desktop changed, every live stream ended first.
                         if let Some(encoder) = &mut self.tiles {
-                            encoder.set_picture(picture);
+                            encoder.set_picture(tiles_picture(&self.config.h264, picture)?);
                         }
                         self.seen = 0;
                     }
                     self.tiles_picture = picture;
-                    if changed {
-                        // The picture's own walk, from its start: no stream
-                        // of the one before runs on under it.
-                        self.walk = QualityWalk::tiles(picture, self.config.capture);
-                    }
                 } else if self.use_tiles {
                     // What the client holds may be a stream's lossy picture
                     // where something moved, and its streams are over.
@@ -1884,21 +1907,11 @@ impl Session {
                         break fb;
                     }
                     drop(fb);
-                    // Opening a VA-API device blocks, as coding does.
-                    // Its streams said to be the tiles' regions.
-                    let coder = tokio::task::block_in_place(|| self.config.h264.coder())
-                        .map(crate::h264::Coder::for_regions)
-                        .with_context(|| {
-                            format!(
-                                "opening the H.264 encoder ({}) for the tiles picture",
-                                self.config.h264.name()
-                            )
-                        })?;
+                    let picture = tiles_picture(&self.config.h264, self.tiles_picture)?;
                     let mut encoder =
-                        TilesEncoder::new(width, height, self.tiles_picture, Box::new(coder))
-                            .with_context(|| {
-                                format!("starting the tiles picture of a {width}x{height} desktop")
-                            })?;
+                        TilesEncoder::new(width, height, picture).with_context(|| {
+                            format!("starting the tiles picture of a {width}x{height} desktop")
+                        })?;
                     encoder.set_debug(self.config.motion_debug);
                     // The client keeps its cache of tiles through the new
                     // size, and so does the record of it.
@@ -2746,8 +2759,7 @@ mod pacing_tests {
             TilesEncoder::new(
                 w,
                 h,
-                session.tiles_picture,
-                Box::new(session.config.h264.coder().unwrap()),
+                crate::rfb::tiles::Picture::Held(Box::new(session.config.h264.coder().unwrap())),
             )
             .unwrap(),
         );
@@ -3034,7 +3046,7 @@ mod pacing_tests {
 
         let start = Instant::now();
         // On the floor, a link 100 ms behind its best slows the frames.
-        session.walk = QualityWalk::new(QUALITY_FLOOR, session.config.capture, true);
+        session.walk = QualityWalk::new(QUALITY_FLOOR, session.config.capture);
         session.walk.fenced(Duration::from_millis(40), true, start);
         for _ in 0..2 {
             session.walk.fenced(Duration::from_millis(140), true, start);

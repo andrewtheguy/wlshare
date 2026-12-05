@@ -329,7 +329,7 @@ fn main() -> Result<(), Error> {
 
     // A 30 Hz capture, the daemon's default.
     let base = Instant::now();
-    let mut walk = QualityWalk::new(rfb::QUALITY, Duration::from_micros(33_333), true);
+    let mut walk = QualityWalk::new(rfb::QUALITY, Duration::from_micros(33_333));
     let mut encoder: Option<VideoEncoder> = None;
     let mut now = Duration::ZERO;
     // The desktop as it stands and what changed since the client's last frame.

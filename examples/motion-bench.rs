@@ -112,7 +112,7 @@ use yuv::{YuvPlanarImage, YuvRange, YuvStandardMatrix};
 use crate::rfb::Rect;
 use crate::rfb::client::{self, RectBody, ServerMsg, TileBody};
 use crate::rfb::msg;
-use crate::rfb::tiles::TilesEncoder;
+use crate::rfb::tiles::{Picture, TilesEncoder};
 use crate::rfb::video::VideoEncoder;
 
 /// How long the encoder's threads are left before the processor clock is
@@ -222,9 +222,13 @@ fn parse_args() -> Result<Args, String> {
 }
 
 impl Args {
-    /// The tiles picture coded.
-    fn picture(&self) -> TilesPicture {
-        self.picture
+    /// The tiles picture coded, a held one's regions on a coder of
+    /// `encoder`'s opened for it, as a session opens one.
+    fn picture(&self, encoder: &h264::Encoder) -> Result<Picture, Error> {
+        Ok(match self.picture {
+            TilesPicture::Held => Picture::Held(Box::new(encoder.coder()?)),
+            TilesPicture::Lossless => Picture::Lossless,
+        })
     }
 }
 
@@ -640,15 +644,14 @@ struct Tiles {
 
 impl Tiles {
     /// The tiles of a desktop of `size` drawn at `scale` as `args` ask,
-    /// its regions on a coder of `encoder`'s opened for it, as a session opens one.
+    /// a held picture's regions by `encoder`.
     fn new(
         size: (u16, u16),
         scale: f64,
         args: &Args,
         encoder: &h264::Encoder,
     ) -> Result<Self, Error> {
-        let mut tiles =
-            TilesEncoder::new(size.0, size.1, args.picture(), Box::new(encoder.coder()?))?;
+        let mut tiles = TilesEncoder::new(size.0, size.1, args.picture(encoder)?)?;
         tiles.set_scale(scale);
         tiles.set_debug(args.motion_debug);
         Ok(Self {
