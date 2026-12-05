@@ -68,8 +68,8 @@
 //! the encoder's time follows the area that moves. It is 4:2:0 at wlshare's
 //! dial, held there: what a stream loses of a picture lasts
 //! only while the region moves, since it settles. The encoder is the
-//! [`VideoCoder`] the daemon hands this one, its host's H.264 encoder, on a
-//! held list alone: the
+//! [`VideoCoder`] a held list's picture carries ([`Picture::Held`]), its
+//! host's H.264 encoder: the
 //! hardware's, where a region costs the processor its conversion alone, or
 //! else libx264 (`src/h264/x264.rs`). A coder that refuses a stream, or
 //! fails one midway, fails the encode: a region has no other codec.
@@ -117,7 +117,7 @@ use std::time::Duration;
 use thiserror::Error;
 use xxhash_rust::xxh3::xxh3_64;
 
-use wlshare_proto::tiles::{CACHE_SLOTS, MarkWhy, TileHeader, TilesPicture};
+use wlshare_proto::tiles::{CACHE_SLOTS, MarkWhy, TileHeader};
 
 use crate::rfb::{CoderError, Rect, VideoCoder, VideoStream, webp};
 
@@ -1101,6 +1101,15 @@ impl Cache {
 
 // ── The encoder ──────────────────────────────────────────────────────────────
 
+/// The picture the client's list asks for, as the encoder codes it.
+pub enum Picture {
+    /// Every still a WebP, and every region a stream of this coder's.
+    Held(Box<dyn VideoCoder>),
+    /// Every still tile a planar bitmap and every moving one a median
+    /// predictor's residuals: no stream, and so no coder.
+    Lossless,
+}
+
 /// One tile of a still's run: the tile, the part of it the still covers, and
 /// where that is the whole tile, its key for the cache ([`tile_key`]).
 type StillTile = ((u16, u16), Area, Option<(u64, bool)>);
@@ -1346,19 +1355,14 @@ pub struct TilesEncoder {
     /// What the last piece a held list's settle coded cost a pixel that
     /// differs from the one to its left, in bytes.
     settle_rate: f64,
-    /// wlshare's dial: what the streams are coded at.
-    dial: u8,
     /// The fewest moving tiles a region is laid out over, for the scale the
     /// output is drawn at ([`stream_cells`]).
     stream_cells: u32,
     /// When a read last found a tile changed.
     changed_at: Duration,
-    /// The coder every stream is opened on.
-    coder: Box<dyn VideoCoder>,
-    /// The picture the client's list asks for: on a held one every still is
-    /// a WebP, and on a lossless one every still tile a planar bitmap and
-    /// every moving one a median predictor's residuals.
-    picture: TilesPicture,
+    /// The picture the client's list asks for, a held one with the coder
+    /// every stream is opened on.
+    picture: Picture,
     /// A lossless list's still stream, from its first STILL; none where it
     /// starts over, with the picture or the client's cache.
     still_stream: Option<planar::StillStream>,
@@ -1367,15 +1371,9 @@ pub struct TilesEncoder {
 }
 
 impl TilesEncoder {
-    /// An encoder for a `width`×`height` desktop whose streams are `coder`'s,
-    /// of the picture the client's list asks for. The client holds nothing
-    /// of it yet.
-    pub fn new(
-        width: u16,
-        height: u16,
-        picture: TilesPicture,
-        coder: Box<dyn VideoCoder>,
-    ) -> Result<Self, TilesError> {
+    /// An encoder for a `width`×`height` desktop, of the picture the client's
+    /// list asks for. The client holds nothing of it yet.
+    pub fn new(width: u16, height: u16, picture: Picture) -> Result<Self, TilesError> {
         if width == 0 || height == 0 {
             return Err(TilesError::Empty(width, height));
         }
@@ -1408,10 +1406,8 @@ impl TilesEncoder {
             pace: 0,
             easing_from: None,
             settle_rate: SETTLE_RATE_GUESS,
-            dial: crate::rfb::QUALITY,
             stream_cells: MIN_STREAM_CELLS,
             changed_at: Duration::ZERO,
-            coder,
             picture,
             still_stream: None,
             debug: false,
@@ -1451,7 +1447,7 @@ impl TilesEncoder {
     /// new one would owe, so the picture starts over as [`Self::forget`]
     /// starts it, every live stream's END owed first. The cache is kept:
     /// every tile in it is lossless.
-    pub fn set_picture(&mut self, picture: TilesPicture) {
+    pub fn set_picture(&mut self, picture: Picture) {
         self.picture = picture;
         self.forget();
     }
@@ -2170,7 +2166,7 @@ impl TilesEncoder {
                     extend(&mut runs, part);
                 }
                 if self.debug
-                    && self.picture == TilesPicture::Held
+                    && matches!(self.picture, Picture::Held(_))
                     && let Some(part) = differing(&self.mirror, self.stride, pixels, stride, part)
                 {
                     if carried {
@@ -2200,12 +2196,10 @@ impl TilesEncoder {
 
     /// Append to `out` the rectangles of what is owed at `now`, and return how
     /// many: the ENDs of streams [`Self::forget`] ended, the copies and the
-    /// stills the reads owe, a round of the streams after a read — the
-    /// regions laid out again and every stream the damage fell on coded —
-    /// and, at its time ([`Self::tick_at`]), the streams whose motion stopped
-    /// ended and the tiles still long enough settled; last, as
-    /// stills, what changed under a stream that ended here that no frame of it
-    /// carried. None when nothing is owed, which is no update to send.
+    /// stills the reads owe, and on a held list what its streams owe besides
+    /// ([`Self::held_update`]); a lossless one's stills are exact as they
+    /// go, so nothing streams and nothing is owed after them. None when
+    /// nothing is owed, which is no update to send.
     ///
     /// Tens of milliseconds for a desktop that changed all over. An error
     /// takes back the rectangle it was in, and leaves the ones before it.
@@ -2230,23 +2224,50 @@ impl TilesEncoder {
             );
         }
         let stills = std::mem::take(&mut self.stills);
-        let fresh = self.fresh.take();
-        let carried = std::mem::take(&mut self.carried);
         if !stills.is_empty() && std::mem::take(&mut self.restarting) {
             out.keyframe = true;
         }
-        let mut owed_round = false;
-        if self.picture == TilesPicture::Held {
-            // Ahead of the stills, a change past which would end one of
-            // them for a region over the box around it, with no word that
-            // the coder makes no frame, and the next a second on.
-            self.expire_unstarted(now);
-            owed_round = self.held_stills(stills, fresh, &carried, moved, now, &mut out)?;
+        // The rectangles the reads brought, the rest the tick's.
+        let brought = if matches!(self.picture, Picture::Held(_)) {
+            self.held_update(stills, moved, now, from, &mut out)?
         } else {
             self.lossless_stills(stills, now, &mut out)?;
-        }
+            out.count
+        };
+        let rects = u16::try_from(out.count).map_err(|_| TilesError::TooMany(out.count))?;
+        Ok(Update {
+            rects,
+            keyframe: out.keyframe,
+            tick: brought == 0,
+            stopped: brought == 0 && self.quiet(now),
+        })
+    }
+
+    /// The rest of a held list's update, after the ENDs and the copies that
+    /// begin at `from` in `out`: the `stills` the reads owe, a round of the
+    /// streams after a read — the regions laid out again and every stream
+    /// the damage fell on coded — and, at its time ([`Self::tick_at`]), the
+    /// streams whose motion stopped ended and the tiles still long enough
+    /// settled; last, as stills, what changed under a stream that ended
+    /// here that no frame of it carried; and the marks. Returns how many
+    /// rectangles the reads brought, the tick's after them.
+    fn held_update(
+        &mut self,
+        stills: Vec<Area>,
+        moved: bool,
+        now: Duration,
+        from: usize,
+        out: &mut Out,
+    ) -> Result<usize, TilesError> {
+        let fresh = self.fresh.take();
+        let carried = std::mem::take(&mut self.carried);
+        // Ahead of the stills, a change past which would end one of them
+        // for a region over the box around it, with no word that the coder
+        // makes no frame, and the next a second on.
+        self.expire_unstarted(now);
+        let owed_round = self.held_stills(stills, fresh, &carried, moved, now, out)?;
         if std::mem::take(&mut self.read) || owed_round {
-            self.round(now, &mut out)?;
+            self.round(now, out)?;
         }
         let brought = out.count;
         // What the reads brought so far, in the pace before the tick measures
@@ -2254,7 +2275,7 @@ impl TilesEncoder {
         // video then playing is the pace its settle will keep to.
         self.observe_pace(now, out.out.len() - from);
         if now >= self.next_tick {
-            self.tick(now, &mut out)?;
+            self.tick(now, out)?;
             // The settle keeps to its pace: never a tick on the heels of the
             // last, however much is owed.
             self.next_tick = now + self.tick_interval();
@@ -2262,17 +2283,13 @@ impl TilesEncoder {
         let after_tick = out.out.len();
         // What the streams that ended here had not carried, after their ENDs;
         // a region it is more than an update's stills for started at once.
+        // None of these is a change: what a region they begin is marked by
+        // is its own rectangle.
         let stills = std::mem::take(&mut self.stills);
-        if self.picture == TilesPicture::Held {
-            // None of these is a change: what a region they begin is marked
-            // by is its own rectangle.
-            if self.held_stills(stills, None, &[], moved, now, &mut out)? {
-                self.round(now, &mut out)?;
-            }
-            self.recover(now, &mut out)?;
-        } else {
-            self.lossless_stills(stills, now, &mut out)?;
+        if self.held_stills(stills, None, &[], moved, now, out)? {
+            self.round(now, out)?;
         }
+        self.recover(now, out)?;
         // And what the streams that ended here brought; a settle's own bytes
         // are none of the pace, or it would raise the rate it keeps to.
         self.observe_pace(now, out.out.len() - after_tick);
@@ -2297,13 +2314,7 @@ impl TilesEncoder {
                 }
             }
         }
-        let rects = u16::try_from(out.count).map_err(|_| TilesError::TooMany(out.count))?;
-        Ok(Update {
-            rects,
-            keyframe: out.keyframe,
-            tick: brought == 0,
-            stopped: brought == 0 && self.quiet(now),
-        })
+        Ok(brought)
     }
 
     /// No tile has changed for [`CLEANUP_IDLE`].
@@ -2348,7 +2359,7 @@ impl TilesEncoder {
         out: &mut Out,
     ) -> Result<(), TilesError> {
         debug_assert!(
-            self.picture != TilesPicture::Lossless,
+            matches!(self.picture, Picture::Held(_)),
             "a lossless list's stills are packed together"
         );
         let tiles: Vec<StillTile> = tiles_of(area)
@@ -2642,7 +2653,8 @@ impl TilesEncoder {
                     headed = true;
                     let header_at = out.header(live.area, header);
                     Ok((
-                        live.stream.encode(!live.started, self.dial, out.out)?,
+                        live.stream
+                            .encode(!live.started, crate::rfb::QUALITY, out.out)?,
                         header_at,
                     ))
                 });
@@ -2718,9 +2730,6 @@ impl TilesEncoder {
             return Ok(());
         }
         self.retuned_at = Some(now);
-        if self.picture != TilesPicture::Held {
-            return Ok(());
-        }
         // A region whose motion has kept to a smaller box for
         // [`SHRINK_AFTER`], or a part of which has not been drawn for
         // [`STILL_AFTER`], is judged again from here, as one a single change
@@ -3010,10 +3019,10 @@ impl TilesEncoder {
         now: Duration,
         cause: Cause,
     ) -> Result<Live, TilesError> {
-        let stream = self
-            .coder
-            .open(area.w(), area.h())
-            .map_err(TilesError::Region)?;
+        let Picture::Held(coder) = &mut self.picture else {
+            unreachable!("a lossless list lays out no region");
+        };
+        let stream = coder.open(area.w(), area.h()).map_err(TilesError::Region)?;
         let cells: Vec<(u16, u16)> = tiles_of(area).map(|(cell, _)| cell).collect();
         for cell in &cells {
             self.debts.insert(*cell, now);
@@ -3703,15 +3712,15 @@ mod tests {
         Duration::from_millis(n)
     }
 
-    /// A list that holds the dial.
-    fn held() -> TilesPicture {
-        TilesPicture::Held
+    /// A held list, its regions on [`Fake`].
+    fn held() -> Picture {
+        Picture::Held(Fake::coder())
     }
 
     /// A list that asks for every tile lossless: planar where it is still,
     /// median residuals where it moves.
-    fn lossless() -> TilesPicture {
-        TilesPicture::Lossless
+    fn lossless() -> Picture {
+        Picture::Lossless
     }
 
     /// A desktop of a soft gradient with
@@ -3935,7 +3944,7 @@ mod tests {
             pixels[row * usize::from(w) * 4..][..usize::from(w) * 4]
                 .copy_from_slice(&[10, 20, 30, 0].repeat(usize::from(w)));
         }
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let first = update(
             &mut encoder,
@@ -4000,7 +4009,7 @@ mod tests {
     fn a_lossless_list_is_sent_exact_tiles_alone() {
         let (w, h) = (256u16, 150u16);
         let mut pixels = soft(w, h, 0);
-        let mut encoder = TilesEncoder::new(w, h, lossless(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, lossless()).unwrap();
         let mut page = Page::new(w, h);
         let first = update(&mut encoder, &mut page, &pixels, None, ms(0));
         assert!(first.keyframe, "the first picture is one");
@@ -4075,7 +4084,7 @@ mod tests {
     #[test]
     fn a_lossless_lists_still_stream_starts_over_with_the_picture_and_the_cache() {
         let (w, h) = (192u16, 64u16);
-        let mut encoder = TilesEncoder::new(w, h, lossless(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, lossless()).unwrap();
         let mut page = Page::new(w, h);
         step(&mut encoder, &mut page, &soft(w, h, 0), None, ms(0));
         step(&mut encoder, &mut page, &soft(w, h, 1), None, ms(1000));
@@ -4106,7 +4115,7 @@ mod tests {
     fn a_lossless_scroll_is_a_copy() {
         let (w, h) = (256u16, 256u16);
         let document = noise(w, 3 * h, 21);
-        let mut encoder = TilesEncoder::new(w, h, lossless(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, lossless()).unwrap();
         let mut page = Page::new(w, h);
         step(
             &mut encoder,
@@ -4145,7 +4154,7 @@ mod tests {
     fn a_change_past_the_stills_goes_as_video_and_settles_at_the_pace() {
         let (w, h) = (640u16, 384u16);
         let pixels = noise(w, h, 71);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let mut out = Vec::new();
         encoder
@@ -4264,7 +4273,7 @@ mod tests {
         let pixels: Vec<u8> = (0..usize::from(h))
             .flat_map(|_| (0..usize::from(w)).flat_map(|x| [(x / 96 % 5) as u8 * 50, 40, 200, 0]))
             .collect();
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let first = update(&mut encoder, &mut page, &pixels, None, ms(0));
         assert!(first.keyframe);
@@ -4285,7 +4294,7 @@ mod tests {
     fn a_video_that_starts_is_a_region_from_its_first_frame() {
         let (w, h) = (640u16, 384u16);
         let mut pixels = vec![0; usize::from(w) * usize::from(h) * 4];
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         assert_eq!(page.starts, 0, "a black desktop within an update's stills");
@@ -4333,7 +4342,7 @@ mod tests {
     fn a_change_past_the_stills_around_a_live_region_takes_it_over() {
         let (w, h) = (640u16, 384u16);
         let mut pixels = vec![0; usize::from(w) * usize::from(h) * 4];
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         let video = Rect {
@@ -4394,7 +4403,7 @@ mod tests {
     fn a_region_past_the_stills_is_whole_tiles() {
         let (w, h) = (640u16, 384u16);
         let mut pixels = vec![0; usize::from(w) * usize::from(h) * 4];
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         // All but the bottom half of the last row of tiles.
@@ -4452,7 +4461,7 @@ mod tests {
     /// began paying.
     #[test]
     fn a_held_tick_eases_in_to_the_pace() {
-        let mut encoder = TilesEncoder::new(64, 64, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(64, 64, held()).unwrap();
         encoder.debts.insert((0, 0), ms(0));
         // A settle that began a second and more ago: eased in.
         encoder.easing_from = Some(ms(0));
@@ -4549,7 +4558,7 @@ mod tests {
     fn a_scroll_past_the_stills_stays_stills() {
         let (w, h) = (1024u16, 512u16);
         let document = noise(w, 3 * h, 72);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &scrolled(&document, w, 0, h));
         let starts = page.starts;
@@ -4584,7 +4593,7 @@ mod tests {
     fn only_tiles_that_changed_are_sent() {
         let (w, h) = (256u16, 128u16);
         let mut pixels = noise(w, h, 2);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         let whole = [Rect {
@@ -4648,7 +4657,7 @@ mod tests {
     fn what_moves_streams_and_settles_lossless() {
         let (w, h) = (640u16, 384u16);
         let mut pixels = noise(w, h, 3);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         let webps = page.webps;
@@ -4699,8 +4708,8 @@ mod tests {
     fn a_region_marked_is_the_same_picture() {
         let (w, h) = (640u16, 384u16);
         let mut pixels = noise(w, h, 3);
-        let mut plain = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
-        let mut marked = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut plain = TilesEncoder::new(w, h, held()).unwrap();
+        let mut marked = TilesEncoder::new(w, h, held()).unwrap();
         marked.set_debug(true);
         for encoder in [&mut plain, &mut marked] {
             encoder.set_scale(2.0);
@@ -4769,7 +4778,7 @@ mod tests {
             height: 360,
         };
         let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         encoder.set_debug(true);
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
@@ -4829,7 +4838,7 @@ mod tests {
             height: 370,
         };
         let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         encoder.set_debug(true);
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
@@ -4892,7 +4901,7 @@ mod tests {
             height: h,
         };
         let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         encoder.set_debug(true);
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
@@ -4943,7 +4952,7 @@ mod tests {
         let (w, h) = (640u16, 384u16);
         let spin = |scale: f64, moving: Rect| {
             let mut pixels = noise(w, h, 4);
-            let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
             encoder.set_scale(scale);
             let mut page = Page::new(w, h);
             let t0 = begin(&mut encoder, &mut page, &pixels);
@@ -5016,7 +5025,7 @@ mod tests {
         };
         let play = |frame: fn(&mut [u8], u16, Rect, u32)| {
             let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-            let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
             let mut page = Page::new(w, h);
             let t0 = begin(&mut encoder, &mut page, &pixels);
             assert_eq!(page.starts, 0, "a flat first picture is stills");
@@ -5055,7 +5064,7 @@ mod tests {
         };
         let play = |moving: Rect, frame: fn(&mut [u8], u16, Rect, u32)| {
             let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-            let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
             let mut page = Page::new(w, h);
             let t0 = begin(&mut encoder, &mut page, &pixels);
             // A window of noise opens over the whole desktop: one change
@@ -5146,7 +5155,7 @@ mod tests {
         };
         let play = |every: u64| {
             let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-            let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
             let mut page = Page::new(w, h);
             let t0 = begin(&mut encoder, &mut page, &pixels);
             paint(&mut pixels, w, whole, 9);
@@ -5215,7 +5224,7 @@ mod tests {
             })
             .collect();
         let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         paint(&mut pixels, w, whole, 9);
@@ -5257,7 +5266,7 @@ mod tests {
     fn a_region_one_change_began_is_judged_before_its_second() {
         let (w, h) = (640u16, 384u16);
         let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels) + ms(5000);
         // A layout with nothing live, 50 ms before the change.
@@ -5306,13 +5315,12 @@ mod tests {
         let mut encoder = TilesEncoder::new(
             w,
             h,
-            held(),
-            Box::new(Fake {
+            Picture::Held(Box::new(Fake {
                 refuse: false,
                 mute: true,
                 fail_after: None,
                 fail_read_after: None,
-            }),
+            })),
         )
         .unwrap();
         let mut page = Page::new(w, h);
@@ -5362,7 +5370,7 @@ mod tests {
         };
         let play = |part: Rect| {
             let mut pixels = noise(w, h, 5);
-            let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
             let mut page = Page::new(w, h);
             let t0 = begin(&mut encoder, &mut page, &pixels);
             let (starts, ends) = (page.starts, page.ends);
@@ -5457,7 +5465,7 @@ mod tests {
         // The page changes for `scroll` frames from the video's 41st.
         for scroll in [1u32, 20] {
             let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-            let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
             let mut page = Page::new(w, h);
             let t0 = begin(&mut encoder, &mut page, &pixels);
             let region = |encoder: &TilesEncoder| {
@@ -5560,7 +5568,7 @@ mod tests {
         // desktop, the box around both.
         let play = |named: &[Rect], ticking: bool| {
             let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-            let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
             let mut page = Page::new(w, h);
             let t0 = begin(&mut encoder, &mut page, &pixels);
             let (first, both) = ([video], [whole]);
@@ -5633,7 +5641,7 @@ mod tests {
             height: 64,
         };
         let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         // A video over all of it for two seconds, then the bar alone for
@@ -5704,7 +5712,8 @@ mod tests {
             height: 128,
         };
         let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-        let mut encoder = TilesEncoder::new(w, h, held(), Box::new(Few { left: 1 })).unwrap();
+        let mut encoder =
+            TilesEncoder::new(w, h, Picture::Held(Box::new(Few { left: 1 }))).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         assert_eq!(page.starts, 0, "a flat first picture is stills");
@@ -5755,7 +5764,7 @@ mod tests {
         };
         for opens in 12..=16u64 {
             let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-            let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
             let mut page = Page::new(w, h);
             let t0 = begin(&mut encoder, &mut page, &pixels);
             for n in 1..=opens + 14 {
@@ -5815,7 +5824,7 @@ mod tests {
             height: 384,
         };
         let mut pixels = vec![255; usize::from(w) * usize::from(h) * 4];
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         // The video's last frame is at 1.8 s.
@@ -5861,13 +5870,12 @@ mod tests {
         let mut encoder = TilesEncoder::new(
             w,
             h,
-            held(),
-            Box::new(Fake {
+            Picture::Held(Box::new(Fake {
                 refuse: false,
                 mute: true,
                 fail_after: None,
                 fail_read_after: None,
-            }),
+            })),
         )
         .unwrap();
         let mut page = Page::new(w, h);
@@ -5925,13 +5933,12 @@ mod tests {
         let mut encoder = TilesEncoder::new(
             w,
             h,
-            held(),
-            Box::new(Fake {
+            Picture::Held(Box::new(Fake {
                 refuse: false,
                 mute: true,
                 fail_after: None,
                 fail_read_after: None,
-            }),
+            })),
         )
         .unwrap();
         let mut page = Page::new(w, h);
@@ -5993,13 +6000,12 @@ mod tests {
         let mut encoder = TilesEncoder::new(
             w,
             h,
-            held(),
-            Box::new(Fake {
+            Picture::Held(Box::new(Fake {
                 refuse: false,
                 mute: true,
                 fail_after: None,
                 fail_read_after: None,
-            }),
+            })),
         )
         .unwrap();
         let mut page = Page::new(w, h);
@@ -6044,7 +6050,7 @@ mod tests {
     fn a_stream_that_ends_sends_what_it_did_not_carry() {
         let (w, h) = (640u16, 384u16);
         let mut pixels = noise(w, h, 5);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         let video = Rect {
@@ -6130,7 +6136,7 @@ mod tests {
     fn a_stream_that_starts_is_no_keyframe() {
         let (w, h) = (640u16, 384u16);
         let mut pixels = noise(w, h, 7);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         let video = Rect {
@@ -6211,7 +6217,7 @@ mod tests {
             from + ms(600)
         }
         let mut pixels = noise(w, h, 21);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         let last = play(&mut encoder, &mut page, &mut pixels, video, t0, 700);
@@ -6283,7 +6289,7 @@ mod tests {
     fn a_new_picture_ends_the_live_streams() {
         let (w, h) = (512u16, 256u16);
         let mut pixels = noise(w, h, 31);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         let video = Rect {
@@ -6326,7 +6332,7 @@ mod tests {
     fn a_redraw_inside_a_stream_codes_nothing() {
         let (w, h) = (512u16, 256u16);
         let mut pixels = noise(w, h, 5);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         let video = Rect {
@@ -6372,7 +6378,7 @@ mod tests {
     fn a_picture_forgotten_ends_its_streams_and_starts_over() {
         let (w, h) = (512u16, 256u16);
         let mut pixels = noise(w, h, 4);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         let video = Rect {
@@ -6437,7 +6443,7 @@ mod tests {
     fn a_tile_shown_again_is_drawn_from_the_cache() {
         let (w, h) = (256u16, 128u16);
         let mut pixels = noise(w, h, 31);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         assert_eq!(
@@ -6550,7 +6556,7 @@ mod tests {
     fn a_flat_tile_is_not_stored() {
         let (w, h) = (128u16, 64u16);
         let mut pixels = noise(w, h, 41);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         assert_eq!(page.stored, 2);
@@ -6605,7 +6611,7 @@ mod tests {
     fn a_picture_forgotten_is_drawn_from_the_cache() {
         let (w, h) = (128u16, 64u16);
         let mut pixels = noise(w, h, 61);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         let text = Rect {
@@ -6673,7 +6679,7 @@ mod tests {
     fn a_new_size_keeps_the_cache() {
         let (w, h) = (128u16, 64u16);
         let pixels = noise(w, h, 62);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         assert_eq!(page.stored, 2);
@@ -6688,7 +6694,7 @@ mod tests {
                 resized[dst..dst + 64 * 4].copy_from_slice(&pixels[src..src + 64 * 4]);
             }
         }
-        let mut grown = TilesEncoder::new(wide, h, held(), Fake::coder()).unwrap();
+        let mut grown = TilesEncoder::new(wide, h, held()).unwrap();
         grown.keep_cache(encoder);
         let mut bigger = Page::new(wide, h);
         bigger.slots = std::mem::take(&mut page.slots);
@@ -6734,13 +6740,12 @@ mod tests {
         let mut encoder = TilesEncoder::new(
             w,
             h,
-            held(),
-            Box::new(Fake {
+            Picture::Held(Box::new(Fake {
                 refuse: true,
                 mute: false,
                 fail_after: None,
                 fail_read_after: None,
-            }),
+            })),
         )
         .unwrap();
         let mut page = Page::new(w, h);
@@ -6833,7 +6838,7 @@ mod tests {
         // noise the cache keeps, its least recently used.
         let (cheap, dear, kept) = (8u16, 2u16, 8u16);
         let (w, h) = ((cheap + dear + kept) * TILE, TILE);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let busy = noise(w, h, 41);
         let stride = usize::from(w) * 4;
         for y in 0..usize::from(h) {
@@ -6924,13 +6929,12 @@ mod tests {
         let mut encoder = TilesEncoder::new(
             w,
             h,
-            held(),
-            Box::new(Fake {
+            Picture::Held(Box::new(Fake {
                 refuse: true,
                 mute: false,
                 fail_after: None,
                 fail_read_after: None,
-            }),
+            })),
         )
         .unwrap();
         let mut page = Page::new(w, h);
@@ -6970,7 +6974,7 @@ mod tests {
             ),
         ] {
             let mut pixels = noise(w, h, seed);
-            let mut encoder = TilesEncoder::new(w, h, held(), Box::new(fake)).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, Picture::Held(Box::new(fake))).unwrap();
             let mut page = Page::new(w, h);
             let t0 = begin(&mut encoder, &mut page, &pixels);
             let failed = play_to_failure(&mut encoder, &mut page, &mut pixels, w, 40, t0);
@@ -6996,7 +7000,7 @@ mod tests {
     fn a_scroll_is_a_copy() {
         let (w, h) = (256u16, 256u16);
         let document = noise(w, 3 * h, 21);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &scrolled(&document, w, 0, h));
         let (whole, webps) = (page.bytes, page.webps);
@@ -7034,7 +7038,7 @@ mod tests {
     fn a_scroll_that_goes_on_is_no_stream() {
         let (w, h) = (320u16, 192u16);
         let document = noise(w, 4 * h, 22);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &scrolled(&document, w, 0, h));
         let tops = (1..=12)
@@ -7106,7 +7110,7 @@ mod tests {
             }
             pixels
         };
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &place((40, 30)));
         let pixels = place((110, 90));
@@ -7152,7 +7156,7 @@ mod tests {
             pixels
         };
         let drag = |copied_by: Vec<(i32, i32)>| {
-            let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
             let mut page = Page::new(w, h);
             step(&mut encoder, &mut page, &place((40, 30)), None, ms(0));
             encoder.copied_by = copied_by;
@@ -7178,7 +7182,7 @@ mod tests {
     fn a_copy_reads_only_what_the_client_holds() {
         let (w, h) = (256u16, 256u16);
         let document = noise(w, 3 * h, 24);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &scrolled(&document, w, 0, h));
         let stride = usize::from(w) * 4;
@@ -7222,7 +7226,7 @@ mod tests {
             height: h,
         }];
         let scroll = |recently: bool| {
-            let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+            let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
             let mut page = Page::new(w, h);
             step(
                 &mut encoder,
@@ -7282,7 +7286,7 @@ mod tests {
             old[at(top + 100)..at(top + 100) + 16 * 4]
                 .copy_from_slice(&new[at(top)..at(top) + 16 * 4]);
         }
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         step(&mut encoder, &mut page, &old, None, ms(0));
         let now = settle(&mut encoder, &mut page, ms(0)) + ms(100);
@@ -7316,7 +7320,7 @@ mod tests {
             }
         };
         page_at(&mut pixels, 0);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &pixels);
         let video = Rect {
@@ -7385,7 +7389,7 @@ mod tests {
             document[row * line..(row + 1) * line]
                 .copy_from_slice(&[0x81, 0x81, 0x81, 0].repeat(usize::from(w)));
         }
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         step(
             &mut encoder,
@@ -7431,7 +7435,7 @@ mod tests {
     #[test]
     fn a_new_picture_is_no_copy() {
         let (w, h) = (256u16, 256u16);
-        let mut encoder = TilesEncoder::new(w, h, held(), Fake::coder()).unwrap();
+        let mut encoder = TilesEncoder::new(w, h, held()).unwrap();
         let mut page = Page::new(w, h);
         let t0 = begin(&mut encoder, &mut page, &noise(w, h, 28));
         let pixels = noise(w, h, 29);

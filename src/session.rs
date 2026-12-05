@@ -69,8 +69,8 @@
 //! lossless WebP tiles where the desktop changed and a frame of a stream of its own
 //! for each region that moves ([`crate::rfb::tiles`]): H.264 by the encoder
 //! the daemon found at startup ([`crate::h264`]), the host's hardware or
-//! libx264, on a coder the session opens for each tiles picture it makes; a
-//! coder that cannot be opened, or fails a stream, ends the session. The damage since the
+//! libx264, on a coder the session opens for each held tiles picture it
+//! makes, a lossless one having no stream; a coder that cannot be opened, or fails a stream, ends the session. The damage since the
 //! client's last update is copied out of the framebuffer under the lock into
 //! the encoder's own picture, and coded on the worker once it is let go, as a
 //! video frame is; a damage that changes nothing the client holds sends nothing.
@@ -291,10 +291,23 @@ impl Writer {
     }
 
     async fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
-        match &mut self.sealer {
-            Some(sealer) => self.inner.write_all(&sealer.frame(message)).await,
-            None => self.inner.write_all(message).await,
-        }
+        self.send_timed(message).await.map(drop)
+    }
+
+    /// [`Self::send`], and how long the socket took the message once it was
+    /// sealed: the time it had no room for it, the sealing left out.
+    async fn send_timed(&mut self, message: &[u8]) -> std::io::Result<Duration> {
+        let sealed;
+        let bytes = match &mut self.sealer {
+            Some(sealer) => {
+                sealed = sealer.frame(message);
+                &sealed[..]
+            }
+            None => message,
+        };
+        let start = Instant::now();
+        self.inner.write_all(bytes).await?;
+        Ok(start.elapsed())
     }
 }
 
@@ -615,8 +628,8 @@ struct Session {
     tiles: Option<TilesEncoder>,
     /// The client listed the tiles encoding, which it gets instead of Raw or ZRLE.
     use_tiles: bool,
-    /// What the tiles picture is to be, as the client's list asks: the
-    /// ceiling of its dial, and whether the walk moves it below.
+    /// What the tiles picture is to be, as the client's list asks: held, or
+    /// every tile lossless.
     tiles_picture: TilesPicture,
     /// What the tiles encoder's time is counted from.
     tiles_origin: Instant,
@@ -628,15 +641,17 @@ struct Session {
     video_quiet: bool,
     /// The next video frame must be a keyframe.
     keyframe_owed: bool,
-    /// The frame rate this client's link will bear, and for the tiles
-    /// picture the quality, of the video stream or the tiles picture,
-    /// whichever it lists.
+    /// The frame rate this client's link will bear, of the video stream or
+    /// the tiles picture, whichever it lists, and for the video stream the
+    /// quality.
     walk: QualityWalk,
     /// The video frame or tiles update whose fence is outstanding: when it
-    /// was written, and whether its delivery is a verdict about the link — a
-    /// frame that is not an IDR, or a tiles update with no START and no
+    /// was written; how long writing a tiles update blocked, which the walk
+    /// hears with the fence (none for a video frame, whose fence is its
+    /// verdict alone); and whether its delivery is a verdict about the link —
+    /// a frame that is not an IDR, or a tiles update with no START and no
     /// picture whole.
-    in_flight: Option<(Instant, bool)>,
+    in_flight: Option<(Instant, Duration, bool)>,
     /// When the last video frame or tiles update went out. On a link the walk
     /// has slowed, the next may go the walk's interval after it
     /// ([`QualityWalk::interval`]), read when it is asked for, so a step the
@@ -707,6 +722,31 @@ struct Session {
     out: Vec<u8>,
 }
 
+/// The tiles encoder's picture for the one the client's list asks for: a
+/// held one's regions on a coder of the daemon's H.264 encoder, opened for
+/// them, and a lossless one with none.
+fn tiles_picture(
+    h264: &crate::h264::Encoder,
+    picture: TilesPicture,
+) -> anyhow::Result<crate::rfb::tiles::Picture> {
+    Ok(match picture {
+        TilesPicture::Held => {
+            // Opening a VA-API device blocks, as coding does. Its streams
+            // said to be the tiles' regions.
+            let coder = tokio::task::block_in_place(|| h264.coder())
+                .map(crate::h264::Coder::for_regions)
+                .with_context(|| {
+                    format!(
+                        "opening the H.264 encoder ({}) for the tiles picture",
+                        h264.name()
+                    )
+                })?;
+            crate::rfb::tiles::Picture::Held(Box::new(coder))
+        }
+        TilesPicture::Lossless => crate::rfb::tiles::Picture::Lossless,
+    })
+}
+
 /// A damaged rectangle and its pixels, taken out of the framebuffer.
 struct Piece {
     rect: Rect,
@@ -770,7 +810,7 @@ impl Session {
         frames: watch::Receiver<u64>,
         known_size: (u16, u16),
     ) -> Self {
-        let walk = QualityWalk::new(crate::rfb::QUALITY, config.capture, true);
+        let walk = QualityWalk::new(crate::rfb::QUALITY, config.capture);
         Self {
             id,
             desk,
@@ -1106,7 +1146,7 @@ impl Session {
                 if video && (!self.use_video || self.use_tiles || recoded) {
                     // The walk was the tiles picture's, where that was listed,
                     // or the other codec's stream's.
-                    self.walk = QualityWalk::new(crate::rfb::QUALITY, self.config.capture, true);
+                    self.walk = QualityWalk::new(crate::rfb::QUALITY, self.config.capture);
                 }
                 if recoded {
                     // The encoder is made again at the next frame, whose
@@ -1150,21 +1190,19 @@ impl Session {
                     if !self.use_tiles {
                         self.tiles = None;
                         self.seen = 0;
+                        // The walk was the video stream's, whose dial the
+                        // tiles picture is not coded at, or none's.
+                        self.walk = QualityWalk::tiles(self.config.capture);
                     } else if picture != self.tiles_picture {
                         // A new picture: what the client holds was coded against the old one, so it
                         // starts over whole at the next update, whether or not
                         // the desktop changed, every live stream ended first.
                         if let Some(encoder) = &mut self.tiles {
-                            encoder.set_picture(picture);
+                            encoder.set_picture(tiles_picture(&self.config.h264, picture)?);
                         }
                         self.seen = 0;
                     }
                     self.tiles_picture = picture;
-                    if changed {
-                        // A fresh walk, which paces the running streams'
-                        // frames with no keyframe.
-                        self.walk = QualityWalk::tiles(picture, self.config.capture);
-                    }
                 } else if self.use_tiles {
                     // What the client holds may be a stream's lossy picture
                     // where something moved, and its streams are over.
@@ -1349,10 +1387,10 @@ impl Session {
                     writer.send(&msg::fence(echo, &payload)).await?;
                 } else {
                     self.fence_outstanding = false;
-                    if let Some((sent, verdict)) = self.in_flight.take() {
+                    if let Some((sent, blocked, verdict)) = self.in_flight.take() {
                         let now = Instant::now();
                         let delivery = now.saturating_duration_since(sent);
-                        let moved = self.walk.fenced(delivery, verdict, now);
+                        let moved = self.walk.fenced(delivery, blocked, verdict, now);
                         if moved.is_some() {
                             debug!(
                                 "client {}: the frame before took {}ms to deliver",
@@ -1884,21 +1922,11 @@ impl Session {
                         break fb;
                     }
                     drop(fb);
-                    // Opening a VA-API device blocks, as coding does.
-                    // Its streams said to be the tiles' regions.
-                    let coder = tokio::task::block_in_place(|| self.config.h264.coder())
-                        .map(crate::h264::Coder::for_regions)
-                        .with_context(|| {
-                            format!(
-                                "opening the H.264 encoder ({}) for the tiles picture",
-                                self.config.h264.name()
-                            )
-                        })?;
+                    let picture = tiles_picture(&self.config.h264, self.tiles_picture)?;
                     let mut encoder =
-                        TilesEncoder::new(width, height, self.tiles_picture, Box::new(coder))
-                            .with_context(|| {
-                                format!("starting the tiles picture of a {width}x{height} desktop")
-                            })?;
+                        TilesEncoder::new(width, height, picture).with_context(|| {
+                            format!("starting the tiles picture of a {width}x{height} desktop")
+                        })?;
                     encoder.set_debug(self.config.motion_debug);
                     // The client keeps its cache of tiles through the new
                     // size, and so does the record of it.
@@ -2146,7 +2174,7 @@ impl Session {
                 self.follow_walk(moved);
             }
             if self.fence_supported {
-                self.in_flight = Some((sent, verdict));
+                self.in_flight = Some((sent, Duration::ZERO, verdict));
             }
         }
         self.seen = generation;
@@ -2326,7 +2354,12 @@ impl Session {
             self.fence_outstanding = true;
         }
         let sent = Instant::now();
-        writer.send(&self.out).await.context("writing an update")?;
+        // How long the socket had no room for the update, which the walk
+        // hears now or with the fence.
+        let blocked = writer
+            .send_timed(&self.out)
+            .await
+            .context("writing an update")?;
         let verdict = !update.keyframe && !update.tick;
         if update.keyframe {
             // The updates behind it queue behind its crossing.
@@ -2342,15 +2375,11 @@ impl Session {
         self.frame_sent = Some(sent);
         let now = Instant::now();
         if verdict {
-            let moved = self.walk.written(
-                now.saturating_duration_since(sent),
-                self.fence_supported,
-                now,
-            );
+            let moved = self.walk.written(blocked, self.fence_supported, now);
             self.follow_walk(moved);
         }
         if self.fence_supported {
-            self.in_flight = Some((sent, verdict));
+            self.in_flight = Some((sent, blocked, verdict));
         }
         self.pending = None;
         Ok(())
@@ -2746,8 +2775,7 @@ mod pacing_tests {
             TilesEncoder::new(
                 w,
                 h,
-                session.tiles_picture,
-                Box::new(session.config.h264.coder().unwrap()),
+                crate::rfb::tiles::Picture::Held(Box::new(session.config.h264.coder().unwrap())),
             )
             .unwrap(),
         );
@@ -3034,10 +3062,14 @@ mod pacing_tests {
 
         let start = Instant::now();
         // On the floor, a link 100 ms behind its best slows the frames.
-        session.walk = QualityWalk::new(QUALITY_FLOOR, session.config.capture, true);
-        session.walk.fenced(Duration::from_millis(40), true, start);
+        session.walk = QualityWalk::new(QUALITY_FLOOR, session.config.capture);
+        session
+            .walk
+            .fenced(Duration::from_millis(40), Duration::ZERO, true, start);
         for _ in 0..2 {
-            session.walk.fenced(Duration::from_millis(140), true, start);
+            session
+                .walk
+                .fenced(Duration::from_millis(140), Duration::ZERO, true, start);
         }
         assert!(session.walk.slowed(), "the link slowed");
         // The last frame went out as the tick came due: the next may go an

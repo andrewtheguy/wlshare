@@ -19,20 +19,22 @@
 //! the round trip between the session and the gateway, 1 ms; `--paint` how
 //! long the browser takes to paint an update once it has it and the one before
 //! is painted, 5 ms, and `--jitter` up to how much more, at random.
-//! The dial is held at wlshare's ([`rfb::QUALITY`]), as a client that lists
-//! the tiles alone is sent them, every still lossless and the regions
-//! streamed; `--lossless` asks for every tile lossless, as a client that lists
-//! `WLSL` beside them, planar where it is still and a median predictor's
-//! residuals where it moves, the walk slowing its frames alone.
+//! The picture is a held list's, as a client that lists the tiles alone is
+//! sent it, every still lossless and the regions streamed at wlshare's dial
+//! ([`rfb::QUALITY`]); `--lossless` asks for every tile lossless, as a client
+//! that lists `WLSL` beside them, planar where it is still and a median
+//! predictor's residuals where it moves. Either way the walk slows the frames
+//! alone ([`QualityWalk::tiles`]).
 //! `--timeline` writes every update as a JSON object a line: `t_ms`,
 //! `kind` (`key` for one that crosses the link as a keyframe does, `tick` for
-//! one of the tick alone, what the desktop stopping owes, or `frame`), `quality`,
+//! one of the tick alone, what the desktop stopping owes, or `frame`),
 //! `interval_ms`, `bytes`, `stills` and `streams` (the bodies of its WebPs,
 //! planar stills and median residuals, and of its streams' frames), `encode_ms`, `cpu_ms` (the
 //! processor time of that encode, on every thread, which `encoder_cpu_pct`
 //! sums), `delivery_ms`,
 //! `latency_ms`, `psnr_db` (how close it left the page to the desktop it was
-//! coded from) and, where its fence moved the dial, `moved_to`.
+//! coded from) and, where its fence moved the walk, `moved_to_ms`, the
+//! interval it moved to.
 //!
 //! Time is the simulation's own, as `walk-sim`'s is: an encode, the read of
 //! what changed with it, takes what it took on this machine, or `--encode`;
@@ -50,10 +52,10 @@
 //! no verdict, and the first of the tick's once the desktop has stopped
 //! settles the walk where it stands.
 //! What it says of a run, one JSON object on stdout, is `walk-sim`'s, `picture`
-//! `tiles`, with `ticks`, the updates of the tick alone, the dial the motion
-//! was coded at (`motion_q_mean`, `motion_q_p10`) and how often it moved
-//! (`moves`, `downs`), and `keyframes` the updates that crossed the link as
-//! one.
+//! `tiles` or `lossless`, without the dial (`ceiling`, `motion_q_mean`,
+//! `motion_q_p10`) or the settles, and with `ticks`, the updates of the tick
+//! alone; `keyframes` are the updates that crossed the link as one, and
+//! `moves` and `downs` the walk's moves of the frames.
 //! Every update is drawn as the page draws it ([`Page`]), and `psnr_mean_db`
 //! and `psnr_p10_db` are how close each update left the page to the desktop
 //! it was coded from, `psnr_end_db` the page once nothing more is owed.
@@ -73,7 +75,7 @@ use wlshare_proto::tiles::{TileHeader, TilesPicture};
 
 use crate::rfb::Rect;
 use crate::rfb::client::{self, RectBody, ServerMsg, TileBody};
-use crate::rfb::tiles::TilesEncoder;
+use crate::rfb::tiles::{Picture, TilesEncoder};
 use crate::walk::QualityWalk;
 use sim::{Desk, Error, Gateway, Shots, Source, json, millis, pct};
 
@@ -370,7 +372,6 @@ fn main() -> Result<(), Error> {
     let (mut hop, mut picture, mut libx264, mut encode_ms) =
         (1.0, TilesPicture::Held, false, None::<f64>);
     let (mut rtt, mut paint, mut jitter) = (40.0, 5.0, 0.0);
-    let ceiling = rfb::QUALITY;
     let mut timeline = None;
     let mut shots = Shots::default();
     let mut args = std::env::args().skip(1);
@@ -398,8 +399,15 @@ fn main() -> Result<(), Error> {
     // its default level is libx264's summary of every region's stream.
     // SAFETY: a store of the level, before any thread uses libavcodec.
     unsafe { ffmpeg_sys_next::av_log_set_level(ffmpeg_sys_next::AV_LOG_WARNING) };
-    let coders = h264::Encoder::find(!libx264, None).map_err(|e| format!("{e:#}"))?;
-    eprintln!("tiles-walk-sim: the regions are H.264 by {}", coders.name());
+    // A held list's regions, which a lossless one has none of.
+    let coders = match picture {
+        TilesPicture::Held => {
+            let coders = h264::Encoder::find(!libx264, None).map_err(|e| format!("{e:#}"))?;
+            eprintln!("tiles-walk-sim: the regions are H.264 by {}", coders.name());
+            Some(coders)
+        }
+        TilesPicture::Lossless => None,
+    };
     let name = sim::run_name(&paths);
     let link_json = sim::rates_json(&rates);
     let mut source = Source::new(paths);
@@ -413,8 +421,7 @@ fn main() -> Result<(), Error> {
 
     // A 30 Hz capture, the daemon's default.
     let base = Instant::now();
-    let mut walk = QualityWalk::tiles(picture, Duration::from_micros(33_333));
-    let held = picture == TilesPicture::Held;
+    let mut walk = QualityWalk::tiles(Duration::from_micros(33_333));
     let mut encoder: Option<TilesEncoder> = None;
     let mut encoder_cpu = Duration::ZERO;
     let mut page: Option<Page> = None;
@@ -427,8 +434,8 @@ fn main() -> Result<(), Error> {
     let mut whole = false;
     let mut update_sent: Option<Duration> = None;
     let mut out = Vec::new();
-    let mut quality_was = walk.quality();
-    let (mut qualities, mut deliveries) = (Vec::new(), Vec::new());
+    let mut interval_was = walk.interval();
+    let mut deliveries = Vec::new();
     // When each change of the desktop the client has not seen yet was made,
     // and how long each one took to be painted.
     let (mut unshown, mut shown) = (Vec::new(), Vec::new());
@@ -486,7 +493,11 @@ fn main() -> Result<(), Error> {
         let started = Instant::now();
         let cpu_started = sim::process_cpu();
         if encoder.as_ref().is_none_or(|e| e.size() != d.size) {
-            encoder = Some(TilesEncoder::new(w, h, picture, Box::new(coders.coder()?))?);
+            let picture = match &coders {
+                Some(coders) => Picture::Held(Box::new(coders.coder()?)),
+                None => Picture::Lossless,
+            };
+            encoder = Some(TilesEncoder::new(w, h, picture)?);
             page = Some(Page::new(w, h));
             damage = None;
         } else if whole {
@@ -523,8 +534,6 @@ fn main() -> Result<(), Error> {
             &d.pixels,
             (page.w, page.canvas.len() / 4 / page.w),
         )?;
-        // The dial is held: every update is coded at wlshare's.
-        let coded_at = ceiling;
         let size = out.len() + FRAMING;
         let (painted, back) = gateway.frame(sent, &records(&out)?, paint + jitter());
         if update.keyframe {
@@ -549,13 +558,12 @@ fn main() -> Result<(), Error> {
         ticks += u32::from(update.tick);
         if verdict {
             motion_frames += 1;
-            qualities.push(f64::from(coded_at));
             deliveries.push(delivery.as_secs_f64() * 1e3);
         }
         let interval = walk.interval();
         // The fence comes back; the next update waits for it.
         now = back;
-        let moved = walk.fenced(delivery, verdict, base + now);
+        let moved = walk.fenced(delivery, Duration::ZERO, verdict, base + now);
         if let Some(t) = &mut timeline {
             let kind = if update.keyframe {
                 "key"
@@ -566,11 +574,11 @@ fn main() -> Result<(), Error> {
             };
             let (stills, streams) = split(&out)?;
             let moved_to = moved.map_or_else(String::new, |moved| {
-                format!(",\"moved_to\":{}", moved.quality)
+                format!(",\"moved_to_ms\":{:.0}", moved.interval.as_secs_f64() * 1e3)
             });
             writeln!(
                 t,
-                "{{\"t_ms\":{:.1},\"kind\":\"{kind}\",\"quality\":{coded_at},\"interval_ms\":{:.0},\"bytes\":{size},\"stills\":{stills},\"streams\":{streams},\"encode_ms\":{:.1},\"cpu_ms\":{:.1},\"delivery_ms\":{:.1},\"latency_ms\":{:.1},\"psnr_db\":{close:.2}{moved_to}}}",
+                "{{\"t_ms\":{:.1},\"kind\":\"{kind}\",\"interval_ms\":{:.0},\"bytes\":{size},\"stills\":{stills},\"streams\":{streams},\"encode_ms\":{:.1},\"cpu_ms\":{:.1},\"delivery_ms\":{:.1},\"latency_ms\":{:.1},\"psnr_db\":{close:.2}{moved_to}}}",
                 sent.as_secs_f64() * 1e3,
                 interval.as_secs_f64() * 1e3,
                 encode.as_secs_f64() * 1e3,
@@ -580,11 +588,11 @@ fn main() -> Result<(), Error> {
             )?;
         }
         if let Some(moved) = moved
-            && moved.quality != quality_was
+            && moved.interval != interval_was
         {
             moves += 1;
-            downs += u32::from(moved.quality < quality_was);
-            quality_was = moved.quality;
+            downs += u32::from(moved.interval > interval_was);
+            interval_was = moved.interval;
         }
     }
     // Through the last update's paint, which its own fence can come back before.
@@ -601,15 +609,13 @@ fn main() -> Result<(), Error> {
         _ => 0.0,
     };
     println!(
-        "{{\"capture\":{},\"picture\":\"{}\",\"link\":{link_json},\"rtt_ms\":{rtt},\"ceiling\":{ceiling},\"held\":{held},\"frames\":{frames},\"motion_frames\":{motion_frames},\"keyframes\":{keyframes},\"ticks\":{ticks},\"fps\":{},\"motion_q_mean\":{},\"motion_q_p10\":{},\"shown_mean_ms\":{},\"shown_p50_ms\":{},\"shown_p95_ms\":{},\"shown_max_ms\":{},\"delivery_p50_ms\":{},\"delivery_p95_ms\":{},\"mbps\":{},\"moves\":{moves},\"downs\":{downs},\"psnr_mean_db\":{:.2},\"psnr_p10_db\":{:.2},\"psnr_end_db\":{end:.2},\"encoder_cpu_pct\":{:.1}}}",
+        "{{\"capture\":{},\"picture\":\"{}\",\"link\":{link_json},\"rtt_ms\":{rtt},\"frames\":{frames},\"motion_frames\":{motion_frames},\"keyframes\":{keyframes},\"ticks\":{ticks},\"fps\":{},\"shown_mean_ms\":{},\"shown_p50_ms\":{},\"shown_p95_ms\":{},\"shown_max_ms\":{},\"delivery_p50_ms\":{},\"delivery_p95_ms\":{},\"mbps\":{},\"moves\":{moves},\"downs\":{downs},\"psnr_mean_db\":{:.2},\"psnr_p10_db\":{:.2},\"psnr_end_db\":{end:.2},\"encoder_cpu_pct\":{:.1}}}",
         json(&name),
         match picture {
             TilesPicture::Held => "tiles",
             TilesPicture::Lossless => "lossless",
         },
         f64::from(frames) / span,
-        qualities.iter().sum::<f64>() / qualities.len().max(1) as f64,
-        pct(&qualities, 0.1),
         shown.iter().sum::<f64>() / shown.len().max(1) as f64,
         pct(&shown, 0.5),
         pct(&shown, 0.95),

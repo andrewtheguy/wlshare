@@ -531,8 +531,8 @@ codec's byte, the length word and its ceiling. What a frame holds is fixed:
   them: they are the session's, not the desktop's.
 - **A quality and a frame rate that follow the link.** What a link that
   falls behind gives up is quality, and frames once the quality is on its
-  floor: the walk of `src/walk.rs`, which walks the tiles' dial too
-  (`QualityWalk::new`), from the ceiling to 20 in steps of ten, twenty or
+  floor: the walk of `src/walk.rs`, which paces the tiles' updates too
+  (`QualityWalk::tiles`), from the ceiling to 20 in steps of ten, twenty or
   thirty points the further behind the link is, and back in steps of three
   that double while the link takes them, to 24, short of a quality it
   refused for fifteen seconds. A frame's queueing is its fence's round trip —
@@ -1615,11 +1615,13 @@ the picture.
   does. The session's walk of the link — the same one, with the same
   thresholds and steps, that walks `WLSV`'s quality and frames
   ([above](#the-video-encoding)) — paces the updates as it paces `WLSV`'s
-  frames: on a held list it is moved by how long its write blocked alone,
-  for a link with room, where a walk would only ever stand at the ceiling;
-  on a lossless list it has no dial to walk, its ceiling its floor, so the
-  lag its fences show slows the updates and nothing else, as the frames of a
-  walk on its floor are slowed. An update that carries the picture whole
+  frames, on a held list and a lossless one alike, with no dial to walk:
+  its ceiling is its floor, so the lag its fences show slows the updates and
+  nothing else, as the frames of a walk on its floor are slowed. How long
+  writing an update blocked is heard with its fence too, since a socket that
+  blocks every write alike lengthens every delivery alike and the floor takes
+  that in. A lossless
+  list opens no H.264 encoder: only a held one's regions are coded. An update that carries the picture whole
   crosses the link as a keyframe does and is no verdict, and nor is one of
   the tick's alone, what tiles already sent are owed. Once the desktop has
   been still for half a second that is what its stopping owes: the walk

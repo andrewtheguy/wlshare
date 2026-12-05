@@ -329,7 +329,7 @@ fn main() -> Result<(), Error> {
 
     // A 30 Hz capture, the daemon's default.
     let base = Instant::now();
-    let mut walk = QualityWalk::new(rfb::QUALITY, Duration::from_micros(33_333), true);
+    let mut walk = QualityWalk::new(rfb::QUALITY, Duration::from_micros(33_333));
     let mut encoder: Option<VideoEncoder> = None;
     let mut now = Duration::ZERO;
     // The desktop as it stands and what changed since the client's last frame.
@@ -518,7 +518,7 @@ fn main() -> Result<(), Error> {
         }
         // The fence comes back; the next frame waits for it.
         now = back;
-        if let Some(pace) = walk.fenced(delivery, verdict, base + now)
+        if let Some(pace) = walk.fenced(delivery, Duration::ZERO, verdict, base + now)
             && pace != pace_was
         {
             moves += 1;
