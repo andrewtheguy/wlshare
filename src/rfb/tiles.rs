@@ -1346,8 +1346,6 @@ pub struct TilesEncoder {
     /// What the last piece a held list's settle coded cost a pixel that
     /// differs from the one to its left, in bytes.
     settle_rate: f64,
-    /// wlshare's dial: what the streams are coded at.
-    dial: u8,
     /// The fewest moving tiles a region is laid out over, for the scale the
     /// output is drawn at ([`stream_cells`]).
     stream_cells: u32,
@@ -1408,7 +1406,6 @@ impl TilesEncoder {
             pace: 0,
             easing_from: None,
             settle_rate: SETTLE_RATE_GUESS,
-            dial: crate::rfb::QUALITY,
             stream_cells: MIN_STREAM_CELLS,
             changed_at: Duration::ZERO,
             coder,
@@ -2200,12 +2197,10 @@ impl TilesEncoder {
 
     /// Append to `out` the rectangles of what is owed at `now`, and return how
     /// many: the ENDs of streams [`Self::forget`] ended, the copies and the
-    /// stills the reads owe, a round of the streams after a read — the
-    /// regions laid out again and every stream the damage fell on coded —
-    /// and, at its time ([`Self::tick_at`]), the streams whose motion stopped
-    /// ended and the tiles still long enough settled; last, as
-    /// stills, what changed under a stream that ended here that no frame of it
-    /// carried. None when nothing is owed, which is no update to send.
+    /// stills the reads owe, and on a held list what its streams owe besides
+    /// ([`Self::held_update`]); a lossless one's stills are exact as they
+    /// go, so nothing streams and nothing is owed after them. None when
+    /// nothing is owed, which is no update to send.
     ///
     /// Tens of milliseconds for a desktop that changed all over. An error
     /// takes back the rectangle it was in, and leaves the ones before it.
@@ -2230,23 +2225,51 @@ impl TilesEncoder {
             );
         }
         let stills = std::mem::take(&mut self.stills);
-        let fresh = self.fresh.take();
-        let carried = std::mem::take(&mut self.carried);
         if !stills.is_empty() && std::mem::take(&mut self.restarting) {
             out.keyframe = true;
         }
-        let mut owed_round = false;
-        if self.picture == TilesPicture::Held {
-            // Ahead of the stills, a change past which would end one of
-            // them for a region over the box around it, with no word that
-            // the coder makes no frame, and the next a second on.
-            self.expire_unstarted(now);
-            owed_round = self.held_stills(stills, fresh, &carried, moved, now, &mut out)?;
-        } else {
-            self.lossless_stills(stills, now, &mut out)?;
-        }
+        // The rectangles the reads brought, the rest the tick's.
+        let brought = match self.picture {
+            TilesPicture::Held => self.held_update(stills, moved, now, from, &mut out)?,
+            TilesPicture::Lossless => {
+                self.lossless_stills(stills, now, &mut out)?;
+                out.count
+            }
+        };
+        let rects = u16::try_from(out.count).map_err(|_| TilesError::TooMany(out.count))?;
+        Ok(Update {
+            rects,
+            keyframe: out.keyframe,
+            tick: brought == 0,
+            stopped: brought == 0 && self.quiet(now),
+        })
+    }
+
+    /// The rest of a held list's update, after the ENDs and the copies that
+    /// begin at `from` in `out`: the `stills` the reads owe, a round of the
+    /// streams after a read — the regions laid out again and every stream
+    /// the damage fell on coded — and, at its time ([`Self::tick_at`]), the
+    /// streams whose motion stopped ended and the tiles still long enough
+    /// settled; last, as stills, what changed under a stream that ended
+    /// here that no frame of it carried; and the marks. Returns how many
+    /// rectangles the reads brought, the tick's after them.
+    fn held_update(
+        &mut self,
+        stills: Vec<Area>,
+        moved: bool,
+        now: Duration,
+        from: usize,
+        out: &mut Out,
+    ) -> Result<usize, TilesError> {
+        let fresh = self.fresh.take();
+        let carried = std::mem::take(&mut self.carried);
+        // Ahead of the stills, a change past which would end one of them
+        // for a region over the box around it, with no word that the coder
+        // makes no frame, and the next a second on.
+        self.expire_unstarted(now);
+        let owed_round = self.held_stills(stills, fresh, &carried, moved, now, out)?;
         if std::mem::take(&mut self.read) || owed_round {
-            self.round(now, &mut out)?;
+            self.round(now, out)?;
         }
         let brought = out.count;
         // What the reads brought so far, in the pace before the tick measures
@@ -2254,7 +2277,7 @@ impl TilesEncoder {
         // video then playing is the pace its settle will keep to.
         self.observe_pace(now, out.out.len() - from);
         if now >= self.next_tick {
-            self.tick(now, &mut out)?;
+            self.tick(now, out)?;
             // The settle keeps to its pace: never a tick on the heels of the
             // last, however much is owed.
             self.next_tick = now + self.tick_interval();
@@ -2262,17 +2285,13 @@ impl TilesEncoder {
         let after_tick = out.out.len();
         // What the streams that ended here had not carried, after their ENDs;
         // a region it is more than an update's stills for started at once.
+        // None of these is a change: what a region they begin is marked by
+        // is its own rectangle.
         let stills = std::mem::take(&mut self.stills);
-        if self.picture == TilesPicture::Held {
-            // None of these is a change: what a region they begin is marked
-            // by is its own rectangle.
-            if self.held_stills(stills, None, &[], moved, now, &mut out)? {
-                self.round(now, &mut out)?;
-            }
-            self.recover(now, &mut out)?;
-        } else {
-            self.lossless_stills(stills, now, &mut out)?;
+        if self.held_stills(stills, None, &[], moved, now, out)? {
+            self.round(now, out)?;
         }
+        self.recover(now, out)?;
         // And what the streams that ended here brought; a settle's own bytes
         // are none of the pace, or it would raise the rate it keeps to.
         self.observe_pace(now, out.out.len() - after_tick);
@@ -2297,13 +2316,7 @@ impl TilesEncoder {
                 }
             }
         }
-        let rects = u16::try_from(out.count).map_err(|_| TilesError::TooMany(out.count))?;
-        Ok(Update {
-            rects,
-            keyframe: out.keyframe,
-            tick: brought == 0,
-            stopped: brought == 0 && self.quiet(now),
-        })
+        Ok(brought)
     }
 
     /// No tile has changed for [`CLEANUP_IDLE`].
@@ -2642,7 +2655,8 @@ impl TilesEncoder {
                     headed = true;
                     let header_at = out.header(live.area, header);
                     Ok((
-                        live.stream.encode(!live.started, self.dial, out.out)?,
+                        live.stream
+                            .encode(!live.started, crate::rfb::QUALITY, out.out)?,
                         header_at,
                     ))
                 });
@@ -2718,9 +2732,6 @@ impl TilesEncoder {
             return Ok(());
         }
         self.retuned_at = Some(now);
-        if self.picture != TilesPicture::Held {
-            return Ok(());
-        }
         // A region whose motion has kept to a smaller box for
         // [`SHRINK_AFTER`], or a part of which has not been drawn for
         // [`STILL_AFTER`], is judged again from here, as one a single change

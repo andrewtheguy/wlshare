@@ -33,9 +33,9 @@
 //! place through it ([`QualityWalk::settle`]): the link did not get any wider
 //! because the screen stopped.
 //!
-//! A walk that is not lag-aware — a client that asked for its dial held — hears
-//! nothing in a fence or a paint window, however late, and moves on a blocked
-//! write alone: pressure, the walk's historical shape.
+//! A walk that is not lag-aware — the held tiles picture's — hears nothing in
+//! a fence or a paint window, however late, and moves on a blocked write
+//! alone: pressure, the walk's historical shape.
 //!
 //! Pure, and takes `now` rather than reading a clock, so every decision is
 //! testable without waiting for one. The thresholds and steps were settled by
@@ -192,9 +192,8 @@ const REFUSAL_WINDOW: Duration = Duration::from_secs(4);
 /// than configured, as every adaptive stream's is — WebRTC's quality scaler
 /// hands off to resolution and frame rate at a built-in quantizer threshold,
 /// TigerVNC's AutoSelect has a built-in bottom rung — because past it a finer
-/// quantizer step buys nothing a viewer can see, and a quiet desktop's tiles
-/// are upgraded to the ceiling whatever the walk holds, as its video stream
-/// is settled at the dial's fine end
+/// quantizer step buys nothing a viewer can see, and a quiet desktop's video
+/// stream is settled at the dial's fine end whatever the walk holds
 /// ([`crate::rfb::video::VideoEncoder::settle`]). A ceiling below it
 /// starts in the frame-rate handoff and gives up frames alone.
 pub const QUALITY_FLOOR: u8 = 20;
@@ -234,8 +233,8 @@ pub struct QualityWalk {
     /// The configured quality: the finest this ever asks for.
     ceiling: u8,
     /// Whether the client's lag, as its fences or its paint window report it,
-    /// is a signal this walk listens to. A client that asked for its dial held
-    /// is not: the walk keeps its historical shape, pressure only.
+    /// is a signal this walk listens to. The held tiles picture's is not: the
+    /// walk keeps its historical shape, pressure only.
     lag_aware: bool,
     /// The interval frames come at on a link that is not slowed, which a
     /// slowed link's is doubled from.
@@ -285,11 +284,13 @@ pub struct QualityWalk {
 }
 
 impl QualityWalk {
-    /// The walk a tiles picture is paced by, `frame` apart at most: neither
-    /// has a dial to walk, the streams of a held one being at wlshare's
-    /// whatever the link does. A lossless one's ceiling is the floor and the
-    /// lag slows its frames alone; a held one's hears no lag, only a blocked
-    /// write.
+    /// The walk a tiles picture is paced by, `frame` apart at most. Neither
+    /// is coded at the walk's dial: a held one's streams are at wlshare's
+    /// whatever the link does, and a lossless one has none. A lossless one's
+    /// ceiling is the floor, so the lag slows its frames alone; a held one's
+    /// hears no lag, only a blocked write, and gives up wlshare's dial ahead
+    /// of its frames as the video's does, steps that change nothing it
+    /// sends before the frames go.
     pub fn tiles(picture: TilesPicture, frame: Duration) -> Self {
         match picture {
             TilesPicture::Lossless => Self::new(QUALITY_FLOOR, frame, true),
@@ -1459,8 +1460,8 @@ mod tests {
         assert_eq!(walk.quality(), 60);
     }
 
-    /// A client that asked for its dial held gets a walk that is not
-    /// lag-aware: its fences and its paint window say nothing, however late,
+    /// The held tiles picture gets a walk that is not lag-aware: its fences
+    /// and its paint window say nothing, however late,
     /// and only a blocked write — pressure, the walk's historical shape —
     /// moves it, whether or not a fence follows the write.
     #[test]

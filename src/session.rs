@@ -615,8 +615,8 @@ struct Session {
     tiles: Option<TilesEncoder>,
     /// The client listed the tiles encoding, which it gets instead of Raw or ZRLE.
     use_tiles: bool,
-    /// What the tiles picture is to be, as the client's list asks: the
-    /// ceiling of its dial, and whether the walk moves it below.
+    /// What the tiles picture is to be, as the client's list asks: held, or
+    /// every tile lossless.
     tiles_picture: TilesPicture,
     /// What the tiles encoder's time is counted from.
     tiles_origin: Instant,
@@ -628,9 +628,9 @@ struct Session {
     video_quiet: bool,
     /// The next video frame must be a keyframe.
     keyframe_owed: bool,
-    /// The frame rate this client's link will bear, and for the tiles
-    /// picture the quality, of the video stream or the tiles picture,
-    /// whichever it lists.
+    /// The frame rate this client's link will bear, of the video stream or
+    /// the tiles picture, whichever it lists, and for the video stream the
+    /// quality.
     walk: QualityWalk,
     /// The video frame or tiles update whose fence is outstanding: when it
     /// was written, and whether its delivery is a verdict about the link — a
@@ -1161,8 +1161,8 @@ impl Session {
                     }
                     self.tiles_picture = picture;
                     if changed {
-                        // A fresh walk, which paces the running streams'
-                        // frames with no keyframe.
+                        // The picture's own walk, from its start: no stream
+                        // of the one before runs on under it.
                         self.walk = QualityWalk::tiles(picture, self.config.capture);
                     }
                 } else if self.use_tiles {

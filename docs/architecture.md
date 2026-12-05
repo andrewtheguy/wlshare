@@ -531,8 +531,8 @@ codec's byte, the length word and its ceiling. What a frame holds is fixed:
   them: they are the session's, not the desktop's.
 - **A quality and a frame rate that follow the link.** What a link that
   falls behind gives up is quality, and frames once the quality is on its
-  floor: the walk of `src/walk.rs`, which walks the tiles' dial too
-  (`QualityWalk::new`), from the ceiling to 20 in steps of ten, twenty or
+  floor: the walk of `src/walk.rs`, which paces the tiles' updates too
+  (`QualityWalk::tiles`), from the ceiling to 20 in steps of ten, twenty or
   thirty points the further behind the link is, and back in steps of three
   that double while the link takes them, to 24, short of a quality it
   refused for fifteen seconds. A frame's queueing is its fence's round trip —
