@@ -540,8 +540,9 @@ codec's byte, the length word and its ceiling. What a frame holds is fixed:
   browser has taken it ([below](#the-clients-paint)) — less the shortest of
   the last minute's, so distance does not read as queueing; an IDR counts
   towards that floor but is no verdict. Without Fence it is how long writing
-  the frame blocked, 20 ms of it being behind. Two behind frames (60 ms of queueing or more) among the last
-  four take a step down, and on the floor double the capture's frame
+  the frame blocked. Two behind frames (60 ms of
+  queueing or more, or without Fence a write blocked 20 ms or more) among
+  the last four take a step down, and on the floor double the capture's frame
   interval, at most three doublings: 33 ms to 267 at the default `max_fps`;
   400 ms of queueing halves the frames whatever the quality. Frames come back
   before quality. The interval is read when the next frame is
