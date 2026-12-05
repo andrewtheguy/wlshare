@@ -59,8 +59,8 @@
 //! stream with no keyframe: each frame's fence,
 //! answered once the client has the frame — zDesk answers once the browser
 //! has taken it, so the walk reads the whole path to the screen — is how long
-//! that frame took, and a client without Fence is measured by how long
-//! writing the frame blocked. A list that drops
+//! that frame took, heard beside how long writing it blocked, once it was
+//! sealed; a client without Fence is measured by that alone. A list that drops
 //! the encoding is answered with the whole framebuffer in the standard
 //! encoding it selected — ZRLE when listed, Raw otherwise — since the picture
 //! the client has is a lossy one.
@@ -646,10 +646,9 @@ struct Session {
     /// quality.
     walk: QualityWalk,
     /// The video frame or tiles update whose fence is outstanding: when it
-    /// was written; how long writing a tiles update blocked, which the walk
-    /// hears with the fence (none for a video frame, whose fence is its
-    /// verdict alone); and whether its delivery is a verdict about the link —
-    /// a frame that is not an IDR, or a tiles update with no START and no
+    /// was written; how long writing it blocked, which the walk hears with
+    /// the fence; and whether its delivery is a verdict about the link — a
+    /// frame that is not an IDR, or a tiles update with no START and no
     /// picture whole.
     in_flight: Option<(Instant, Duration, bool)>,
     /// When the last video frame or tiles update went out. On a link the walk
@@ -2147,7 +2146,12 @@ impl Session {
             self.fence_outstanding = true;
         }
         let sent = Instant::now();
-        writer.send(&self.out).await.context("writing an update")?;
+        // How long the socket had no room for the update, which the walk
+        // hears now or with the fence.
+        let blocked = writer
+            .send_timed(&self.out)
+            .await
+            .context("writing an update")?;
         if let Some(keyframe) = keyframe {
             if keyframe {
                 // The frames behind it queue behind its crossing.
@@ -2163,18 +2167,13 @@ impl Session {
             self.frame_sent = Some(sent);
             let verdict = !keyframe && !settle;
             if verdict {
-                // How long the socket had no room for the frame, which the
-                // walk hears now or leaves to the fence.
-                let now = Instant::now();
-                let moved = self.walk.written(
-                    now.saturating_duration_since(sent),
-                    self.fence_supported,
-                    now,
-                );
+                let moved = self
+                    .walk
+                    .written(blocked, self.fence_supported, Instant::now());
                 self.follow_walk(moved);
             }
             if self.fence_supported {
-                self.in_flight = Some((sent, Duration::ZERO, verdict));
+                self.in_flight = Some((sent, blocked, verdict));
             }
         }
         self.seen = generation;
