@@ -563,7 +563,7 @@ fn main() -> Result<(), Error> {
         let interval = walk.interval();
         // The fence comes back; the next update waits for it.
         now = back;
-        let moved = walk.fenced(delivery, verdict, base + now);
+        let moved = walk.fenced(delivery, Duration::ZERO, verdict, base + now);
         if let Some(t) = &mut timeline {
             let kind = if update.keyframe {
                 "key"

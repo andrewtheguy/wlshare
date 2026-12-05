@@ -518,7 +518,7 @@ fn main() -> Result<(), Error> {
         }
         // The fence comes back; the next frame waits for it.
         now = back;
-        if let Some(pace) = walk.fenced(delivery, verdict, base + now)
+        if let Some(pace) = walk.fenced(delivery, Duration::ZERO, verdict, base + now)
             && pace != pace_was
         {
             moves += 1;

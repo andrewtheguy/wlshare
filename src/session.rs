@@ -633,10 +633,12 @@ struct Session {
     /// quality.
     walk: QualityWalk,
     /// The video frame or tiles update whose fence is outstanding: when it
-    /// was written, and whether its delivery is a verdict about the link — a
-    /// frame that is not an IDR, or a tiles update with no START and no
+    /// was written; how long writing a tiles update blocked, which the walk
+    /// hears with the fence (none for a video frame, whose fence is its
+    /// verdict alone); and whether its delivery is a verdict about the link —
+    /// a frame that is not an IDR, or a tiles update with no START and no
     /// picture whole.
-    in_flight: Option<(Instant, bool)>,
+    in_flight: Option<(Instant, Duration, bool)>,
     /// When the last video frame or tiles update went out. On a link the walk
     /// has slowed, the next may go the walk's interval after it
     /// ([`QualityWalk::interval`]), read when it is asked for, so a step the
@@ -1372,10 +1374,10 @@ impl Session {
                     writer.send(&msg::fence(echo, &payload)).await?;
                 } else {
                     self.fence_outstanding = false;
-                    if let Some((sent, verdict)) = self.in_flight.take() {
+                    if let Some((sent, blocked, verdict)) = self.in_flight.take() {
                         let now = Instant::now();
                         let delivery = now.saturating_duration_since(sent);
-                        let moved = self.walk.fenced(delivery, verdict, now);
+                        let moved = self.walk.fenced(delivery, blocked, verdict, now);
                         if moved.is_some() {
                             debug!(
                                 "client {}: the frame before took {}ms to deliver",
@@ -2159,7 +2161,7 @@ impl Session {
                 self.follow_walk(moved);
             }
             if self.fence_supported {
-                self.in_flight = Some((sent, verdict));
+                self.in_flight = Some((sent, Duration::ZERO, verdict));
             }
         }
         self.seen = generation;
@@ -2354,16 +2356,15 @@ impl Session {
         self.tiles_quiet = update.stopped;
         self.frame_sent = Some(sent);
         let now = Instant::now();
+        // How long the socket had no room for the update, which the walk
+        // hears now or with the fence.
+        let blocked = now.saturating_duration_since(sent);
         if verdict {
-            let moved = self.walk.written(
-                now.saturating_duration_since(sent),
-                self.fence_supported,
-                now,
-            );
+            let moved = self.walk.written(blocked, self.fence_supported, now);
             self.follow_walk(moved);
         }
         if self.fence_supported {
-            self.in_flight = Some((sent, verdict));
+            self.in_flight = Some((sent, blocked, verdict));
         }
         self.pending = None;
         Ok(())
@@ -3047,9 +3048,13 @@ mod pacing_tests {
         let start = Instant::now();
         // On the floor, a link 100 ms behind its best slows the frames.
         session.walk = QualityWalk::new(QUALITY_FLOOR, session.config.capture);
-        session.walk.fenced(Duration::from_millis(40), true, start);
+        session
+            .walk
+            .fenced(Duration::from_millis(40), Duration::ZERO, true, start);
         for _ in 0..2 {
-            session.walk.fenced(Duration::from_millis(140), true, start);
+            session
+                .walk
+                .fenced(Duration::from_millis(140), Duration::ZERO, true, start);
         }
         assert!(session.walk.slowed(), "the link slowed");
         // The last frame went out as the tick came due: the next may go an

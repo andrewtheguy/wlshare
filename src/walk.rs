@@ -351,13 +351,23 @@ impl QualityWalk {
             .unwrap_or_default()
     }
 
-    /// A frame's fence came back `delivery` after the frame was written.
+    /// A frame's fence came back `delivery` after the frame was written, of
+    /// which writing it `blocked`, where the caller hears that with the fence.
     /// Every delivery counts towards the link's floor; only a `verdict` frame's
     /// is one — a delta frame at the walk's quality. A keyframe is the whole
     /// picture again and slow by its nature, and so is what the tiles send on
-    /// their tick; the frames behind either carry any lag they cause. Returns
-    /// where the walk stands if the dial moved.
-    pub fn fenced(&mut self, delivery: Duration, verdict: bool, now: Instant) -> Option<Pace> {
+    /// their tick; the frames behind either carry any lag they cause. The
+    /// blocked time is heard beside the lag: a socket that blocks every write
+    /// alike lengthens every delivery alike, which the floor then takes in,
+    /// and the lag alone would read nothing queued. Returns where the walk
+    /// stands if the dial moved.
+    pub fn fenced(
+        &mut self,
+        delivery: Duration,
+        blocked: Duration,
+        verdict: bool,
+        now: Instant,
+    ) -> Option<Pace> {
         while self
             .recent
             .front()
@@ -369,13 +379,14 @@ impl QualityWalk {
         if !verdict {
             return None;
         }
-        self.observe(Duration::ZERO, delivery.saturating_sub(self.floor()), now)
+        self.observe(blocked, delivery.saturating_sub(self.floor()), now)
     }
 
     /// A delta frame took `blocked` to write: time the socket had no room for
     /// it, which is queueing already. `fenced` is whether the frame's fence is
     /// still to come: the walk then waits for the delivery it reports, which
-    /// this time is part of.
+    /// this time is part of, and hears it there if it is handed it
+    /// ([`Self::fenced`]).
     pub fn written(&mut self, blocked: Duration, fenced: bool, now: Instant) -> Option<Pace> {
         if fenced {
             return None;
@@ -604,7 +615,7 @@ mod tests {
     /// delivery.
     fn walk(ceiling: u8, start: Instant) -> QualityWalk {
         let mut walk = QualityWalk::new(ceiling, CAPTURE);
-        assert_eq!(walk.fenced(40 * MS, true, start), None);
+        assert_eq!(walk.fenced(40 * MS, Duration::ZERO, true, start), None);
         walk
     }
 
@@ -614,7 +625,7 @@ mod tests {
         let mut moved = None;
         for _ in 0..count {
             at += 33 * MS;
-            if let Some(pace) = walk.fenced(40 * MS + LAG_CLEAR, true, at) {
+            if let Some(pace) = walk.fenced(40 * MS + LAG_CLEAR, Duration::ZERO, true, at) {
                 moved = Some(pace);
             }
         }
@@ -643,7 +654,10 @@ mod tests {
         let start = Instant::now();
         let mut walk = walk(60, start);
         for i in 0..200 {
-            assert_eq!(walk.fenced(45 * MS, true, start + i * 10 * MS), None);
+            assert_eq!(
+                walk.fenced(45 * MS, Duration::ZERO, true, start + i * 10 * MS),
+                None
+            );
         }
         assert_eq!(walk.quality(), 60);
         assert_eq!(walk.interval(), CAPTURE);
@@ -683,9 +697,10 @@ mod tests {
                 interval: CAPTURE
             }
         );
-        walk.fenced(140 * MS, true, start);
+        walk.fenced(140 * MS, Duration::ZERO, true, start);
         assert_eq!(
-            walk.fenced(140 * MS, true, start).map(|pace| pace.quality),
+            walk.fenced(140 * MS, Duration::ZERO, true, start)
+                .map(|pace| pace.quality),
             Some(QUALITY_MAX - STEP_DOWN)
         );
         let bottom = QualityWalk::new(0, CAPTURE);
@@ -707,18 +722,18 @@ mod tests {
         let start = Instant::now();
         let ceiling = QUALITY_FLOOR / 2;
         let mut walk = walk(ceiling, start);
-        walk.fenced(140 * MS, true, start);
+        walk.fenced(140 * MS, Duration::ZERO, true, start);
         assert_eq!(
-            walk.fenced(140 * MS, true, start),
+            walk.fenced(140 * MS, Duration::ZERO, true, start),
             Some(Pace {
                 quality: ceiling,
                 interval: CAPTURE * 2
             })
         );
         let later = start + ADJUST_COOLDOWN;
-        walk.fenced(140 * MS, true, later);
+        walk.fenced(140 * MS, Duration::ZERO, true, later);
         assert_eq!(
-            walk.fenced(140 * MS, true, later),
+            walk.fenced(140 * MS, Duration::ZERO, true, later),
             Some(Pace {
                 quality: ceiling,
                 interval: CAPTURE * 4
@@ -752,12 +767,12 @@ mod tests {
         // Two steps above the floor, so the walk reaches it in three.
         let mut walk = walk(QUALITY_FLOOR + 2 * STEP_DOWN + 5, start);
         assert_eq!(
-            walk.fenced(140 * MS, true, start),
+            walk.fenced(140 * MS, Duration::ZERO, true, start),
             None,
             "one slow frame is not a verdict"
         );
         assert_eq!(
-            walk.fenced(140 * MS, true, start),
+            walk.fenced(140 * MS, Duration::ZERO, true, start),
             Some(Pace {
                 quality: QUALITY_FLOOR + STEP_DOWN + 5,
                 interval: CAPTURE
@@ -765,27 +780,27 @@ mod tests {
         );
         for _ in 0..4 {
             assert_eq!(
-                walk.fenced(140 * MS, true, start + 500 * MS),
+                walk.fenced(140 * MS, Duration::ZERO, true, start + 500 * MS),
                 None,
                 "inside the cooldown"
             );
         }
         assert_eq!(
-            walk.fenced(140 * MS, true, start + 1100 * MS)
+            walk.fenced(140 * MS, Duration::ZERO, true, start + 1100 * MS)
                 .map(|pace| pace.quality),
             Some(QUALITY_FLOOR + 5)
         );
-        walk.fenced(140 * MS, true, start + 2200 * MS);
+        walk.fenced(140 * MS, Duration::ZERO, true, start + 2200 * MS);
         assert_eq!(
-            walk.fenced(140 * MS, true, start + 2200 * MS)
+            walk.fenced(140 * MS, Duration::ZERO, true, start + 2200 * MS)
                 .map(|pace| pace.quality),
             Some(QUALITY_FLOOR),
             "stops at the floor"
         );
         // On the floor, the frames go: doubled once per verdict, to the limit.
-        walk.fenced(140 * MS, true, start + 3300 * MS);
+        walk.fenced(140 * MS, Duration::ZERO, true, start + 3300 * MS);
         assert_eq!(
-            walk.fenced(140 * MS, true, start + 3300 * MS),
+            walk.fenced(140 * MS, Duration::ZERO, true, start + 3300 * MS),
             Some(Pace {
                 quality: QUALITY_FLOOR,
                 interval: CAPTURE * 2
@@ -794,14 +809,14 @@ mod tests {
         assert!(walk.slowed());
         for i in 2..=u32::from(SLOW_MAX) + 1 {
             let at = start + (2200 + 1100 * i) * MS;
-            walk.fenced(140 * MS, true, at);
-            walk.fenced(140 * MS, true, at);
+            walk.fenced(140 * MS, Duration::ZERO, true, at);
+            walk.fenced(140 * MS, Duration::ZERO, true, at);
         }
         assert_eq!(walk.interval(), CAPTURE * 8);
         let at = start + 20_000 * MS;
-        walk.fenced(140 * MS, true, at);
+        walk.fenced(140 * MS, Duration::ZERO, true, at);
         assert_eq!(
-            walk.fenced(140 * MS, true, at),
+            walk.fenced(140 * MS, Duration::ZERO, true, at),
             None,
             "nothing left to give"
         );
@@ -849,18 +864,18 @@ mod tests {
     fn a_link_far_behind_gives_up_more_at_once() {
         let start = Instant::now();
         let mut heavy = walk(90, start);
-        heavy.fenced(40 * MS + LAG_HEAVY, true, start);
+        heavy.fenced(40 * MS + LAG_HEAVY, Duration::ZERO, true, start);
         assert_eq!(
-            heavy.fenced(40 * MS + LAG_HEAVY, true, start),
+            heavy.fenced(40 * MS + LAG_HEAVY, Duration::ZERO, true, start),
             Some(Pace {
                 quality: 70,
                 interval: CAPTURE
             })
         );
         let mut severe = walk(90, start);
-        severe.fenced(40 * MS + LAG_SEVERE, true, start);
+        severe.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, start);
         assert_eq!(
-            severe.fenced(40 * MS + LAG_SEVERE, true, start),
+            severe.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, start),
             Some(Pace {
                 quality: 60,
                 interval: CAPTURE * 2
@@ -885,21 +900,21 @@ mod tests {
     fn a_link_far_behind_is_looked_at_again_sooner() {
         let start = Instant::now();
         let mut heavy = walk(90, start);
-        heavy.fenced(40 * MS + LAG_HEAVY, true, start);
+        heavy.fenced(40 * MS + LAG_HEAVY, Duration::ZERO, true, start);
         assert_eq!(
             heavy
-                .fenced(40 * MS + LAG_HEAVY, true, start)
+                .fenced(40 * MS + LAG_HEAVY, Duration::ZERO, true, start)
                 .map(|pace| pace.quality),
             Some(70)
         );
         let soon = start + HEAVY_COOLDOWN;
         assert_eq!(
-            heavy.fenced(40 * MS + LAG_SEVERE, true, soon - MS),
+            heavy.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, soon - MS),
             None,
             "a look inside the cooldown"
         );
         assert_eq!(
-            heavy.fenced(40 * MS + LAG_SEVERE, true, soon),
+            heavy.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, soon),
             Some(Pace {
                 quality: 40,
                 interval: CAPTURE
@@ -907,9 +922,9 @@ mod tests {
         );
         // A full cooldown on, severe lag halves the frames as well.
         let later = soon + ADJUST_COOLDOWN;
-        heavy.fenced(40 * MS + LAG_SEVERE, true, later);
+        heavy.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, later);
         assert_eq!(
-            heavy.fenced(40 * MS + LAG_SEVERE, true, later),
+            heavy.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, later),
             Some(Pace {
                 quality: QUALITY_FLOOR,
                 interval: CAPTURE * 2
@@ -917,20 +932,30 @@ mod tests {
         );
 
         let mut behind = walk(90, start);
-        behind.fenced(40 * MS + LAG_BEHIND, true, start);
+        behind.fenced(40 * MS + LAG_BEHIND, Duration::ZERO, true, start);
         assert_eq!(
             behind
-                .fenced(40 * MS + LAG_BEHIND, true, start)
+                .fenced(40 * MS + LAG_BEHIND, Duration::ZERO, true, start)
                 .map(|pace| pace.quality),
             Some(80)
         );
         assert_eq!(
-            behind.fenced(40 * MS + LAG_BEHIND, true, start + HEAVY_COOLDOWN),
+            behind.fenced(
+                40 * MS + LAG_BEHIND,
+                Duration::ZERO,
+                true,
+                start + HEAVY_COOLDOWN
+            ),
             None
         );
         assert_eq!(
             behind
-                .fenced(40 * MS + LAG_BEHIND, true, start + ADJUST_COOLDOWN)
+                .fenced(
+                    40 * MS + LAG_BEHIND,
+                    Duration::ZERO,
+                    true,
+                    start + ADJUST_COOLDOWN
+                )
                 .map(|pace| pace.quality),
             Some(70)
         );
@@ -940,9 +965,10 @@ mod tests {
     fn quality_comes_back_slowly_then_faster_and_never_past_the_ceiling() {
         let start = Instant::now();
         let mut walk = walk(60, start);
-        walk.fenced(140 * MS, true, start);
+        walk.fenced(140 * MS, Duration::ZERO, true, start);
         assert_eq!(
-            walk.fenced(140 * MS, true, start).map(|pace| pace.quality),
+            walk.fenced(140 * MS, Duration::ZERO, true, start)
+                .map(|pace| pace.quality),
             Some(50)
         );
         let mut at = start + ADJUST_COOLDOWN;
@@ -963,8 +989,8 @@ mod tests {
         let mut walk = walk(QUALITY_FLOOR + STEP_DOWN, start);
         for i in 0..3 {
             let at = start + ADJUST_COOLDOWN * i;
-            walk.fenced(140 * MS, true, at);
-            walk.fenced(140 * MS, true, at);
+            walk.fenced(140 * MS, Duration::ZERO, true, at);
+            walk.fenced(140 * MS, Duration::ZERO, true, at);
         }
         assert_eq!(
             walk.pace(),
@@ -1006,8 +1032,8 @@ mod tests {
         let mut walk = walk(90, start);
         for i in 0..3 {
             let at = start + ADJUST_COOLDOWN * i;
-            walk.fenced(140 * MS, true, at);
-            walk.fenced(140 * MS, true, at);
+            walk.fenced(140 * MS, Duration::ZERO, true, at);
+            walk.fenced(140 * MS, Duration::ZERO, true, at);
         }
         assert_eq!(walk.quality(), 60);
         let mut at = start + ADJUST_COOLDOWN * 4;
@@ -1019,9 +1045,10 @@ mod tests {
         // 69 is refused: the link falls behind within the window of that step,
         // and the walk goes back to the 63 the link bore.
         at = then + ADJUST_COOLDOWN;
-        walk.fenced(140 * MS, true, at);
+        walk.fenced(140 * MS, Duration::ZERO, true, at);
         assert_eq!(
-            walk.fenced(140 * MS, true, at).map(|pace| pace.quality),
+            walk.fenced(140 * MS, Duration::ZERO, true, at)
+                .map(|pace| pace.quality),
             Some(63)
         );
         assert_eq!(walk.refused.map(|(cap, _)| cap), Some(66));
@@ -1045,41 +1072,48 @@ mod tests {
     fn intermittent_lag_is_still_a_verdict() {
         let start = Instant::now();
         let mut walk = walk(90, start);
-        assert_eq!(walk.fenced(140 * MS, true, start), None);
-        assert_eq!(walk.fenced(40 * MS, true, start + 33 * MS), None);
+        assert_eq!(walk.fenced(140 * MS, Duration::ZERO, true, start), None);
         assert_eq!(
-            walk.fenced(140 * MS, true, start + 66 * MS)
+            walk.fenced(40 * MS, Duration::ZERO, true, start + 33 * MS),
+            None
+        );
+        assert_eq!(
+            walk.fenced(140 * MS, Duration::ZERO, true, start + 66 * MS)
                 .map(|pace| pace.quality),
             Some(80)
         );
         // But one behind frame four ago is forgotten.
         let mut once = self::walk(90, start);
-        once.fenced(140 * MS, true, start);
+        once.fenced(140 * MS, Duration::ZERO, true, start);
         for i in 1..=VERDICT_WINDOW {
-            once.fenced(40 * MS, true, start + i * 33 * MS);
+            once.fenced(40 * MS, Duration::ZERO, true, start + i * 33 * MS);
         }
-        assert_eq!(once.fenced(140 * MS, true, start + 5 * 33 * MS), None);
+        assert_eq!(
+            once.fenced(140 * MS, Duration::ZERO, true, start + 5 * 33 * MS),
+            None
+        );
     }
 
     #[test]
     fn a_draining_queue_is_not_stepped_on_again() {
         let start = Instant::now();
         let mut walk = walk(90, start);
-        walk.fenced(40 * MS + LAG_SEVERE, true, start);
+        walk.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, start);
         assert_eq!(
-            walk.fenced(40 * MS + LAG_SEVERE, true, start)
+            walk.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, start)
                 .map(|pace| pace.quality),
             Some(60)
         );
         // Still well behind a second later, but a third less than it was.
         let draining = 40 * MS + LAG_SEVERE * 2 / 3;
         let at = start + ADJUST_COOLDOWN;
-        assert_eq!(walk.fenced(draining, true, at), None);
-        assert_eq!(walk.fenced(draining, true, at), None);
+        assert_eq!(walk.fenced(draining, Duration::ZERO, true, at), None);
+        assert_eq!(walk.fenced(draining, Duration::ZERO, true, at), None);
         // Then the drain stalls: the same lag a second on is a step.
         let at = at + ADJUST_COOLDOWN;
         assert_eq!(
-            walk.fenced(draining, true, at).map(|pace| pace.quality),
+            walk.fenced(draining, Duration::ZERO, true, at)
+                .map(|pace| pace.quality),
             Some(40)
         );
     }
@@ -1088,9 +1122,10 @@ mod tests {
     fn a_refused_step_up_is_walked_back_quickly() {
         let start = Instant::now();
         let mut walk = walk(90, start);
-        walk.fenced(140 * MS, true, start);
+        walk.fenced(140 * MS, Duration::ZERO, true, start);
         assert_eq!(
-            walk.fenced(140 * MS, true, start).map(|pace| pace.quality),
+            walk.fenced(140 * MS, Duration::ZERO, true, start)
+                .map(|pace| pace.quality),
             Some(80)
         );
         let (moved, at) = clear(&mut walk, CLEAR_RUN, start + ADJUST_COOLDOWN);
@@ -1098,9 +1133,10 @@ mod tests {
         // Behind within the ordinary cooldown of that step: walked back anyway,
         // to where the step came from.
         let soon = at + REFUSAL_COOLDOWN;
-        walk.fenced(140 * MS, true, soon);
+        walk.fenced(140 * MS, Duration::ZERO, true, soon);
         assert_eq!(
-            walk.fenced(140 * MS, true, soon).map(|pace| pace.quality),
+            walk.fenced(140 * MS, Duration::ZERO, true, soon)
+                .map(|pace| pace.quality),
             Some(80)
         );
         assert_eq!(walk.refused.map(|(cap, _)| cap), Some(81));
@@ -1112,18 +1148,19 @@ mod tests {
     fn a_settle_after_a_step_up_restores_the_full_cooldown() {
         let start = Instant::now();
         let mut walk = walk(90, start);
-        walk.fenced(140 * MS, true, start);
+        walk.fenced(140 * MS, Duration::ZERO, true, start);
         assert_eq!(
-            walk.fenced(140 * MS, true, start).map(|pace| pace.quality),
+            walk.fenced(140 * MS, Duration::ZERO, true, start)
+                .map(|pace| pace.quality),
             Some(80)
         );
         let (moved, at) = clear(&mut walk, CLEAR_RUN, start + ADJUST_COOLDOWN);
         assert_eq!(moved.map(|pace| pace.quality), Some(83));
         walk.settle(at + 33 * MS);
         let soon = at + 33 * MS + REFUSAL_COOLDOWN;
-        walk.fenced(140 * MS, true, soon);
+        walk.fenced(140 * MS, Duration::ZERO, true, soon);
         assert_eq!(
-            walk.fenced(140 * MS, true, soon),
+            walk.fenced(140 * MS, Duration::ZERO, true, soon),
             None,
             "the settle's frames were walked back on the refusal's cooldown"
         );
@@ -1134,7 +1171,8 @@ mod tests {
         assert!(later.saturating_duration_since(at) <= REFUSAL_WINDOW);
         // The two behind frames above are still in the window: this one is the verdict.
         assert_eq!(
-            walk.fenced(140 * MS, true, later).map(|pace| pace.quality),
+            walk.fenced(140 * MS, Duration::ZERO, true, later)
+                .map(|pace| pace.quality),
             Some(73),
             "the step up was refused across a settle"
         );
@@ -1153,16 +1191,19 @@ mod tests {
         while at + 33 * MS < start + KEYFRAME_HOLD {
             at += 33 * MS;
             assert_eq!(
-                walk.fenced(40 * MS + LAG_SEVERE, true, at),
+                walk.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, at),
                 None,
                 "a verdict inside the hold"
             );
         }
         assert_eq!(walk.quality(), 90);
         at += 33 * MS;
-        assert_eq!(walk.fenced(40 * MS + LAG_SEVERE, true, at), None);
         assert_eq!(
-            walk.fenced(40 * MS + LAG_SEVERE, true, at)
+            walk.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, at),
+            None
+        );
+        assert_eq!(
+            walk.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, at)
                 .map(|pace| pace.quality),
             Some(60)
         );
@@ -1172,9 +1213,9 @@ mod tests {
     fn a_second_of_clear_frames_is_enough_however_slow_they_come() {
         let start = Instant::now();
         let mut walk = walk(90, start);
-        walk.fenced(40 * MS + LAG_SEVERE, true, start);
+        walk.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, start);
         assert_eq!(
-            walk.fenced(40 * MS + LAG_SEVERE, true, start),
+            walk.fenced(40 * MS + LAG_SEVERE, Duration::ZERO, true, start),
             Some(Pace {
                 quality: 60,
                 interval: CAPTURE * 2
@@ -1184,7 +1225,7 @@ mod tests {
         let mut moved = None;
         for _ in 0..CLEAR_FRAMES + 1 {
             at += 250 * MS;
-            moved = walk.fenced(40 * MS, true, at).or(moved);
+            moved = walk.fenced(40 * MS, Duration::ZERO, true, at).or(moved);
         }
         assert_eq!(
             moved,
@@ -1195,12 +1236,12 @@ mod tests {
         );
         // But four inside a quarter second are not a second of evidence.
         let mut fresh = self::walk(90, start);
-        fresh.fenced(140 * MS, true, start);
-        fresh.fenced(140 * MS, true, start);
+        fresh.fenced(140 * MS, Duration::ZERO, true, start);
+        fresh.fenced(140 * MS, Duration::ZERO, true, start);
         let mut at = start + ADJUST_COOLDOWN;
         for _ in 0..CLEAR_FRAMES * 2 {
             at += 20 * MS;
-            assert_eq!(fresh.fenced(40 * MS, true, at), None);
+            assert_eq!(fresh.fenced(40 * MS, Duration::ZERO, true, at), None);
         }
     }
 
@@ -1213,15 +1254,16 @@ mod tests {
             let mut moved = None;
             for _ in 0..count {
                 at += 33 * MS;
-                moved = walk.fenced(40 * MS, true, at).or(moved);
+                moved = walk.fenced(40 * MS, Duration::ZERO, true, at).or(moved);
             }
             (moved.map(|pace| pace.quality), at)
         };
         let start = Instant::now();
         let mut walk = walk(90, start);
-        walk.fenced(140 * MS, true, start);
+        walk.fenced(140 * MS, Duration::ZERO, true, start);
         assert_eq!(
-            walk.fenced(140 * MS, true, start).map(|pace| pace.quality),
+            walk.fenced(140 * MS, Duration::ZERO, true, start)
+                .map(|pace| pace.quality),
             Some(80)
         );
         // The first step up waits a second, whatever the link shows.
@@ -1243,8 +1285,8 @@ mod tests {
 
         // A settle is a move that is no step up.
         let mut settled = self::walk(90, start);
-        settled.fenced(140 * MS, true, start);
-        settled.fenced(140 * MS, true, start);
+        settled.fenced(140 * MS, Duration::ZERO, true, start);
+        settled.fenced(140 * MS, Duration::ZERO, true, start);
         let (_, at) = idle(&mut settled, CLEAR_RUN, start);
         settled.settle(at);
         assert_eq!(
@@ -1275,20 +1317,42 @@ mod tests {
         }
     }
 
+    /// A socket that blocks every write alike, the client answering fences:
+    /// the deliveries are all alike, so the floor takes them in and the lag
+    /// reads nothing queued, but the blocked time heard with each fence still
+    /// slows the frames, as far as they go.
+    #[test]
+    fn a_write_blocked_every_time_is_heard_with_its_fence() {
+        let start = Instant::now();
+        let mut walk = QualityWalk::tiles(CAPTURE);
+        let mut deaf = QualityWalk::tiles(CAPTURE);
+        let mut at = start;
+        for _ in 0..40 {
+            at += 100 * MS;
+            assert_eq!(walk.written(80 * MS, true, at), None);
+            walk.fenced(95 * MS, 80 * MS, true, at);
+            deaf.fenced(95 * MS, Duration::ZERO, true, at);
+        }
+        assert_eq!(walk.floor(), 95 * MS);
+        assert_eq!(walk.interval(), CAPTURE * 8);
+        assert!(!deaf.slowed(), "the lag alone heard the blocked writes");
+    }
+
     #[test]
     fn a_frame_that_is_no_verdict_can_still_teach_the_floor() {
         let start = Instant::now();
         let mut walk = QualityWalk::new(60, CAPTURE);
         for _ in 0..5 {
-            assert_eq!(walk.fenced(400 * MS, false, start), None);
+            assert_eq!(walk.fenced(400 * MS, Duration::ZERO, false, start), None);
         }
         assert_eq!(walk.quality(), 60);
         // The floor is the smallest delivery, whichever frame it was.
-        walk.fenced(10 * MS, false, start);
+        walk.fenced(10 * MS, Duration::ZERO, false, start);
         assert_eq!(walk.floor(), 10 * MS);
-        walk.fenced(100 * MS, true, start);
+        walk.fenced(100 * MS, Duration::ZERO, true, start);
         assert_eq!(
-            walk.fenced(100 * MS, true, start).map(|pace| pace.quality),
+            walk.fenced(100 * MS, Duration::ZERO, true, start)
+                .map(|pace| pace.quality),
             Some(50)
         );
     }
@@ -1297,12 +1361,17 @@ mod tests {
     fn the_hysteresis_band_neither_gives_up_nor_takes_back() {
         let start = Instant::now();
         let mut walk = walk(60, start);
-        walk.fenced(140 * MS, true, start);
-        walk.fenced(140 * MS, true, start);
+        walk.fenced(140 * MS, Duration::ZERO, true, start);
+        walk.fenced(140 * MS, Duration::ZERO, true, start);
         // Inside one baseline window: longer, and 85 ms would be the floor.
         for i in 0..200 {
             assert_eq!(
-                walk.fenced(85 * MS, true, start + ADJUST_COOLDOWN + i * 50 * MS),
+                walk.fenced(
+                    85 * MS,
+                    Duration::ZERO,
+                    true,
+                    start + ADJUST_COOLDOWN + i * 50 * MS
+                ),
                 None
             );
         }
@@ -1328,22 +1397,23 @@ mod tests {
     fn settling_keeps_the_walks_place_and_restarts_the_cooldown() {
         let start = Instant::now();
         let mut walk = walk(60, start);
-        walk.fenced(140 * MS, true, start);
+        walk.fenced(140 * MS, Duration::ZERO, true, start);
         assert_eq!(
-            walk.fenced(140 * MS, true, start).map(|pace| pace.quality),
+            walk.fenced(140 * MS, Duration::ZERO, true, start)
+                .map(|pace| pace.quality),
             Some(50)
         );
         walk.settle(start + 1200 * MS);
         assert_eq!(walk.quality(), 50, "the settle moved the walk");
-        walk.fenced(140 * MS, true, start + 1300 * MS);
+        walk.fenced(140 * MS, Duration::ZERO, true, start + 1300 * MS);
         assert_eq!(
-            walk.fenced(140 * MS, true, start + 1300 * MS),
+            walk.fenced(140 * MS, Duration::ZERO, true, start + 1300 * MS),
             None,
             "the settle was a move"
         );
         // Counted all the same: the cooldown over, the verdict is already in.
         assert_eq!(
-            walk.fenced(140 * MS, true, start + 2300 * MS)
+            walk.fenced(140 * MS, Duration::ZERO, true, start + 2300 * MS)
                 .map(|pace| pace.quality),
             Some(40)
         );
@@ -1351,15 +1421,30 @@ mod tests {
         // full cooldown, not the one after a step down.
         let at = start + 4000 * MS;
         walk.settle(at);
-        walk.fenced(40 * MS + LAG_SEVERE, true, at + HEAVY_COOLDOWN);
+        walk.fenced(
+            40 * MS + LAG_SEVERE,
+            Duration::ZERO,
+            true,
+            at + HEAVY_COOLDOWN,
+        );
         assert_eq!(
-            walk.fenced(40 * MS + LAG_SEVERE, true, at + HEAVY_COOLDOWN),
+            walk.fenced(
+                40 * MS + LAG_SEVERE,
+                Duration::ZERO,
+                true,
+                at + HEAVY_COOLDOWN
+            ),
             None,
             "the settle's frames were stepped on"
         );
         assert_eq!(
-            walk.fenced(40 * MS + LAG_SEVERE, true, at + ADJUST_COOLDOWN)
-                .map(|pace| pace.quality),
+            walk.fenced(
+                40 * MS + LAG_SEVERE,
+                Duration::ZERO,
+                true,
+                at + ADJUST_COOLDOWN
+            )
+            .map(|pace| pace.quality),
             Some(QUALITY_FLOOR)
         );
     }
@@ -1370,9 +1455,10 @@ mod tests {
     fn a_settle_starts_the_clear_run_over() {
         let start = Instant::now();
         let mut walk = walk(60, start);
-        walk.fenced(140 * MS, true, start);
+        walk.fenced(140 * MS, Duration::ZERO, true, start);
         assert_eq!(
-            walk.fenced(140 * MS, true, start).map(|pace| pace.quality),
+            walk.fenced(140 * MS, Duration::ZERO, true, start)
+                .map(|pace| pace.quality),
             Some(50)
         );
         // Three clear frames, the cooldown over, and then the desktop goes quiet.
@@ -1383,7 +1469,7 @@ mod tests {
         // three, does not make the fourth.
         let at = at + 5000 * MS + ADJUST_COOLDOWN;
         assert_eq!(
-            walk.fenced(40 * MS, true, at),
+            walk.fenced(40 * MS, Duration::ZERO, true, at),
             None,
             "the quiet was counted as clear"
         );
@@ -1438,8 +1524,8 @@ mod tests {
         let mut at = start;
         for _ in 0..12 {
             at += ADJUST_COOLDOWN;
-            walk.fenced(240 * MS, true, at);
-            walk.fenced(240 * MS, true, at);
+            walk.fenced(240 * MS, Duration::ZERO, true, at);
+            walk.fenced(240 * MS, Duration::ZERO, true, at);
         }
         assert_eq!(
             walk.quality(),
@@ -1460,7 +1546,11 @@ mod tests {
                 } else {
                     LAG_CLEAR
                 };
-                (walk.fenced(240 * MS + queued, true, at).or(last), at)
+                (
+                    walk.fenced(240 * MS + queued, Duration::ZERO, true, at)
+                        .or(last),
+                    at,
+                )
             });
             moved.extend(last);
             at = then + ADJUST_COOLDOWN;

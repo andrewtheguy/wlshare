@@ -1617,7 +1617,10 @@ the picture.
   ([above](#the-video-encoding)) — paces the updates as it paces `WLSV`'s
   frames, on a held list and a lossless one alike, with no dial to walk:
   its ceiling is its floor, so the lag its fences show slows the updates and
-  nothing else, as the frames of a walk on its floor are slowed. A lossless
+  nothing else, as the frames of a walk on its floor are slowed. How long
+  writing an update blocked is heard with its fence too, since a socket that
+  blocks every write alike lengthens every delivery alike and the floor takes
+  that in. A lossless
   list opens no H.264 encoder: only a held one's regions are coded. An update that carries the picture whole
   crosses the link as a keyframe does and is no verdict, and nor is one of
   the tick's alone, what tiles already sent are owed. Once the desktop has
