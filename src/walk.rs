@@ -352,7 +352,7 @@ impl QualityWalk {
     }
 
     /// A frame's fence came back `delivery` after the frame was written, of
-    /// which writing it `blocked`, where the caller hears that with the fence.
+    /// which writing it `blocked`.
     /// Every delivery counts towards the link's floor; only a `verdict` frame's
     /// is one — a delta frame at the walk's quality. A keyframe is the whole
     /// picture again and slow by its nature, and so is what the tiles send on
@@ -384,9 +384,8 @@ impl QualityWalk {
 
     /// A delta frame took `blocked` to write: time the socket had no room for
     /// it, which is queueing already. `fenced` is whether the frame's fence is
-    /// still to come: the walk then waits for the delivery it reports, which
-    /// this time is part of, and hears it there if it is handed it
-    /// ([`Self::fenced`]).
+    /// still to come: the walk then hears this time with the delivery the
+    /// fence reports ([`Self::fenced`]), which it is part of.
     pub fn written(&mut self, blocked: Duration, fenced: bool, now: Instant) -> Option<Pace> {
         if fenced {
             return None;

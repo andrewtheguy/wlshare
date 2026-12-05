@@ -64,14 +64,15 @@ def walk_section(rows):
     # walk-sim's video walks its dial and its frames; tiles-walk-sim's
     # pictures are coded at no dial of the walk's, which slows their frames
     # alone.
-    out = ["## walk-sim", "", "| capture | picture | link Mbit/s | rtt | ceiling | frames/s | motion q mean | p10 | shown mean ms | p50 | p95 | max | delivery p50 ms | p95 | Mbit/s | moves | down |", "|---|---|---|" + "---:|" * 14]
+    out = ["## walk-sim", "", "| capture | picture | link Mbit/s | rtt | uplink Mbit/s | socket KB | ceiling | frames/s | motion q mean | p10 | shown mean ms | p50 | p95 | max | delivery p50 ms | p95 | Mbit/s | moves | down |", "|---|---|---|" + "---:|" * 16]
     for r in rows:
         link = ", ".join(f"{s['mbps']:g}" + (f" from {s['from_s']:g} s" if s["from_s"] else "") for s in r["link"])
+        uplink, socket = ("–", "–") if r["uplink_mbps"] is None else (f"{r['uplink_mbps']:g}", r["socket_kb"])
         video = r["picture"] == "video"
         picture = "WLSV" if video else r["picture"]
         ceiling = r["ceiling"] if video else "–"
         dial = f"{r['motion_q_mean']:.1f} | {r['motion_q_p10']:.0f}" if video else "– | –"
-        out.append(f"| {r['capture']} | {picture} | {link} | {r['rtt_ms']:g} | {ceiling} | {r['fps']:.1f} | {dial} | {r['shown_mean_ms']:.0f} | {r['shown_p50_ms']:.0f} | {r['shown_p95_ms']:.0f} | {r['shown_max_ms']:.0f} | {r['delivery_p50_ms']:.0f} | {r['delivery_p95_ms']:.0f} | {r['mbps']:.2f} | {r['moves']} | {r['downs']} |")
+        out.append(f"| {r['capture']} | {picture} | {link} | {r['rtt_ms']:g} | {uplink} | {socket} | {ceiling} | {r['fps']:.1f} | {dial} | {r['shown_mean_ms']:.0f} | {r['shown_p50_ms']:.0f} | {r['shown_p95_ms']:.0f} | {r['shown_max_ms']:.0f} | {r['delivery_p50_ms']:.0f} | {r['delivery_p95_ms']:.0f} | {r['mbps']:.2f} | {r['moves']} | {r['downs']} |")
     return out
 
 

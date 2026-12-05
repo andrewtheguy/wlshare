@@ -197,11 +197,20 @@ const BUDGET: usize = 512 * 1024;
 /// holding theirs until they are written; and its fence, read once the last
 /// record is handed, is echoed at once when nothing handed before it is still
 /// unpainted, and otherwise once the oldest such has been owed past the link's
-/// ping round trip, held 500 ms at most.
+/// ping round trip, held 500 ms at most. The path from the session to the
+/// gateway is the round trip alone, or given a rate, a link of its own behind
+/// the session's socket: each record reaches the gateway once its last byte
+/// has crossed, and the session's write ends once what has still to cross
+/// fits in the socket's buffer. The gateway is taken as reading all the
+/// while: that it reads no further while a record waits for its share is not
+/// modelled, so neither is a write held behind that wait.
 pub struct Gateway {
     link: Link,
     /// The round trip between the session and the gateway.
     hop: Duration,
+    /// The path from the session to the gateway, where it has a rate, and the
+    /// bytes the session's socket holds in front of it.
+    uplink: Option<(Link, usize)>,
     /// The records on the link holding a share of the budget: when each is
     /// written, and its share.
     queued: VecDeque<(Duration, usize)>,
@@ -217,8 +226,14 @@ pub struct Gateway {
 
 impl Gateway {
     /// A gateway to a browser on a link of `rates`, each from when it starts,
-    /// of a round trip `rtt`, `hop` from the session.
-    pub fn new(rates: Vec<(Duration, f64)>, rtt: Duration, hop: Duration) -> Self {
+    /// of a round trip `rtt`, `hop` from the session, over a path of `uplink`'s
+    /// rate in bytes a second behind a socket of its bytes, or of no rate.
+    pub fn new(
+        rates: Vec<(Duration, f64)>,
+        rtt: Duration,
+        hop: Duration,
+        uplink: Option<(f64, usize)>,
+    ) -> Self {
         let link = Link {
             rates,
             one_way: rtt / 2,
@@ -227,6 +242,16 @@ impl Gateway {
         Self {
             link,
             hop,
+            uplink: uplink.map(|(rate, socket)| {
+                (
+                    Link {
+                        rates: vec![(Duration::ZERO, rate)],
+                        one_way: hop / 2,
+                        free: Duration::ZERO,
+                    },
+                    socket,
+                )
+            }),
             queued: VecDeque::new(),
             owed: VecDeque::new(),
             echoed: Duration::ZERO,
@@ -236,15 +261,40 @@ impl Gateway {
 
     /// An update the session wrote at `sent`, its `records` in order, each its
     /// bytes on the link and those of them the budget is taken for: when the
-    /// browser has painted it, and when its fence's echo is back at the session.
+    /// browser has painted it, when its fence's echo is back at the session,
+    /// and when the session's write of it ended.
     pub fn frame(
         &mut self,
         sent: Duration,
         records: &[(usize, usize)],
         paint: Duration,
-    ) -> (Duration, Duration) {
+    ) -> (Duration, Duration, Duration) {
+        // When each record reaches the gateway, and when the write ends.
+        let (mut arrive, mut written) = (Vec::with_capacity(records.len()), sent);
+        match &mut self.uplink {
+            Some((path, socket)) => {
+                let total: usize = records.iter().map(|&(bytes, _)| bytes).sum();
+                let mut owed = total.saturating_sub(*socket);
+                for &(bytes, _) in records {
+                    let first = bytes.min(owed);
+                    let mut end = path.send(sent, first);
+                    if owed > 0 {
+                        owed -= first;
+                        if owed == 0 {
+                            written = end;
+                        }
+                    }
+                    if bytes > first {
+                        end = path.send(sent, bytes - first);
+                    }
+                    arrive.push(end + path.one_way);
+                }
+            }
+            None => arrive.resize(records.len(), sent + self.hop / 2),
+        }
         let (mut handed, mut end) = (sent + self.hop / 2, Duration::ZERO);
-        for &(bytes, budgeted) in records {
+        for (&(bytes, budgeted), &arrived) in records.iter().zip(&arrive) {
+            handed = handed.max(arrived);
             let share = budgeted.min(BUDGET);
             loop {
                 while self
@@ -274,7 +324,7 @@ impl Gateway {
         });
         self.owed.push_back((handed, painted + self.link.one_way));
         self.echoed = (handed + hold.min(Duration::from_millis(500))).max(self.echoed);
-        (painted, self.echoed + self.hop / 2)
+        (painted, self.echoed + self.hop / 2, written)
     }
 }
 
@@ -436,6 +486,41 @@ pub fn millis(flag: &str, value: String) -> Result<f64, Error> {
         return Err(format!("{flag} {value}: a time of zero or more").into());
     }
     Ok(ms)
+}
+
+/// `--uplink`'s value, the path's rate in Mbit/s: a kilobit a second at the
+/// least, so a frame crosses in a time a [`Duration`] holds, and a terabit at
+/// most.
+pub fn uplink(flag: &str, value: String) -> Result<f64, Error> {
+    let mbps: f64 = value.parse()?;
+    if !(1e-3..=1e6).contains(&mbps) {
+        return Err(format!("{flag} {value}: Mbit/s from 0.001 to 1000000").into());
+    }
+    Ok(mbps)
+}
+
+/// `--socket`'s value, whole kilobytes, one or more, whose bytes a `usize`
+/// holds.
+pub fn socket(flag: &str, value: String) -> Result<usize, Error> {
+    match value.parse::<usize>() {
+        Ok(kb) if kb > 0 && kb.checked_mul(1024).is_some() => Ok(kb),
+        _ => Err(format!("{flag} {value}: whole kilobytes, one or more").into()),
+    }
+}
+
+/// The gateway's path from `--uplink` and `--socket`: the rate in bytes a
+/// second and the socket's bytes, or none for a path of no rate.
+pub fn path(uplink: Option<f64>, socket_kb: usize) -> Option<(f64, usize)> {
+    uplink.map(|mbps| (mbps * 1e6 / 8.0, socket_kb * 1024))
+}
+
+/// `--uplink` and `--socket` as JSON fields: the rate in Mbit/s and the
+/// socket's kilobytes, both `null` for a path of no rate.
+pub fn path_json(uplink: Option<f64>, socket_kb: usize) -> String {
+    match uplink {
+        Some(mbps) => format!("\"uplink_mbps\":{mbps},\"socket_kb\":{socket_kb}"),
+        None => "\"uplink_mbps\":null,\"socket_kb\":null".to_owned(),
+    }
 }
 
 /// A string as JSON.

@@ -539,10 +539,12 @@ codec's byte, the length word and its ceiling. What a frame holds is fixed:
   answered once the client has the frame, which for zDesk means once the
   browser has taken it ([below](#the-clients-paint)) — less the shortest of
   the last minute's, so distance does not read as queueing; an IDR counts
-  towards that floor but is no verdict. Without Fence it is how long writing
-  the frame blocked. Two behind frames (60 ms of
-  queueing or more, or without Fence a write blocked 20 ms or more) among
-  the last four take a step down, and on the floor double the capture's frame
+  towards that floor but is no verdict. How long writing the frame blocked,
+  timed once it is sealed, is heard with its fence: a socket that blocks
+  every write alike lengthens every delivery alike, which the floor then
+  takes in. Without Fence it is that alone. Two behind frames (60 ms of
+  queueing or more, or a write blocked 20 ms or more) among the last four
+  take a step down, and on the floor double the capture's frame
   interval, at most three doublings: 33 ms to 267 at the default `max_fps`;
   400 ms of queueing halves the frames whatever the quality. Frames come back
   before quality. The interval is read when the next frame is
@@ -1619,9 +1621,7 @@ the picture.
   frames, on a held list and a lossless one alike, with no dial to walk:
   its ceiling is its floor, so the lag its fences show slows the updates and
   nothing else, as the frames of a walk on its floor are slowed. How long
-  writing an update blocked is heard with its fence too, since a socket that
-  blocks every write alike lengthens every delivery alike and the floor takes
-  that in. A lossless
+  writing an update blocked is heard with its fence, as `WLSV`'s is. A lossless
   list opens no H.264 encoder: only a held one's regions are coded. An update that carries the picture whole
   crosses the link as a keyframe does and is no verdict, and nor is one of
   the tick's alone, what tiles already sent are owed. Once the desktop has
