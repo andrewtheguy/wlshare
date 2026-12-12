@@ -3109,19 +3109,24 @@ mod pacing_tests {
         // Whatever the daemon has to say first, the cursor for one, and then
         // beats: each an interval after the message before it.
         let (mut wire, mut last, mut beats) = (Vec::new(), Instant::now(), Vec::new());
-        while beats.len() < 2 {
-            let mut read = [0u8; 4096];
-            let n = client.read(&mut read).await.unwrap();
-            assert_ne!(n, 0, "the daemon hung up");
-            wire.extend_from_slice(&read[..n]);
-            while let Some((message, used)) = crate::rfb::client::parse(&wire).unwrap() {
-                wire.drain(..used);
-                if matches!(message, crate::rfb::client::ServerMsg::Beat) {
-                    beats.push(last.elapsed());
+        let heard = async {
+            while beats.len() < 2 {
+                let mut read = [0u8; 4096];
+                let n = client.read(&mut read).await.unwrap();
+                assert_ne!(n, 0, "the daemon hung up");
+                wire.extend_from_slice(&read[..n]);
+                while let Some((message, used)) = crate::rfb::client::parse(&wire).unwrap() {
+                    wire.drain(..used);
+                    if matches!(message, crate::rfb::client::ServerMsg::Beat) {
+                        beats.push(last.elapsed());
+                    }
+                    last = Instant::now();
                 }
-                last = Instant::now();
             }
-        }
+        };
+        tokio::time::timeout(beat::INTERVAL * 5, heard)
+            .await
+            .expect("two beats inside five intervals");
         for after in beats {
             assert!(
                 after >= beat::INTERVAL - Duration::from_millis(100) && after < beat::INTERVAL * 2,
