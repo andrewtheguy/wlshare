@@ -15,8 +15,8 @@ wlroots compositor ── Wayland socket ──▶ compositor thread ──▶ F
 - `crates/wlshare-proto` is the bytes of wlshare's private extensions, both
   directions: the video and tiles encodings' framing and what a client lists
   for them, the density, outputs, audio, camera and microphone extensions, the
-  scroll message and the beside ClientInit byte, and the protocol version
-  that names them all. It is the one crate the zDesk gateway depends on,
+  scroll message, the beat and the beside ClientInit byte, and the protocol
+  version that names them all. It is the one crate the zDesk gateway depends on,
   pinned by its `proto-v<N>` tag behind its `wlshare` feature, so the daemon
   and the gateway build and parse every private byte with the same code
   ([The protocol version](#the-protocol-version)). It depends on `thiserror` alone, has no OS
@@ -394,6 +394,33 @@ and the daemon names it when it starts listening.
 zDesk reads the answer as the first message after its list, and refuses a
 `wlshare` target whose server sends anything else first: a server that does
 not version the extensions is not one it can speak them to.
+
+## The beat
+
+A still desktop sends nothing, and so does a daemon that has hung or a link
+that has gone, whose socket stays open for as long as the kernel's probes take
+to give up on it. For all of that a client shows the last picture and sends
+input at nothing. So the daemon says it is there. Once it has sent a client
+nothing for two seconds (`INTERVAL` in `wlshare-proto`'s `beat`), it sends the
+private message `0xE7`, a byte alone (`Beat`), and again two seconds after
+that, for as long as it has nothing else to send:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | U8 | `0xE7` |
+
+The interval runs from the last message the socket took whole (`sent` in the
+session's `Writer`, `beat_at`), so a connection that carries a picture or the
+sound carries no beats, and a daemon whose socket is full is not sending them
+behind what it could not send. It has no pseudo-encoding, there being nothing
+to ask for and nothing to answer: every client whose list carried the protocol
+version is sent it, from the answer to that list on, a second connection
+shown another output among them, and a client of standard RFB, which would
+read the type as an error, never.
+
+What a client makes of a silence is its own. zDesk takes four intervals
+without a byte as a daemon that is not responding, covers the desktop and
+holds its input until the next byte.
 
 ## The video encoding
 

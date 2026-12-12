@@ -173,7 +173,7 @@ use wlshare_proto::microphone::{microphone_available, microphone_start, micropho
 use wlshare_proto::outputs::output_list;
 use wlshare_proto::{
     ENCODING_AUDIO, ENCODING_CAMERA, ENCODING_DENSITY, ENCODING_MICROPHONE, ENCODING_OUTPUTS,
-    ENCODING_VIDEO, PROTOCOL_VERSION, version,
+    ENCODING_VIDEO, PROTOCOL_VERSION, beat, version,
 };
 
 use crate::audio::{Capture, Lease};
@@ -281,9 +281,20 @@ impl AsyncRead for Reader {
 pub struct Writer {
     inner: OwnedWriteHalf,
     sealer: Option<Sealer>,
+    /// When the socket last took a whole message, or the writer was made: what
+    /// a beat is due [`beat::INTERVAL`] after.
+    sent: Instant,
 }
 
 impl Writer {
+    fn new(inner: OwnedWriteHalf, sealer: Option<Sealer>) -> Self {
+        Self {
+            inner,
+            sealer,
+            sent: Instant::now(),
+        }
+    }
+
     /// The socket under both halves, for what neither half is asked: whether
     /// the peer is still there while nothing is being read or written.
     fn socket(&self) -> &TcpStream {
@@ -307,7 +318,8 @@ impl Writer {
         };
         let start = Instant::now();
         self.inner.write_all(bytes).await?;
-        Ok(start.elapsed())
+        self.sent = Instant::now();
+        Ok(self.sent - start)
     }
 }
 
@@ -555,13 +567,7 @@ async fn handshake(
     }
     // `chosen` is one of `offered`, so the branch it names is configured.
     let (mut reader, mut writer) = match chosen {
-        msg::SECURITY_NONE => (
-            Reader::Plain(reader),
-            Writer {
-                inner: writer,
-                sealer: None,
-            },
-        ),
+        msg::SECURITY_NONE => (Reader::Plain(reader), Writer::new(writer, None)),
         _ => {
             let RsaAes { key, login } = config
                 .security
@@ -574,10 +580,7 @@ async fn handshake(
                     .await
                     .context("RSA-AES key exchange")?;
             // Everything from here on is inside the frames, the refusal included.
-            let mut writer = Writer {
-                inner: writer,
-                sealer: Some(session.sealer),
-            };
+            let mut writer = Writer::new(writer, Some(session.sealer));
             let reader = Reader::Sealed(FrameReader::new(reader, session.opener));
             let (login, peer) = (login.clone(), peer.to_owned());
             let checked = tokio::task::spawn_blocking(move || login.check(&credentials, &peer))
@@ -876,6 +879,7 @@ impl Session {
             let frame_at = self.frame_at();
             let tick_at = self.tick_at();
             let settle_at = self.settle_at();
+            let beat_at = self.beat_at(&writer);
             tokio::select! {
                 read = reader.read_buf(&mut inbuf) => {
                     let n = read.context("reading from the client")?;
@@ -913,6 +917,8 @@ impl Session {
                 () = until(tick_at) => {}
                 // The video stream's settle frame: the top of the loop sends it.
                 () = until(settle_at) => {}
+                // Nothing has gone to the client for the beat's interval.
+                () = until(beat_at) => writer.send(&beat::beat()).await?,
                 // Woken to drain the capture at the top of the loop.
                 () = audio_ready(&self.audio) => {}
                 signal = camera_signal(&mut self.camera) => self.send_camera_signal(signal, &mut writer).await?,
@@ -922,6 +928,15 @@ impl Session {
                 },
             }
         }
+    }
+
+    /// When the client is owed a beat: [`beat::INTERVAL`] after the last
+    /// message it was sent, so that a still desktop's connection is never
+    /// silent for longer and a client can tell it from a daemon that has
+    /// stopped. Never, for a client whose list carried no protocol version:
+    /// one of standard RFB, which reads the beat's type as an error.
+    fn beat_at(&self, writer: &Writer) -> Option<Instant> {
+        self.version_answered.then(|| writer.sent + beat::INTERVAL)
     }
 
     /// Plug the client's microphone, replacing one already plugged. A microphone
@@ -2893,10 +2908,7 @@ mod pacing_tests {
             .await
             .unwrap();
         let (_, inner) = socket.into_split();
-        let mut writer = Writer {
-            inner,
-            sealer: None,
-        };
+        let mut writer = Writer::new(inner, None);
         let mut encodings = vec![ENCODING_CURSOR, version::encoding(PROTOCOL_VERSION)];
         encodings.extend(VideoPicture::Yuv444 { hevc: false }.encodings());
         session
@@ -2971,10 +2983,7 @@ mod pacing_tests {
             .await
             .unwrap();
         let (_, inner) = socket.into_split();
-        let mut writer = Writer {
-            inner,
-            sealer: None,
-        };
+        let mut writer = Writer::new(inner, None);
         let mut first_frame = async |h264: crate::h264::Encoder| {
             let mut session = session_with(Arc::new(h264));
             session.use_tiles = false;
@@ -3027,15 +3036,101 @@ mod pacing_tests {
             .await
             .unwrap();
         let (_, inner) = socket.into_split();
-        let mut writer = Writer {
-            inner,
-            sealer: None,
-        };
+        let mut writer = Writer::new(inner, None);
         session
             .handle(ClientMsg::CacheEmpty, &mut writer)
             .await
             .unwrap();
         assert_eq!(session.seen, 0, "the next update is whole");
+    }
+
+    /// A client that listed the protocol version is owed a beat an interval
+    /// after the last message it was sent, and one of standard RFB none.
+    #[tokio::test]
+    async fn a_beat_is_due_an_interval_after_the_last_message_to_a_versioned_client() {
+        let mut session = session_with(Arc::new(crate::h264::Encoder::find(false, None).unwrap()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (_, inner) = socket.into_split();
+        let mut writer = Writer::new(inner, None);
+        assert_eq!(session.beat_at(&writer), None, "no list yet");
+
+        session
+            .handle(ClientMsg::SetEncodings(vec![ENCODING_CURSOR]), &mut writer)
+            .await
+            .unwrap();
+        assert_eq!(session.beat_at(&writer), None, "a client of standard RFB");
+
+        let made = writer.sent;
+        session
+            .handle(
+                ClientMsg::SetEncodings(vec![ENCODING_CURSOR, version::encoding(PROTOCOL_VERSION)]),
+                &mut writer,
+            )
+            .await
+            .unwrap();
+        assert!(writer.sent > made, "the version's answer went out");
+        assert_eq!(session.beat_at(&writer), Some(writer.sent + beat::INTERVAL));
+    }
+
+    /// The session's loop sends the beat when it is due, and the next an
+    /// interval after it: a still desktop's client hears one every interval,
+    /// and nothing else.
+    #[tokio::test]
+    async fn a_still_desktops_client_is_sent_a_beat_every_interval() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let mut session = session_with(Arc::new(crate::h264::Encoder::find(false, None).unwrap()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (client, served) = tokio::join!(
+            TcpStream::connect(listener.local_addr().unwrap()),
+            listener.accept()
+        );
+        let (mut client, (served, _)) = (client.unwrap(), served.unwrap());
+        let (reader, writer) = served.into_split();
+        let pump = tokio::spawn(async move {
+            session
+                .pump(Reader::Plain(reader), Writer::new(writer, None))
+                .await
+        });
+
+        client
+            .write_all(&crate::rfb::client::set_encodings(&[
+                ENCODING_CURSOR,
+                version::encoding(PROTOCOL_VERSION),
+            ]))
+            .await
+            .unwrap();
+        let mut answer = [0u8; version::ANSWER_LEN];
+        client.read_exact(&mut answer).await.unwrap();
+        assert_eq!(version::parse_answer(&answer), Ok(PROTOCOL_VERSION));
+
+        // Whatever the daemon has to say first, the cursor for one, and then
+        // beats: each an interval after the message before it.
+        let (mut wire, mut last, mut beats) = (Vec::new(), Instant::now(), Vec::new());
+        while beats.len() < 2 {
+            let mut read = [0u8; 4096];
+            let n = client.read(&mut read).await.unwrap();
+            assert_ne!(n, 0, "the daemon hung up");
+            wire.extend_from_slice(&read[..n]);
+            while let Some((message, used)) = crate::rfb::client::parse(&wire).unwrap() {
+                wire.drain(..used);
+                if matches!(message, crate::rfb::client::ServerMsg::Beat) {
+                    beats.push(last.elapsed());
+                }
+                last = Instant::now();
+            }
+        }
+        for after in beats {
+            assert!(
+                after >= beat::INTERVAL - Duration::from_millis(100) && after < beat::INTERVAL * 2,
+                "a beat {after:?} after the message before it"
+            );
+        }
+
+        drop(client);
+        pump.await.unwrap().unwrap();
     }
 
     /// The tick's update is held for a slowed link's frame as any other, so

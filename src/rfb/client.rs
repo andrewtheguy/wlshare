@@ -364,6 +364,9 @@ pub enum ServerMsg {
     /// The audio extension: one FLAC frame or one Opus packet, without its
     /// message header.
     AudioFrame(Vec<u8>),
+    /// The daemon's beat ([`wlshare_proto::beat`]): it is there, with nothing
+    /// else to send.
+    Beat,
 }
 
 /// Why a server's bytes could not be a message.
@@ -461,6 +464,7 @@ pub fn parse(buf: &[u8]) -> Result<Option<(ServerMsg, usize)>, ParseError> {
                 9 + len,
             )
         }
+        wlshare_proto::beat::MSG_BEAT => (ServerMsg::Beat, wlshare_proto::beat::parse(buf)),
         MSG_DENSITY => {
             let Some((
                 Density {
