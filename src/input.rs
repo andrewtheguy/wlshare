@@ -9,13 +9,21 @@
 //! the configuration.
 //!
 //! A character keysym names a character, not a key: the client resolved its own
-//! Shift and Caps Lock before sending `A`, and the keycode that produces `A`
-//! here is the same one that produces `a`. So the state the compositor will see
-//! is checked before every press, and Shift is pressed or let go around the key
-//! when the keycode alone would type the other case. A keysym that names a key
-//! rather than a character -- Tab, Return, an arrow -- is left alone: it goes out
-//! on its keycode under whatever the client holds, so Shift+Tab stays Shift+Tab
-//! even though the keycode's shifted level is ISO_Left_Tab, not Tab.
+//! Shift, Caps Lock and AltGr before sending `A` or `€`, and the keycode that
+//! produces `A` here is the same one that produces `a`. So the state the
+//! compositor will see is checked before every press, and Shift and the
+//! level-three shift are pressed or let go around the key when the keycode
+//! alone would type another level. A keysym that names a key rather than a
+//! character -- Tab, Return, an arrow -- is left alone: it goes out on its
+//! keycode under whatever the client holds, so Shift+Tab stays Shift+Tab even
+//! though the keycode's shifted level is ISO_Left_Tab, not Tab.
+//!
+//! A character the keymap has no key for -- `ě` on a US keymap, which a client
+//! with a Czech layout sends -- is bound to a key the keymap leaves empty, and
+//! the compositor is given the keymap with it before the key, as `wtype` does.
+//! The spares are the keymap's empty keys an X11 keycode reaches, so Xwayland's
+//! clients are given the character too, and the one typed least recently gives
+//! its key up when every spare is taken.
 //!
 //! The keyboard is the seat's, one for both desks, and what each desk's client
 //! holds on it is kept apart: a client leaving or being superseded lets go of
@@ -73,13 +81,19 @@ const EDGE: f64 = 1.0 / 256.0;
 const EVDEV_OFFSET: u32 = 8;
 const XK_SHIFT_L: u32 = 0xffe1;
 const XK_SHIFT_R: u32 = 0xffe2;
+const XK_ISO_LEVEL3_SHIFT: u32 = 0xfe03;
+/// The highest keycode a spare may be: an X11 keycode is a byte, and Xwayland
+/// gives its clients no other.
+const SPARE_MAX: u32 = 255;
 
-/// What was done to Shift around a key so its keysym came out, undone with the key.
-enum ShiftFix {
-    /// Shift was pressed for the key.
-    Pressed(u32),
-    /// These held Shift keycodes were let go for the key.
-    Released(Vec<u32>),
+/// The modifier keys pressed or let go around a key so its keysym came out,
+/// undone with the key.
+#[derive(Default)]
+struct Fix {
+    /// Pressed for the key.
+    pressed: Vec<u32>,
+    /// Held, and let go for the key.
+    released: Vec<u32>,
 }
 
 /// Whether `keysym` names a printable character -- one the client has cased --
@@ -134,6 +148,64 @@ impl Modifiers {
         }
         changed
     }
+
+    /// The same keys down on another keymap: one with a character bound to a
+    /// spare, whose keycodes are this one's. The keys are pressed again in the
+    /// new state, so that each modifier comes up with its key there, and what
+    /// is locked is carried over as it is.
+    fn on(&self, keymap: &xkb::Keymap) -> Self {
+        let mut next = Self::new(keymap);
+        for &code in &self.down {
+            next.key(code, true);
+        }
+        let locked = self.state.serialize_mods(xkb::STATE_MODS_LOCKED);
+        if next.state.serialize_mods(xkb::STATE_MODS_LOCKED) != locked {
+            let state = &next.state;
+            let (depressed, latched) = (
+                state.serialize_mods(xkb::STATE_MODS_DEPRESSED),
+                state.serialize_mods(xkb::STATE_MODS_LATCHED),
+            );
+            let layout = state.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE);
+            next.state
+                .update_mask(depressed, latched, locked, 0, 0, layout);
+        }
+        next
+    }
+}
+
+/// Give the virtual keyboard a keymap, as the protocol takes it: text, ended by
+/// a NUL, in a file.
+fn upload(keyboard: &ZwpVirtualKeyboardV1, text: &str) -> anyhow::Result<()> {
+    let fd = rustix::fs::memfd_create("wlshare-keymap", rustix::fs::MemfdFlags::CLOEXEC)
+        .context("memfd for the keymap")?;
+    let mut file = std::fs::File::from(fd);
+    std::io::Write::write_all(&mut file, text.as_bytes()).context("writing the keymap")?;
+    std::io::Write::write_all(&mut file, b"\0").context("writing the keymap")?;
+    keyboard.keymap(1, file.as_fd(), (text.len() + 1) as u32);
+    Ok(())
+}
+
+/// Keysym → the keycode (and level) that produces it: a keycode an X11 client
+/// can be sent first, since Xwayland gives its clients none past [`SPARE_MAX`] --
+/// a Czech keymap types € at AltGr+E and on a key of its own past it -- then the
+/// lowest level, then the lowest keycode.
+fn resolve(keymap: &xkb::Keymap) -> HashMap<u32, (u32, u32)> {
+    let rank = |(code, level): (u32, u32)| (code > SPARE_MAX, level, code);
+    let mut keycodes: HashMap<u32, (u32, u32)> = HashMap::new();
+    for code in keymap.min_keycode().raw()..=keymap.max_keycode().raw() {
+        let key = xkb::Keycode::new(code);
+        for layout in 0..keymap.num_layouts_for_key(key) {
+            for level in 0..keymap.num_levels_for_key(key, layout) {
+                for sym in keymap.key_get_syms_by_level(key, layout, level) {
+                    let entry = keycodes.entry(sym.raw()).or_insert((code, level));
+                    if rank((code, level)) < rank(*entry) {
+                        *entry = (code, level);
+                    }
+                }
+            }
+        }
+    }
+    keycodes
 }
 
 /// One key transition for the compositor, with the modifier state that follows it.
@@ -147,19 +219,41 @@ struct Sent {
     layout: u32,
 }
 
+/// A modifier a key's level is reached by: its bit in the modifier mask and the
+/// keys that set it, the one pressed for a key first.
+#[derive(Clone)]
+struct LevelModifier {
+    mask: u32,
+    codes: Vec<u32>,
+}
+
 /// The client's keysyms turned into the key transitions the compositor is sent.
 struct Keys {
+    context: xkb::Context,
+    /// The configured keymap as text, which every keymap with characters bound
+    /// to spare keys is made from.
+    base: String,
+    /// The keymap the compositor has, or is about to be given.
+    keymap: xkb::Keymap,
     modifiers: Modifiers,
     /// Keysym → the keycode (and level) that produces it, preferring level 0.
     keycodes: HashMap<u32, (u32, u32)>,
-    /// The keycodes of the Shift keys, for pressing one and recognising any.
-    shift_codes: Vec<u32>,
+    /// Shift, and the level-three shift AltGr is, where the keymap has them.
+    levels: Vec<LevelModifier>,
+    /// The configured keymap's keys that type nothing, by keycode and name, for
+    /// a character it has no key for.
+    spares: Vec<(u32, String)>,
+    /// The characters bound to spares, keycode and keysym, the least recently
+    /// typed first.
+    bound: Vec<(u32, u32)>,
+    /// A keymap the compositor has yet to be given, before the keys that need it.
+    upload: Option<String>,
     /// The keycodes the clients hold between them.
     held: HashSet<u32>,
     /// The keycodes each desk's client holds.
     owners: [HashSet<u32>; 2],
-    /// Keys pressed with Shift corrected around them.
-    fixes: HashMap<u32, ShiftFix>,
+    /// Keys pressed with their level corrected around them.
+    fixes: HashMap<u32, Fix>,
     /// The transitions of the call under way.
     sent: Vec<Sent>,
 }
@@ -289,35 +383,77 @@ fn aim(x: u16, y: u16, extent: (u16, u16), placement: &Placement) -> Option<(u32
 }
 
 impl Keys {
-    fn new(keymap: &xkb::Keymap) -> Self {
-        let mut keycodes = HashMap::new();
-        let min = keymap.min_keycode().raw();
-        let max = keymap.max_keycode().raw();
-        for code in min..=max {
-            let key = xkb::Keycode::new(code);
-            for layout in 0..keymap.num_layouts_for_key(key) {
-                for level in 0..keymap.num_levels_for_key(key, layout) {
-                    for sym in keymap.key_get_syms_by_level(key, layout, level) {
-                        let entry = keycodes.entry(sym.raw()).or_insert((code, level));
-                        if level < entry.1 {
-                            *entry = (code, level);
-                        }
-                    }
-                }
-            }
-        }
+    fn new(context: xkb::Context, keymap: xkb::Keymap) -> Self {
+        let keycodes = resolve(&keymap);
         debug!("keymap resolves {} keysyms", keycodes.len());
-        let shift_codes: Vec<u32> = [XK_SHIFT_L, XK_SHIFT_R]
-            .iter()
-            .filter_map(|sym| keycodes.get(sym).map(|&(code, _)| code))
-            .collect();
-        if shift_codes.is_empty() {
+        let codes_of = |sym: u32| -> Vec<u32> {
+            let mut codes: Vec<u32> = (keymap.min_keycode().raw()..=keymap.max_keycode().raw())
+                .filter(|&code| {
+                    let key = xkb::Keycode::new(code);
+                    keymap.num_layouts_for_key(key) > 0
+                        && keymap
+                            .key_get_syms_by_level(key, 0, 0)
+                            .iter()
+                            .any(|s| s.raw() == sym)
+                })
+                .collect();
+            // The keycode the keymap resolves the keysym to first: Left Shift,
+            // and the right Alt key where that is AltGr.
+            if let Some(&(first, _)) = keycodes.get(&sym) {
+                codes.sort_by_key(|&code| code != first);
+            }
+            if let Some(at) = codes
+                .iter()
+                .position(|&code| keymap.key_get_name(xkb::Keycode::new(code)) == Some("RALT"))
+            {
+                codes.swap(0, at);
+            }
+            codes
+        };
+        let mut shift_all = codes_of(XK_SHIFT_L);
+        if shift_all.is_empty() {
             warn!("the keymap has no Shift key: case cannot be corrected");
         }
+        for code in codes_of(XK_SHIFT_R) {
+            if !shift_all.contains(&code) {
+                shift_all.push(code);
+            }
+        }
+        let levels = [shift_all, codes_of(XK_ISO_LEVEL3_SHIFT)]
+            .into_iter()
+            .filter_map(|codes| {
+                let mut state = xkb::State::new(&keymap);
+                state.update_key(xkb::Keycode::new(*codes.first()?), xkb::KeyDirection::Down);
+                let mask = state.serialize_mods(xkb::STATE_MODS_DEPRESSED);
+                (mask != 0).then_some(LevelModifier { mask, codes })
+            })
+            .collect();
+        let spares: Vec<(u32, String)> = (keymap.min_keycode().raw().max(EVDEV_OFFSET + 1)
+            ..=keymap.max_keycode().raw().min(SPARE_MAX))
+            .filter_map(|code| {
+                let key = xkb::Keycode::new(code);
+                let name = keymap.key_get_name(key)?;
+                let empty = (0..keymap.num_layouts_for_key(key)).all(|layout| {
+                    (0..keymap.num_levels_for_key(key, layout))
+                        .all(|level| keymap.key_get_syms_by_level(key, layout, level).is_empty())
+                });
+                empty.then(|| (code, name.to_owned()))
+            })
+            .collect();
+        debug!(
+            "{} spare keys for characters the keymap has no key for",
+            spares.len()
+        );
         Self {
-            modifiers: Modifiers::new(keymap),
+            context,
+            base: keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1),
+            modifiers: Modifiers::new(&keymap),
+            keymap,
             keycodes,
-            shift_codes,
+            levels,
+            spares,
+            bound: Vec::new(),
+            upload: None,
             held: HashSet::new(),
             owners: Default::default(),
             fixes: HashMap::new(),
@@ -325,16 +461,105 @@ impl Keys {
         }
     }
 
+    /// The keycode and level that type `keysym`: the keymap's, or, for a
+    /// character it has no key for, a spare key bound to it on its press. A
+    /// character whose only key is past [`SPARE_MAX`] is bound too, so an X11
+    /// client is given it as well, and typed on that key where no spare is free.
+    fn lookup(&mut self, keysym: u32, down: bool) -> Option<(u32, u32)> {
+        let found = self.keycodes.get(&keysym).copied();
+        if let Some(found) = found
+            && (found.0 <= SPARE_MAX || !down || !is_character(keysym))
+        {
+            if let Some(at) = self.bound.iter().position(|&(code, _)| code == found.0) {
+                let typed = self.bound.remove(at);
+                self.bound.push(typed);
+            }
+            return Some(found);
+        }
+        if !down || !is_character(keysym) {
+            return None;
+        }
+        self.bind(keysym).or(found)
+    }
+
+    /// Bind a character to a spare key: one free, or the one typed least
+    /// recently and not down. The keymap is made again with every binding, and
+    /// the compositor is given it before the key.
+    fn bind(&mut self, keysym: u32) -> Option<(u32, u32)> {
+        let free = self
+            .spares
+            .iter()
+            .map(|&(code, _)| code)
+            .find(|code| !self.bound.iter().any(|(bound, _)| bound == code));
+        let code = match free {
+            Some(code) => code,
+            None => {
+                let at = self
+                    .bound
+                    .iter()
+                    .position(|(code, _)| !self.modifiers.down.contains(code));
+                let Some(at) = at else {
+                    warn!("no spare key is free for keysym {keysym:#x}; dropped");
+                    return None;
+                };
+                self.bound.remove(at).0
+            }
+        };
+        self.bound.push((code, keysym));
+        let made = self.with_bindings().and_then(|text| {
+            let keymap = xkb::Keymap::new_from_string(
+                &self.context,
+                text.clone(),
+                xkb::KEYMAP_FORMAT_TEXT_V1,
+                xkb::KEYMAP_COMPILE_NO_FLAGS,
+            )?;
+            Some((text, keymap))
+        });
+        let Some((text, keymap)) = made else {
+            warn!("the keymap does not compile with keysym {keysym:#x} bound; dropped");
+            self.bound.pop();
+            return None;
+        };
+        let keycodes = resolve(&keymap);
+        let Some(&found) = keycodes.get(&keysym) else {
+            warn!("keycode {code} does not type keysym {keysym:#x} once bound; dropped");
+            self.bound.pop();
+            return None;
+        };
+        debug!("keysym {keysym:#x} has no key; bound to keycode {code}");
+        self.modifiers = self.modifiers.on(&keymap);
+        self.keymap = keymap;
+        self.keycodes = keycodes;
+        self.upload = Some(text);
+        Some(found)
+    }
+
+    /// The configured keymap with every binding added to its symbols.
+    fn with_bindings(&self) -> Option<String> {
+        let symbols = self.base.find("xkb_symbols")?;
+        let end = symbols + self.base[symbols..].find("\n};")?;
+        let mut text = self.base[..end].to_owned();
+        for &(code, keysym) in &self.bound {
+            let (_, name) = self.spares.iter().find(|(spare, _)| *spare == code)?;
+            let sym = xkb::keysym_get_name(xkb::Keysym::new(keysym));
+            text.push_str(&format!("\n\tkey <{name}> {{ [ {sym} ] }};"));
+        }
+        text.push_str(&self.base[end..]);
+        Some(text)
+    }
+
     /// A KeyEvent, as the transitions to send for it.
     fn key(&mut self, keysym: u32, down: bool) -> Vec<Sent> {
-        let Some(&(code, level)) = self.keycodes.get(&keysym) else {
-            warn!("no key produces keysym {keysym:#x}; dropped");
-            return Vec::new();
+        let Some((code, _)) = self.lookup(keysym, down) else {
+            if down {
+                warn!("no key produces keysym {keysym:#x}; dropped");
+            }
+            return std::mem::take(&mut self.sent);
         };
         if down {
             // A repeat sends nothing: see [`Keys::send_key`].
             if self.held.insert(code) {
-                self.fix_shift(code, level, keysym);
+                self.fix_level(code, keysym);
                 self.send_key(code, true);
             }
         } else {
@@ -357,7 +582,7 @@ impl Keys {
     /// only once neither client holds it: a release from one, of a key the
     /// other holds, is the other's to send.
     fn desk_key(&mut self, desk: usize, keysym: u32, down: bool) -> Vec<Sent> {
-        if let Some(&(code, _)) = self.keycodes.get(&keysym) {
+        if let Some((code, _)) = self.lookup(keysym, down) {
             if down {
                 self.owners[desk].insert(code);
             } else {
@@ -389,83 +614,111 @@ impl Keys {
         std::mem::take(&mut self.sent)
     }
 
-    /// Press or let go of Shift so that `code` types `keysym`: the keycode
-    /// that produces `A` at level 1 produces `a` at level 0, and the client has
-    /// already decided which one it means.
+    /// Press or let go of Shift and the level-three shift so that `code` types
+    /// `keysym`. A character names what was typed, not the modifiers it was
+    /// typed with: the client resolved its own Shift, Caps Lock and AltGr
+    /// before sending `A` or `€`, and the keycode that types `€` here is the
+    /// one that types `e`. So the level that types it is found by trying each
+    /// way of holding the two in the state the compositor will see, the one
+    /// that changes the fewest taken, and the rest of what is held -- Control,
+    /// Alt -- left as it is.
     ///
-    /// Only a character has a case to decide. Tab is level 0 of the key whose
+    /// Only a character has a level to decide. Tab is level 0 of the key whose
     /// level 1 is ISO_Left_Tab, and a browser reports "Tab" for both, so a
     /// client sending Tab with Shift held would otherwise have its Shift let go
     /// and type a plain Tab. Such a keysym is sent on its keycode as it is.
-    fn fix_shift(&mut self, code: u32, level: u32, keysym: u32) {
+    fn fix_level(&mut self, code: u32, keysym: u32) {
         if !is_character(keysym) {
             return;
         }
-        let produced = self
-            .modifiers
-            .state
-            .key_get_one_sym(xkb::Keycode::new(code))
-            .raw();
-        if produced == keysym {
+        let key = xkb::Keycode::new(code);
+        let types = |state: &xkb::State| state.key_get_syms(key).iter().any(|s| s.raw() == keysym);
+        let state = &self.modifiers.state;
+        if types(state) {
             return;
         }
-        let shift_down = self
-            .modifiers
-            .state
-            .mod_name_is_active(xkb::MOD_NAME_SHIFT, xkb::STATE_MODS_DEPRESSED);
-        if level == 1 && !shift_down {
-            if let Some(&shift) = self.shift_codes.first() {
-                debug!("keysym {keysym:#x} needs Shift on keycode {code}; pressing it");
-                self.send_key(shift, true);
-                self.fixes.insert(code, ShiftFix::Pressed(shift));
-            }
-        } else if level == 0 && shift_down {
-            let shifts: Vec<u32> = self
-                .shift_codes
-                .iter()
-                .copied()
-                .filter(|s| self.held.contains(s))
-                .collect();
-            if !shifts.is_empty() {
-                debug!("keysym {keysym:#x} needs keycode {code} without Shift; letting go of it");
-                for &shift in &shifts {
-                    self.send_key(shift, false);
+        let depressed = state.serialize_mods(xkb::STATE_MODS_DEPRESSED);
+        let latched = state.serialize_mods(xkb::STATE_MODS_LATCHED);
+        let locked = state.serialize_mods(xkb::STATE_MODS_LOCKED);
+        let layout = state.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE);
+        let levels = self.levels.clone();
+        let held = |wanted: usize, at: usize| wanted & (1 << at) != 0;
+        let best = (0..1usize << levels.len())
+            .filter(|&wanted| {
+                let mut mask = depressed;
+                for (at, level) in levels.iter().enumerate() {
+                    if held(wanted, at) {
+                        mask |= level.mask;
+                    } else {
+                        mask &= !level.mask;
+                    }
                 }
-                self.fixes.insert(code, ShiftFix::Released(shifts));
-            }
-        } else {
+                let mut scratch = xkb::State::new(&self.keymap);
+                scratch.update_mask(mask, latched, locked, 0, 0, layout);
+                types(&scratch)
+            })
+            .min_by_key(|&wanted| {
+                levels
+                    .iter()
+                    .enumerate()
+                    .filter(|&(at, level)| held(wanted, at) != (depressed & level.mask != 0))
+                    .count()
+            });
+        let Some(wanted) = best else {
             debug!(
-                "keysym {keysym:#x} is at level {level} of keycode {code}, which now produces {produced:#x}; sending the keycode as it is"
+                "no level of keycode {code} types keysym {keysym:#x} with Shift and the level-three shift alone; sending the keycode as it is"
             );
+            return;
+        };
+        let mut fix = Fix::default();
+        for (at, level) in levels.iter().enumerate() {
+            let on = depressed & level.mask != 0;
+            if held(wanted, at) && !on {
+                let modifier = level.codes[0];
+                debug!(
+                    "keysym {keysym:#x} needs keycode {modifier} with keycode {code}; pressing it"
+                );
+                self.send_key(modifier, true);
+                fix.pressed.push(modifier);
+            } else if !held(wanted, at) && on {
+                for &modifier in &level.codes {
+                    if self.modifiers.down.contains(&modifier) {
+                        debug!(
+                            "keysym {keysym:#x} needs keycode {code} without keycode {modifier}; letting go of it"
+                        );
+                        self.send_key(modifier, false);
+                        fix.released.push(modifier);
+                    }
+                }
+            }
+        }
+        if !fix.pressed.is_empty() || !fix.released.is_empty() {
+            self.fixes.insert(code, fix);
         }
     }
 
     /// A key the client let go of, or lost by leaving.
     ///
-    /// The Shift pressed for a key is the client's own once the client presses
-    /// that Shift key itself, and is then left down for the client to let go of.
-    /// A Shift key the client lets go of is one a key's fix no longer holds
-    /// either, so it goes up there and then, and not a second time with the key.
+    /// A modifier pressed for a key is the client's own once the client presses
+    /// that key itself, and is then left down for the client to let go of. A
+    /// modifier the client lets go of is one a key's fix no longer holds either,
+    /// so it goes up there and then, and not a second time with the key.
     fn release(&mut self, code: u32) {
-        if self.shift_codes.contains(&code) {
-            self.fixes
-                .retain(|_, fix| !matches!(fix, ShiftFix::Pressed(shift) if *shift == code));
+        for fix in self.fixes.values_mut() {
+            fix.pressed.retain(|&pressed| pressed != code);
         }
         self.send_key(code, false);
-        match self.fixes.remove(&code) {
-            Some(ShiftFix::Pressed(shift)) => {
-                if !self.held.contains(&shift) {
-                    self.send_key(shift, false);
+        if let Some(fix) = self.fixes.remove(&code) {
+            for pressed in fix.pressed {
+                if !self.held.contains(&pressed) {
+                    self.send_key(pressed, false);
                 }
             }
-            Some(ShiftFix::Released(shifts)) => {
-                for shift in shifts {
-                    if self.held.contains(&shift) {
-                        self.send_key(shift, true);
-                    }
+            for released in fix.released {
+                if self.held.contains(&released) {
+                    self.send_key(released, true);
                 }
             }
-            None => {}
         }
     }
 
@@ -528,20 +781,15 @@ impl Input {
         )
         .ok_or_else(|| anyhow::anyhow!("no keymap compiles from {xkb_config:?}"))?;
 
-        let text = keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
-        let fd = rustix::fs::memfd_create("wlshare-keymap", rustix::fs::MemfdFlags::CLOEXEC)
-            .context("memfd for the keymap")?;
-        let mut file = std::fs::File::from(fd);
-        std::io::Write::write_all(&mut file, text.as_bytes())?;
-        std::io::Write::write_all(&mut file, b"\0")?;
+        let keys = Keys::new(context, keymap);
         let keyboard = keyboards.create_virtual_keyboard(seat, qh, ());
-        keyboard.keymap(1, file.as_fd(), (text.len() + 1) as u32);
+        upload(&keyboard, &keys.base)?;
 
         Ok(Self {
             keyboard,
             pointers: [None, None],
             cursor: None,
-            keys: Keys::new(&keymap),
+            keys,
             started: Instant::now(),
         })
     }
@@ -552,6 +800,12 @@ impl Input {
 
     pub fn key(&mut self, desk: usize, keysym: u32, down: bool) {
         let sent = self.keys.desk_key(desk, keysym, down);
+        // A character bound to a spare key: the keymap that has it goes first.
+        if let Some(text) = self.keys.upload.take()
+            && let Err(err) = upload(&self.keyboard, &text)
+        {
+            warn!("the keymap with a character bound could not be given: {err:#}");
+        }
         self.send_keys(&sent);
     }
 
@@ -747,7 +1001,8 @@ mod tests {
     use wayland_client::protocol::wl_output::Transform;
 
     use super::{
-        EDGE, EVDEV_OFFSET, EXTENT, Keys, Modifiers, Placement, Rect, Sent, aim, is_character,
+        EDGE, EVDEV_OFFSET, EXTENT, Keys, Modifiers, Placement, Rect, SPARE_MAX, Sent,
+        XK_ISO_LEVEL3_SHIFT, aim, is_character,
     };
     use crate::shared::{BESIDE, FIRST};
 
@@ -764,17 +1019,53 @@ mod tests {
     const XK_UPPER_A: u32 = 0x41;
 
     fn keymap() -> xkb::Keymap {
-        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        keymap_of(&xkb::Context::new(xkb::CONTEXT_NO_FLAGS), "us")
+    }
+
+    fn keymap_of(context: &xkb::Context, layout: &str) -> xkb::Keymap {
         xkb::Keymap::new_from_names(
-            &context,
+            context,
             "",
             "",
-            "us",
+            layout,
             "",
             None,
             xkb::KEYMAP_COMPILE_NO_FLAGS,
         )
-        .expect("the us layout compiles")
+        .unwrap_or_else(|| panic!("the {layout} layout compiles"))
+    }
+
+    /// The keys of a layout, as the configuration names it.
+    fn keys_on(layout: &str) -> Keys {
+        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let keymap = keymap_of(&context, layout);
+        Keys::new(context, keymap)
+    }
+
+    /// The keycode a keymap's key is named by.
+    fn code(keys: &Keys, name: &str) -> u32 {
+        keys.keymap
+            .key_by_name(name)
+            .unwrap_or_else(|| panic!("<{name}> is a key"))
+            .raw()
+    }
+
+    /// The keysym the keycode types on the keymap the compositor was last
+    /// given, with no modifier held.
+    fn typed_on(text: &str, code: u32) -> Vec<u32> {
+        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let keymap = xkb::Keymap::new_from_string(
+            &context,
+            text.to_owned(),
+            xkb::KEYMAP_FORMAT_TEXT_V1,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .expect("the uploaded keymap compiles");
+        xkb::State::new(&keymap)
+            .key_get_syms(xkb::Keycode::new(code))
+            .iter()
+            .map(|sym| sym.raw())
+            .collect()
     }
 
     fn modifiers() -> Modifiers {
@@ -1083,7 +1374,7 @@ mod tests {
 
     #[test]
     fn a_shift_the_client_takes_over_outlives_the_key_it_was_pressed_for() {
-        let mut keys = Keys::new(&keymap());
+        let mut keys = keys_on("us");
         // `A` with no Shift held, as under Caps Lock: Shift is pressed for it.
         assert_eq!(
             wire(keys.key(XK_UPPER_A, true)),
@@ -1104,7 +1395,7 @@ mod tests {
 
     #[test]
     fn a_held_key_is_pressed_once_however_often_the_client_repeats_it() {
-        let mut keys = Keys::new(&keymap());
+        let mut keys = keys_on("us");
         assert_eq!(
             wire(keys.key(XK_SHIFT_L, true)),
             [(SHIFT, true, SHIFT_MASK)]
@@ -1124,7 +1415,7 @@ mod tests {
 
     #[test]
     fn a_shift_pressed_for_a_key_goes_with_the_key() {
-        let mut keys = Keys::new(&keymap());
+        let mut keys = keys_on("us");
         assert_eq!(
             wire(keys.key(XK_UPPER_A, true)),
             [(SHIFT, true, SHIFT_MASK), (A, true, SHIFT_MASK)]
@@ -1138,7 +1429,7 @@ mod tests {
 
     #[test]
     fn a_shift_the_client_took_over_and_let_go_of_goes_up_once() {
-        let mut keys = Keys::new(&keymap());
+        let mut keys = keys_on("us");
         keys.key(XK_UPPER_A, true);
         keys.key(XK_SHIFT_L, true);
         assert_eq!(wire(keys.key(XK_SHIFT_L, false)), [(SHIFT, false, 0)]);
@@ -1147,7 +1438,7 @@ mod tests {
 
     #[test]
     fn a_key_both_desks_hold_goes_up_with_the_last_of_them() {
-        let mut keys = Keys::new(&keymap());
+        let mut keys = keys_on("us");
         assert_eq!(wire(keys.desk_key(FIRST, XK_TAB, true)), [(TAB, true, 0)]);
         // The second press of a key already down is a repeat.
         assert_eq!(wire(keys.desk_key(BESIDE, XK_TAB, true)), []);
@@ -1160,7 +1451,7 @@ mod tests {
 
     #[test]
     fn a_release_from_a_desk_that_never_held_the_key_leaves_the_other_its_key() {
-        let mut keys = Keys::new(&keymap());
+        let mut keys = keys_on("us");
         keys.desk_key(FIRST, XK_SHIFT_L, true);
         assert_eq!(wire(keys.desk_key(BESIDE, XK_SHIFT_L, false)), []);
         assert_eq!(wire(keys.desk_left(BESIDE)), []);
@@ -1173,7 +1464,7 @@ mod tests {
 
     #[test]
     fn a_desk_leaving_lets_go_of_what_only_it_held() {
-        let mut keys = Keys::new(&keymap());
+        let mut keys = keys_on("us");
         keys.desk_key(FIRST, XK_SHIFT_L, true);
         keys.desk_key(BESIDE, XK_SHIFT_L, true);
         keys.desk_key(BESIDE, XK_TAB, true);
@@ -1228,5 +1519,156 @@ mod tests {
         ] {
             assert!(!is_character(keysym), "{keysym:#x}");
         }
+    }
+
+    const XK_ECARON: u32 = 0x01ec;
+    const XK_EURO: u32 = 0x20ac;
+    const XK_E: u32 = 0x65;
+    const XK_CONTROL_L: u32 = 0xffe3;
+    /// The level-three shift's bit on a layout with AltGr: Mod5.
+    const LEVEL3_MASK: u32 = 0x80;
+    const CONTROL_MASK: u32 = 4;
+
+    #[test]
+    fn a_character_on_the_keymap_is_typed_on_its_key() {
+        // A Czech keymap has ě on the key a US one types 2 with.
+        let mut keys = keys_on("cz");
+        let two = code(&keys, "AE02");
+        assert_eq!(wire(keys.key(XK_ECARON, true)), [(two, true, 0)]);
+        assert_eq!(wire(keys.key(XK_ECARON, false)), [(two, false, 0)]);
+        assert!(keys.upload.is_none());
+    }
+
+    #[test]
+    fn a_character_at_altgrs_level_is_typed_with_the_level_three_shift() {
+        // A Czech keymap types € with AltGr+E; the client sends € bare.
+        let mut keys = keys_on("cz");
+        let (e, altgr) = (code(&keys, "AD03"), code(&keys, "RALT"));
+        assert_eq!(
+            wire(keys.key(XK_EURO, true)),
+            [(altgr, true, LEVEL3_MASK), (e, true, LEVEL3_MASK)]
+        );
+        assert_eq!(
+            wire(keys.key(XK_EURO, false)),
+            [(e, false, LEVEL3_MASK), (altgr, false, 0)]
+        );
+        // And e after it is e again.
+        assert_eq!(wire(keys.key(XK_E, true)), [(e, true, 0)]);
+    }
+
+    #[test]
+    fn a_level_three_shift_the_client_holds_is_let_go_for_a_plain_character() {
+        let mut keys = keys_on("cz");
+        let e = code(&keys, "AD03");
+        let altgr = keys.keycodes[&XK_ISO_LEVEL3_SHIFT].0;
+        assert_eq!(
+            wire(keys.key(XK_ISO_LEVEL3_SHIFT, true)),
+            [(altgr, true, LEVEL3_MASK)]
+        );
+        assert_eq!(
+            wire(keys.key(XK_E, true)),
+            [(altgr, false, 0), (e, true, 0)]
+        );
+        assert_eq!(
+            wire(keys.key(XK_E, false)),
+            [(e, false, 0), (altgr, true, LEVEL3_MASK)]
+        );
+    }
+
+    #[test]
+    fn control_held_stays_held_while_a_level_is_reached() {
+        let mut keys = keys_on("cz");
+        let (e, altgr) = (code(&keys, "AD03"), code(&keys, "RALT"));
+        let control = code(&keys, "LCTL");
+        assert_eq!(
+            wire(keys.key(XK_CONTROL_L, true)),
+            [(control, true, CONTROL_MASK)]
+        );
+        let both = CONTROL_MASK | LEVEL3_MASK;
+        assert_eq!(
+            wire(keys.key(XK_EURO, true)),
+            [(altgr, true, both), (e, true, both)]
+        );
+    }
+
+    #[test]
+    fn a_character_the_keymap_lacks_is_bound_to_a_spare_key() {
+        let mut keys = keys_on("us");
+        let sent = wire(keys.key(XK_ECARON, true));
+        let [(spare, true, 0)] = sent[..] else {
+            panic!("one press of a spare key, not {sent:?}");
+        };
+        assert!(spare <= SPARE_MAX);
+        let text = keys.upload.take().expect("a keymap to give the compositor");
+        assert_eq!(typed_on(&text, spare), [XK_ECARON]);
+        // Typed again, it is the same key, and the keymap is not given again.
+        assert_eq!(wire(keys.key(XK_ECARON, false)), [(spare, false, 0)]);
+        assert_eq!(wire(keys.key(XK_ECARON, true)), [(spare, true, 0)]);
+        assert!(keys.upload.is_none());
+    }
+
+    #[test]
+    fn a_bound_character_is_typed_whatever_shift_is_held() {
+        let mut keys = keys_on("us");
+        keys.key(XK_SHIFT_L, true);
+        let sent = wire(keys.key(0x01cc, true)); // Ecaron
+        let [(spare, true, SHIFT_MASK)] = sent[..] else {
+            panic!("the spare key under the client's Shift, not {sent:?}");
+        };
+        let text = keys.upload.take().expect("a keymap to give the compositor");
+        assert_eq!(typed_on(&text, spare), [0x01cc]);
+    }
+
+    #[test]
+    fn the_least_recently_typed_character_gives_up_its_spare_key() {
+        let mut keys = keys_on("us");
+        let spares = keys.spares.len();
+        assert!(spares > 8, "the us keymap has {spares} spare keys");
+        // Characters no US key types, one for every spare.
+        let characters: Vec<u32> = (0..spares as u32).map(|at| 0x0100_0100 + at).collect();
+        for &sym in &characters {
+            keys.key(sym, true);
+            keys.key(sym, false);
+        }
+        // The first is typed again, so the second is now the least recent; a
+        // spare is held down by a third, which keeps it.
+        keys.key(characters[0], true);
+        keys.key(characters[0], false);
+        let second = keys.keycodes[&characters[1]].0;
+        let third = keys.keycodes[&characters[2]].0;
+        keys.key(characters[2], true);
+        keys.upload = None;
+        let sent = wire(keys.key(0x0100_0400, true));
+        assert_eq!(sent, [(second, true, 0)]);
+        assert!(!keys.keycodes.contains_key(&characters[1]));
+        let text = keys.upload.take().expect("a keymap to give the compositor");
+        assert_eq!(typed_on(&text, second), [0x0100_0400]);
+        assert_eq!(typed_on(&text, third), [characters[2]]);
+        // The held one goes up as the key it went down as.
+        assert_eq!(wire(keys.key(characters[2], false)), [(third, false, 0)]);
+    }
+
+    #[test]
+    fn a_modifier_held_across_a_new_keymap_still_comes_up() {
+        let mut keys = keys_on("us");
+        keys.key(XK_SHIFT_L, true);
+        keys.key(XK_ECARON, true);
+        keys.key(XK_ECARON, false);
+        assert_eq!(wire(keys.key(XK_SHIFT_L, false)), [(SHIFT, false, 0)]);
+        assert_eq!(wire(keys.key(XK_TAB, true)), [(TAB, true, 0)]);
+    }
+
+    #[test]
+    fn a_character_only_past_an_x11_keycode_is_bound_to_a_spare_key() {
+        // A US keymap types € on a key of its own past 255 alone.
+        let mut keys = keys_on("us");
+        assert!(keys.keycodes[&XK_EURO].0 > SPARE_MAX);
+        let sent = wire(keys.key(XK_EURO, true));
+        let [(spare, true, 0)] = sent[..] else {
+            panic!("one press of a spare key, not {sent:?}");
+        };
+        assert!(spare <= SPARE_MAX);
+        let text = keys.upload.take().expect("a keymap to give the compositor");
+        assert_eq!(typed_on(&text, spare), [XK_EURO]);
     }
 }

@@ -222,7 +222,10 @@ says so
 A custom keyboard layout — for a modifier remap the session's only keyboard has
 to carry — goes under `[xkb]`, with `XKB_CONFIG_EXTRA_PATH` in the unit's
 environment naming the directory that holds it. Each key must keep its keysym:
-the server resolves the client's keysyms through the same keymap it uploads.
+the server resolves the client's keysyms through the same keymap it uploads. The
+layout need not be the client's: zDesk sends what the browser's own layout
+typed, and a character the configured layout has no key for is typed on a spare
+key the server binds it to.
 
 Experimentally, wlshare can delegate its encoding to another machine over a
 wired link that is very fast: above all a virtual machine delegating it to
