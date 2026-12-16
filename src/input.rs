@@ -152,23 +152,24 @@ impl Modifiers {
     /// The same keys down on another keymap: one with a character bound to a
     /// spare, whose keycodes are this one's. The keys are pressed again in the
     /// new state, so that each modifier comes up with its key there, and what
-    /// is locked is carried over as it is.
+    /// is locked or latched -- Caps Lock, the layout a group toggle chose -- is
+    /// carried over as it is.
     fn on(&self, keymap: &xkb::Keymap) -> Self {
         let mut next = Self::new(keymap);
         for &code in &self.down {
             next.key(code, true);
         }
-        let locked = self.state.serialize_mods(xkb::STATE_MODS_LOCKED);
-        if next.state.serialize_mods(xkb::STATE_MODS_LOCKED) != locked {
-            let state = &next.state;
-            let (depressed, latched) = (
-                state.serialize_mods(xkb::STATE_MODS_DEPRESSED),
-                state.serialize_mods(xkb::STATE_MODS_LATCHED),
-            );
-            let layout = state.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE);
-            next.state
-                .update_mask(depressed, latched, locked, 0, 0, layout);
-        }
+        let (old, new) = (&self.state, &next.state);
+        let mask = (
+            new.serialize_mods(xkb::STATE_MODS_DEPRESSED),
+            new.serialize_mods(xkb::STATE_MODS_LATCHED),
+            old.serialize_mods(xkb::STATE_MODS_LOCKED),
+            new.serialize_layout(xkb::STATE_LAYOUT_DEPRESSED),
+            old.serialize_layout(xkb::STATE_LAYOUT_LATCHED),
+            old.serialize_layout(xkb::STATE_LAYOUT_LOCKED),
+        );
+        next.state
+            .update_mask(mask.0, mask.1, mask.2, mask.3, mask.4, mask.5);
         next
     }
 }
@@ -637,6 +638,11 @@ impl Keys {
     /// A desk's KeyEvent. The keyboard is one for both desks, so a key goes up
     /// only once neither client holds it: a release from one, of a key the
     /// other holds, is the other's to send.
+    ///
+    /// Two desks holding different characters on one keycode at once -- @ on
+    /// one, q on the other, a German keymap's Q both -- is not followed: the
+    /// second takes the key over, and the key stays down once both let go until
+    /// a desk leaves. One person's one keyboard types into one desk at a time.
     fn desk_key(&mut self, desk: usize, keysym: u32, down: bool) -> Vec<Sent> {
         if down {
             if let Some(code) = self.press(keysym) {
@@ -1661,6 +1667,21 @@ mod tests {
         let text = keys.upload.take().expect("the keymap with я bound");
         assert_eq!(typed_on(&text, spare), [XK_CYRILLIC_YA]);
         assert_eq!(wire(keys.key(XK_CYRILLIC_YA, false)), [(spare, false, 0)]);
+    }
+
+    #[test]
+    fn binding_a_spare_keeps_the_layout_a_group_toggle_chose() {
+        let mut keys = keys_on("us,ru");
+        // The Russian layout locked, as a group toggle leaves it.
+        keys.modifiers.state.update_mask(0, 0, 0, 0, 0, 1);
+        keys.key(u32::from('a'), true);
+        assert!(keys.upload.is_some(), "a, which Russian lacks, is bound");
+        assert_eq!(
+            keys.modifiers
+                .state
+                .serialize_layout(xkb::STATE_LAYOUT_LOCKED),
+            1
+        );
     }
 
     #[test]
