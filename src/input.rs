@@ -248,8 +248,10 @@ struct Keys {
     bound: Vec<(u32, u32)>,
     /// A keymap the compositor has yet to be given, before the keys that need it.
     upload: Option<String>,
-    /// The keycodes the clients hold between them.
-    held: HashSet<u32>,
+    /// The keycodes the clients hold between them, each with the keysym it went
+    /// down for: a keysym's release lets go of the key its press went down on,
+    /// whatever the keymap has said since.
+    held: HashMap<u32, u32>,
     /// The keycodes each desk's client holds.
     owners: [HashSet<u32>; 2],
     /// Keys pressed with their level corrected around them.
@@ -454,7 +456,7 @@ impl Keys {
             spares,
             bound: Vec::new(),
             upload: None,
-            held: HashSet::new(),
+            held: HashMap::new(),
             owners: Default::default(),
             fixes: HashMap::new(),
             sent: Vec::new(),
@@ -520,18 +522,22 @@ impl Keys {
             self.bound.pop();
             return None;
         };
-        let keycodes = resolve(&keymap);
-        let Some(&found) = keycodes.get(&keysym) else {
+        let types = keymap
+            .key_get_syms_by_level(xkb::Keycode::new(code), 0, 0)
+            .iter()
+            .any(|sym| sym.raw() == keysym);
+        if !types {
             warn!("keycode {code} does not type keysym {keysym:#x} once bound; dropped");
             self.bound.pop();
             return None;
-        };
+        }
+        let keycodes = resolve(&keymap);
         debug!("keysym {keysym:#x} has no key; bound to keycode {code}");
         self.modifiers = self.modifiers.on(&keymap);
         self.keymap = keymap;
         self.keycodes = keycodes;
         self.upload = Some(text);
-        Some(found)
+        Some((code, 0))
     }
 
     /// The configured keymap with every binding added to its symbols.
@@ -548,32 +554,82 @@ impl Keys {
         Some(text)
     }
 
-    /// A KeyEvent, as the transitions to send for it.
+    /// A KeyEvent, as the transitions to send for it, from the one client.
+    #[cfg(test)]
     fn key(&mut self, keysym: u32, down: bool) -> Vec<Sent> {
-        let Some((code, _)) = self.lookup(keysym, down) else {
-            if down {
-                warn!("no key produces keysym {keysym:#x}; dropped");
-            }
-            return std::mem::take(&mut self.sent);
-        };
         if down {
-            // A repeat sends nothing: see [`Keys::send_key`].
-            if self.held.insert(code) {
-                self.fix_level(code, keysym);
-                self.send_key(code, true);
-            }
+            self.press(keysym);
         } else {
-            self.let_go(code);
+            self.let_go(keysym);
         }
         std::mem::take(&mut self.sent)
     }
 
-    fn let_go(&mut self, code: u32) {
-        if self.held.remove(&code) {
+    /// The keycode a held keysym went down on.
+    fn held_code(&self, keysym: u32) -> Option<u32> {
+        self.held
+            .iter()
+            .find_map(|(&code, &sym)| (sym == keysym).then_some(code))
+    }
+
+    /// Press the key that types `keysym`, and say which.
+    ///
+    /// A character the keymap's key cannot type at any level -- one only an
+    /// inactive layout of the keymap has -- is typed on a spare key instead. A
+    /// keycode another keysym holds at another level -- a US client's @ and q,
+    /// on a German keymap's Q -- goes up for it and down again at its level.
+    fn press(&mut self, keysym: u32) -> Option<u32> {
+        // A repeat sends nothing: see [`Keys::send_key`].
+        if let Some(code) = self.held_code(keysym) {
+            return Some(code);
+        }
+        let Some((mut code, _)) = self.lookup(keysym, true) else {
+            warn!("no key produces keysym {keysym:#x}; dropped");
+            return None;
+        };
+        if is_character(keysym) && self.level_for(code, keysym).is_none() {
+            let bound = self.bound.iter().position(|&(_, sym)| sym == keysym);
+            let spare = match bound {
+                Some(at) => {
+                    let typed = self.bound.remove(at);
+                    self.bound.push(typed);
+                    Some(typed.0)
+                }
+                None => self.bind(keysym).map(|(spare, _)| spare),
+            };
+            if let Some(spare) = spare {
+                code = spare;
+            }
+        }
+        if self.held.insert(code, keysym).is_some() {
+            self.release(code);
+        }
+        self.fix_level(code, keysym);
+        self.send_key(code, true);
+        Some(code)
+    }
+
+    /// Let go of the key a keysym went down on.
+    fn let_go(&mut self, keysym: u32) {
+        match self.held_code(keysym) {
+            Some(code) => self.let_go_code(code),
+            // A release of something the client does not hold, which is still
+            // a key to let go of when a correction left it down, unless another
+            // keysym holds it now.
+            None => {
+                if let Some((code, _)) = self.lookup(keysym, false)
+                    && !self.held.contains_key(&code)
+                {
+                    self.send_key(code, false);
+                }
+            }
+        }
+    }
+
+    fn let_go_code(&mut self, code: u32) {
+        if self.held.remove(&code).is_some() {
             self.release(code);
         } else {
-            // A release of something the client does not hold, which is still
-            // a key to let go of when a correction left it down.
             self.send_key(code, false);
         }
     }
@@ -582,17 +638,20 @@ impl Keys {
     /// only once neither client holds it: a release from one, of a key the
     /// other holds, is the other's to send.
     fn desk_key(&mut self, desk: usize, keysym: u32, down: bool) -> Vec<Sent> {
-        if let Some((code, _)) = self.lookup(keysym, down) {
-            if down {
+        if down {
+            if let Some(code) = self.press(keysym) {
                 self.owners[desk].insert(code);
-            } else {
+            }
+        } else {
+            if let Some(code) = self.held_code(keysym) {
                 self.owners[desk].remove(&code);
                 if self.owned(code) {
-                    return Vec::new();
+                    return std::mem::take(&mut self.sent);
                 }
             }
+            self.let_go(keysym);
         }
-        self.key(keysym, down)
+        std::mem::take(&mut self.sent)
     }
 
     fn owned(&self, code: u32) -> bool {
@@ -604,7 +663,7 @@ impl Keys {
     fn desk_left(&mut self, desk: usize) -> Vec<Sent> {
         for code in std::mem::take(&mut self.owners[desk]) {
             if !self.owned(code) {
-                self.let_go(code);
+                self.let_go_code(code);
             }
         }
         // With nobody holding a key, what a correction left down goes too.
@@ -631,19 +690,28 @@ impl Keys {
         if !is_character(keysym) {
             return;
         }
+        match self.level_for(code, keysym) {
+            Some(wanted) => self.apply_level(code, keysym, wanted),
+            None => debug!(
+                "no level of keycode {code} types keysym {keysym:#x} with Shift and the level-three shift alone; sending the keycode as it is"
+            ),
+        }
+    }
+
+    /// Which of Shift and the level-three shift to hold, as bits of
+    /// `self.levels`, for `code` to type `keysym`: the way that changes the
+    /// fewest of what is held, or none where no way types it.
+    fn level_for(&self, code: u32, keysym: u32) -> Option<usize> {
         let key = xkb::Keycode::new(code);
         let types = |state: &xkb::State| state.key_get_syms(key).iter().any(|s| s.raw() == keysym);
         let state = &self.modifiers.state;
-        if types(state) {
-            return;
-        }
         let depressed = state.serialize_mods(xkb::STATE_MODS_DEPRESSED);
         let latched = state.serialize_mods(xkb::STATE_MODS_LATCHED);
         let locked = state.serialize_mods(xkb::STATE_MODS_LOCKED);
         let layout = state.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE);
-        let levels = self.levels.clone();
+        let levels = &self.levels;
         let held = |wanted: usize, at: usize| wanted & (1 << at) != 0;
-        let best = (0..1usize << levels.len())
+        (0..1usize << levels.len())
             .filter(|&wanted| {
                 let mut mask = depressed;
                 for (at, level) in levels.iter().enumerate() {
@@ -663,13 +731,16 @@ impl Keys {
                     .enumerate()
                     .filter(|&(at, level)| held(wanted, at) != (depressed & level.mask != 0))
                     .count()
-            });
-        let Some(wanted) = best else {
-            debug!(
-                "no level of keycode {code} types keysym {keysym:#x} with Shift and the level-three shift alone; sending the keycode as it is"
-            );
-            return;
-        };
+            })
+    }
+
+    fn apply_level(&mut self, code: u32, keysym: u32, wanted: usize) {
+        let depressed = self
+            .modifiers
+            .state
+            .serialize_mods(xkb::STATE_MODS_DEPRESSED);
+        let levels = self.levels.clone();
+        let held = |wanted: usize, at: usize| wanted & (1 << at) != 0;
         let mut fix = Fix::default();
         for (at, level) in levels.iter().enumerate() {
             let on = depressed & level.mask != 0;
@@ -710,12 +781,12 @@ impl Keys {
         self.send_key(code, false);
         if let Some(fix) = self.fixes.remove(&code) {
             for pressed in fix.pressed {
-                if !self.held.contains(&pressed) {
+                if !self.held.contains_key(&pressed) {
                     self.send_key(pressed, false);
                 }
             }
             for released in fix.released {
-                if self.held.contains(&released) {
+                if self.held.contains_key(&released) {
                     self.send_key(released, true);
                 }
             }
@@ -750,7 +821,7 @@ impl Keys {
 
     /// Let go of every key the client left held.
     fn release_all(&mut self) -> Vec<Sent> {
-        for code in std::mem::take(&mut self.held) {
+        for code in std::mem::take(&mut self.held).into_keys() {
             self.release(code);
         }
         std::mem::take(&mut self.sent)
@@ -1524,6 +1595,9 @@ mod tests {
     const XK_ECARON: u32 = 0x01ec;
     const XK_EURO: u32 = 0x20ac;
     const XK_E: u32 = 0x65;
+    const XK_AT: u32 = 0x40;
+    const XK_Q: u32 = 0x71;
+    const XK_CYRILLIC_YA: u32 = 0x6d1;
     const XK_CONTROL_L: u32 = 0xffe3;
     /// The level-three shift's bit on a layout with AltGr: Mod5.
     const LEVEL3_MASK: u32 = 0x80;
@@ -1554,6 +1628,39 @@ mod tests {
         );
         // And e after it is e again.
         assert_eq!(wire(keys.key(XK_E, true)), [(e, true, 0)]);
+    }
+
+    #[test]
+    fn a_character_on_a_held_key_at_another_level_presses_it_again() {
+        // A US client's @ and q are both a German keymap's Q, at AltGr and bare.
+        let mut keys = keys_on("de");
+        let (q, altgr) = (code(&keys, "AD01"), code(&keys, "RALT"));
+        assert_eq!(
+            wire(keys.key(XK_AT, true)),
+            [(altgr, true, LEVEL3_MASK), (q, true, LEVEL3_MASK)]
+        );
+        // q pressed before @ is let go of is typed, not taken for a repeat.
+        assert_eq!(
+            wire(keys.key(XK_Q, true)),
+            [(q, false, LEVEL3_MASK), (altgr, false, 0), (q, true, 0)]
+        );
+        // And @'s release leaves the key to q.
+        assert_eq!(wire(keys.key(XK_AT, false)), []);
+        assert_eq!(wire(keys.key(XK_Q, false)), [(q, false, 0)]);
+    }
+
+    #[test]
+    fn a_character_only_an_inactive_layout_has_is_bound_to_a_spare_key() {
+        // The Russian layout's я is on the key the active US layout types z on.
+        let mut keys = keys_on("us,ru");
+        let sent = wire(keys.key(XK_CYRILLIC_YA, true));
+        let [(spare, true, 0)] = sent[..] else {
+            panic!("я is one press on a spare key: {sent:?}");
+        };
+        assert_ne!(spare, code(&keys, "AB01"));
+        let text = keys.upload.take().expect("the keymap with я bound");
+        assert_eq!(typed_on(&text, spare), [XK_CYRILLIC_YA]);
+        assert_eq!(wire(keys.key(XK_CYRILLIC_YA, false)), [(spare, false, 0)]);
     }
 
     #[test]
