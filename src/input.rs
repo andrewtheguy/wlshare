@@ -152,8 +152,13 @@ impl Modifiers {
     /// The same keys down on another keymap: one with a character bound to a
     /// spare, whose keycodes are this one's. The keys are pressed again in the
     /// new state, so that each modifier comes up with its key there, and what
-    /// is locked or latched -- Caps Lock, the layout a group toggle chose -- is
-    /// carried over as it is.
+    /// is locked -- Caps Lock, the layout a group toggle chose -- is carried
+    /// over as it is.
+    ///
+    /// A latch is not. One put back by mask is never taken by a key, so a
+    /// latched Shift would shift every key after it; and a keymap is made for
+    /// the press of the character bound, the key that would have taken the
+    /// latch, whose case the client resolved itself.
     fn on(&self, keymap: &xkb::Keymap) -> Self {
         let mut next = Self::new(keymap);
         for &code in &self.down {
@@ -165,7 +170,7 @@ impl Modifiers {
             new.serialize_mods(xkb::STATE_MODS_LATCHED),
             old.serialize_mods(xkb::STATE_MODS_LOCKED),
             new.serialize_layout(xkb::STATE_LAYOUT_DEPRESSED),
-            old.serialize_layout(xkb::STATE_LAYOUT_LATCHED),
+            new.serialize_layout(xkb::STATE_LAYOUT_LATCHED),
             old.serialize_layout(xkb::STATE_LAYOUT_LOCKED),
         );
         next.state
@@ -1667,6 +1672,16 @@ mod tests {
         let text = keys.upload.take().expect("the keymap with я bound");
         assert_eq!(typed_on(&text, spare), [XK_CYRILLIC_YA]);
         assert_eq!(wire(keys.key(XK_CYRILLIC_YA, false)), [(spare, false, 0)]);
+    }
+
+    #[test]
+    fn a_new_keymap_does_not_keep_a_latch_no_key_would_take() {
+        let keys = keys_on("us");
+        let mut modifiers = Modifiers::new(&keys.keymap);
+        // Shift latched, as a latch key let go of leaves it.
+        modifiers.state.update_mask(0, SHIFT_MASK, 0, 0, 0, 0);
+        let next = modifiers.on(&keys.keymap);
+        assert_eq!(next.state.serialize_mods(xkb::STATE_MODS_LATCHED), 0);
     }
 
     #[test]
