@@ -2456,13 +2456,29 @@ reaches the application. A character keysym names a
 character the client has already cased — zDesk never forwards Caps Lock and
 sends `A` or `a` as the browser resolved it — so before each press the server
 checks what the keycode would produce under the current modifiers, and presses
-Shift or lets a held Shift go around the key when the keycode alone would type
-the other case. A Shift pressed for a key goes up with the key unless the client
-has since pressed that Shift key itself, which makes it the client's to let go
-of. A keysym that names a key rather than a printable character is
+or lets go of Shift and the level-three shift around the key when the keycode
+alone would type another level, the way that changes the fewest of the two
+taken, found by trying each in a scratch `xkb_state`. zDesk sends a `wlshare`
+target what the browser's own layout typed, `€` for AltGr+E, without the AltGr,
+so the level that types it here is the server's to reach, whatever the
+client's layout and the server's. Control and Alt are left as they are held. A
+modifier pressed for a key goes up with the key unless the client has since
+pressed that key itself, which makes it the client's to let go of, and one let
+go for a key comes back down with it while the client still holds it. A
+keysym that names a key rather than a printable character is
 exempt and goes out on its keycode under whatever the client holds: Shift+Tab
 arrives as Shift then `Tab`, the keycode's shifted level is `ISO_Left_Tab`, and
 letting Shift go to make it produce `Tab` would type a plain Tab.
+A character the keymap has no key for — `ě` on a US keymap, sent by a client
+with a Czech layout — is not dropped: it is bound to one of the keymap's empty
+keys, the keymap made again from the configured one with every binding added to
+its symbols, and the virtual keyboard given that keymap before the key, as
+`wtype` does. A spare is an empty key with a keycode of 255 or less, since
+Xwayland gives its clients no other, and a character whose only key is past
+255 — a US keymap's `€` — is bound to one too. When every spare is bound, the
+character typed least recently, and not held, gives its key up. The modifier
+state is carried onto the new keymap by pressing the held keys again in a fresh
+`xkb_state`, so each modifier still comes up with its key.
 Keys and buttons are let go when the client leaves or is superseded, and a
 connection that never finished the handshake releases nothing. Pointer events
 arrive in framebuffer pixels and are injected as absolute positions against the
