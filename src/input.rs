@@ -1676,12 +1676,14 @@ mod tests {
 
     #[test]
     fn a_new_keymap_does_not_keep_a_latch_no_key_would_take() {
-        let keys = keys_on("us");
+        let keys = keys_on("us,ru");
         let mut modifiers = Modifiers::new(&keys.keymap);
-        // Shift latched, as a latch key let go of leaves it.
-        modifiers.state.update_mask(0, SHIFT_MASK, 0, 0, 0, 0);
+        // Shift and the second layout latched, as latch keys let go of leave them.
+        modifiers.state.update_mask(0, SHIFT_MASK, 0, 0, 1, 0);
         let next = modifiers.on(&keys.keymap);
         assert_eq!(next.state.serialize_mods(xkb::STATE_MODS_LATCHED), 0);
+        assert_eq!(next.state.serialize_layout(xkb::STATE_LAYOUT_LATCHED), 0);
+        assert_eq!(next.state.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE), 0);
     }
 
     #[test]
