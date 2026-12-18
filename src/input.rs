@@ -327,7 +327,8 @@ pub struct Placement {
 /// held on a box: the output's own, or with `beyond`, the boxes of the outputs
 /// a drag may cross to, whichever of them is nearest it, the output's own
 /// where two are as near. So with none beyond it is held at the output's
-/// edge, and with one it lands on that output where it lies on it. It is held
+/// edge, and with one it lands on that output where it lies on it. A position
+/// on the framebuffer is never another output's. It is held
 /// within the box as wlroots holds a point it puts on an output: [`EDGE`]
 /// short of the far edges, since a point on the edge two outputs share is the
 /// next one's. At a whole scale that is the pixel's own place; a fractional
@@ -383,9 +384,13 @@ fn aim(
         let (x, y) = from(held);
         off(x, held.width).powi(2) + off(y, held.height).powi(2)
     };
+    // A position on the framebuffer is its own output's, whatever its place:
+    // an axis the transform reverses puts the first column or row at the far
+    // edge, which is the next output's.
+    let on_it = (0..w).contains(&x) && (0..h).contains(&y);
     let held = beyond
         .iter()
-        .filter(|held| held.width > 0 && held.height > 0)
+        .filter(|held| !on_it && held.width > 0 && held.height > 0)
         .fold(&logical, |nearest, held| {
             if away(held) < away(nearest) {
                 held
@@ -1485,6 +1490,83 @@ mod tests {
             placed_past(640, 719, (1280, 720), &turned, &right),
             (719.0, 640.0)
         ));
+    }
+
+    #[test]
+    fn a_position_on_the_framebuffer_stays_on_its_own_output_however_it_is_turned() {
+        // A transform that reverses an axis puts the framebuffer's first
+        // column or row at the far edge of the box, which is the next
+        // output's: a click there is this output's all the same, with an
+        // output the drag may cross to on every side.
+        for transform in [
+            Transform::Normal,
+            Transform::_90,
+            Transform::_180,
+            Transform::_270,
+            Transform::Flipped,
+            Transform::Flipped90,
+            Transform::Flipped180,
+            Transform::Flipped270,
+        ] {
+            let quarter = matches!(
+                transform,
+                Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
+            );
+            let size: (u16, u16) = if quarter { (720, 1280) } else { (1280, 720) };
+            let (width, height) = (i32::from(size.0), i32::from(size.1));
+            let own = Rect {
+                x: 2000,
+                y: 2000,
+                width,
+                height,
+            };
+            let placement = Placement {
+                logical: own,
+                size,
+                transform,
+                layout: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 6000,
+                    height: 6000,
+                },
+            };
+            let around = [
+                Rect {
+                    x: 1000,
+                    width: 1000,
+                    ..own
+                },
+                Rect {
+                    x: 2000 + width,
+                    width: 1000,
+                    ..own
+                },
+                Rect {
+                    y: 1000,
+                    height: 1000,
+                    ..own
+                },
+                Rect {
+                    y: 2000 + height,
+                    height: 1000,
+                    ..own
+                },
+            ];
+            let on_own = |(x, y): (f64, f64)| {
+                (2000.0..2000.0 + f64::from(width)).contains(&x)
+                    && (2000.0..2000.0 + f64::from(height)).contains(&y)
+            };
+            for at in [(0, 0), (1279, 0), (0, 719), (1279, 719), (640, 0), (0, 360)] {
+                let placed = placed_past(at.0, at.1, (1280, 720), &placement, &around);
+                assert!(on_own(placed), "{transform:?} {at:?}: {placed:?}");
+            }
+            // And past the framebuffer it is on the output beyond that edge.
+            for at in [(-10, 360), (1290, 360), (640, -10), (640, 730)] {
+                let placed = placed_past(at.0, at.1, (1280, 720), &placement, &around);
+                assert!(!on_own(placed), "{transform:?} {at:?}: {placed:?}");
+            }
+        }
     }
 
     #[test]

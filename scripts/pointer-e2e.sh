@@ -293,13 +293,18 @@ for scenario in ${scenarios}; do
 	rotate)
 		# The first output turned a quarter, so its upright place is 720x1280
 		# while its framebuffer is 1280x720: the middle lands in the middle.
+		# Its framebuffer's top row is the edge the display beside is at, and
+		# a pointer message there is the first output's all the same.
 		LAYOUT="--output HEADLESS-1 --transform 90 --output HEADLESS-2 --pos 720,0"
 		start "${scenario}"
 		for p in "100 100" "1000 600" "50 700" "1270 20" "1300 300" "640 360"; do
 			a ${p}
 		done
+		ax 640 0
+		ax 640 360
 		b 640 360
 		finish
+		seen rotate HEADLESS-1 720,640
 		check rotate HEADLESS-1 360,640
 		check rotate HEADLESS-2 640,360
 		;;

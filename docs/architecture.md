@@ -2528,7 +2528,8 @@ state to hold for it and nothing to answer, and the zDesk gateway sends it in
 place of every PointerEvent, on both connections, for as long as the second
 is open. The position is a place in the layout like any other: past the
 output's box at the pitch of the output's own pixels, turned as the output is
-turned. It is held on whichever of the two outputs the client is shown is
+turned. One on the framebuffer stays on its own output; one past it is held
+on whichever of the two outputs the client is shown is
 nearest it, its own where both are as near, so it lands on the other output
 where it lies on that one, at that one's nearest edge where it lies past it or
 beside an output shorter or narrower than its own, and at its own output's
