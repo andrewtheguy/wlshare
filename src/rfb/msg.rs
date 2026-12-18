@@ -13,6 +13,7 @@ use wlshare_proto::camera::{CameraFormat, CameraParseError, ClientCamera, MSG_CA
 use wlshare_proto::density::{Density, MSG_DENSITY};
 use wlshare_proto::microphone::{ClientMicrophone, MSG_MICROPHONE, MicrophoneParseError};
 use wlshare_proto::outputs::{ClientOutputs, MSG_OUTPUTS, OutputsParseError};
+use wlshare_proto::pointer::MSG_POINTER;
 use wlshare_proto::scroll::MSG_SCROLL;
 use wlshare_proto::tiles::MSG_CACHE_EMPTY;
 
@@ -146,6 +147,14 @@ pub enum ClientMsg {
     /// ([`wlshare_proto::outputs`]).
     VirtualDisplays {
         count: u32,
+    },
+    /// The pointer message: a PointerEvent whose position, in framebuffer
+    /// pixels, may lie past the framebuffer, on another output the client is
+    /// shown ([`wlshare_proto::pointer`]).
+    Pointer {
+        buttons: u8,
+        x: i32,
+        y: i32,
     },
     /// The scroll message: scroll by this distance in the output's logical
     /// pixels, positive rightward and downward, where the pointer is
@@ -372,6 +381,10 @@ pub fn parse(buf: &[u8]) -> Result<Option<(ClientMsg, usize)>, ParseError> {
             Some((ClientOutputs::VirtualDisplays { count }, n)) => {
                 (ClientMsg::VirtualDisplays { count }, n)
             }
+        },
+        MSG_POINTER => match wlshare_proto::pointer::parse(buf) {
+            None => return Ok(None),
+            Some(((buttons, x, y), n)) => (ClientMsg::Pointer { buttons, x, y }, n),
         },
         MSG_SCROLL => match wlshare_proto::scroll::parse(buf) {
             None => return Ok(None),
@@ -650,6 +663,22 @@ mod tests {
             parse(&[0xE5, 0, 0xFF, 0xE0, 0x01]).unwrap(),
             None,
             "a short Scroll asks for more"
+        );
+        let pointer = [0xE8, 1, 0, 0, 0xFF, 0xFF, 0xFF, 0xF4, 0, 0, 0x0B, 0xB8];
+        let (m, n) = parse(&[&pointer[..], &[0xFF]].concat()).unwrap().unwrap();
+        assert_eq!(
+            m,
+            ClientMsg::Pointer {
+                buttons: 1,
+                x: -12,
+                y: 3000
+            }
+        );
+        assert_eq!(n, 12);
+        assert_eq!(
+            parse(&pointer[..11]).unwrap(),
+            None,
+            "a short Pointer asks for more"
         );
         assert_eq!(
             parse(&[0xE6, 0xE6]).unwrap(),

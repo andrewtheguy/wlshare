@@ -753,6 +753,14 @@ mod tests {
             }
         );
         assert_eq!(
+            parsed(&wlshare_proto::pointer::pointer(1, -40, 70_000)),
+            ClientMsg::Pointer {
+                buttons: 1,
+                x: -40,
+                y: 70_000
+            }
+        );
+        assert_eq!(
             parsed(&wlshare_proto::scroll::scroll(48, -700)),
             ClientMsg::Scroll { dx: 48, dy: -700 }
         );

@@ -28,6 +28,8 @@
 //!   desktop ([`camera`], [`microphone`]).
 //! - **The scroll message**, a distance where RFB's wheel has notches
 //!   ([`scroll`]).
+//! - **The pointer message**, a position past the framebuffer's edge, on the
+//!   output beyond it ([`pointer`]).
 //! - **The beat**, the server's word on a connection it has nothing else to
 //!   send on ([`beat`]).
 //! - **The beside ClientInit byte** ([`CLIENT_INIT_BESIDE`]), a second
@@ -47,6 +49,7 @@ pub mod camera;
 pub mod density;
 pub mod microphone;
 pub mod outputs;
+pub mod pointer;
 pub mod scroll;
 pub mod tiles;
 pub mod version;
@@ -151,6 +154,10 @@ fn i16_at(b: &[u8], i: usize) -> i16 {
 
 fn u32_at(b: &[u8], i: usize) -> u32 {
     u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+}
+
+fn i32_at(b: &[u8], i: usize) -> i32 {
+    i32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
 }
 
 #[cfg(test)]

@@ -33,7 +33,7 @@ use crate::config::{Config, Xkb};
 use crate::cursor::CursorCapture;
 use crate::framebuffer::Framebuffer;
 use crate::framebuffer::ResizeOrigin;
-use crate::input::Input;
+use crate::input::{Input, Rect};
 use crate::outputs::{ConfigKind, OutputInfo, Outputs};
 use crate::shared::{BESIDE, ClientId, Command, Displays, Event, FIRST, Geometry, Shared};
 use crate::sway::{self, Step, Sway, VirtualDisplays};
@@ -473,6 +473,7 @@ impl Compositor {
                 buttons,
                 x,
                 y,
+                across,
             } => {
                 let Some(desk) = self.desk_of(client) else {
                     return;
@@ -485,8 +486,15 @@ impl Compositor {
                     .outputs
                     .selected(desk)
                     .and_then(|o| self.outputs.placement_of(o));
+                // A position that may cross lands on an output the client is
+                // shown and no other: the other desk's, while a client is on it.
+                let beyond: Vec<Rect> = [FIRST, BESIDE]
+                    .into_iter()
+                    .filter(|&other| across && other != desk && self.desks[other].client.is_some())
+                    .filter_map(|other| self.outputs.selected(other)?.logical())
+                    .collect();
                 if let Some(input) = &mut self.input {
-                    input.pointer(desk, buttons, x, y, extent, placement.as_ref());
+                    input.pointer(desk, buttons, (x, y), extent, placement.as_ref(), &beyond);
                 }
             }
             Command::Scroll { client, dx, dy } => {

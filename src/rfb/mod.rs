@@ -40,7 +40,7 @@
 //!   shadow and edges ([`cursor`]).
 //! - **DesktopSize and ExtendedDesktopSize**, so a client may resize the desktop.
 //! - **wlshare's private extensions**: the density, outputs, audio, camera
-//!   and microphone extensions and the scroll message, whose bytes are
+//!   and microphone extensions and the scroll and pointer messages, whose bytes are
 //!   [`wlshare_proto`]'s, the crate the zDesk gateway reads and writes them
 //!   with too. What is here is what the server does with them: the audio
 //!   extension's encoders ([`audio`]), and the client messages parsed among

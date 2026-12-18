@@ -1356,8 +1356,16 @@ impl Session {
             ClientMsg::PointerEvent { buttons, x, y } => self.shared.command(Command::Pointer {
                 client: self.id,
                 buttons,
+                x: x.into(),
+                y: y.into(),
+                across: false,
+            }),
+            ClientMsg::Pointer { buttons, x, y } => self.shared.command(Command::Pointer {
+                client: self.id,
+                buttons,
                 x,
                 y,
+                across: true,
             }),
             ClientMsg::Scroll { dx, dy } => self.shared.command(Command::Scroll {
                 client: self.id,

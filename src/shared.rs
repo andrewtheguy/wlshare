@@ -53,11 +53,15 @@ pub enum Command {
         keysym: u32,
         down: bool,
     },
+    /// PointerEvent, or the pointer message where `across`: the buttons held
+    /// and the position in framebuffer pixels, which the message alone may
+    /// put past the framebuffer, on another output the client is shown.
     Pointer {
         client: ClientId,
         buttons: u8,
-        x: u16,
-        y: u16,
+        x: i32,
+        y: i32,
+        across: bool,
     },
     /// Scroll: the client scrolls by this distance in logical pixels.
     Scroll { client: ClientId, dx: i16, dy: i16 },
