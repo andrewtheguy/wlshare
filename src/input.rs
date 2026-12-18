@@ -319,24 +319,35 @@ pub struct Placement {
 /// is in the output's untransformed orientation, and is turned by the output's
 /// transform here the way wlroots turns a pointer's that is mapped to an
 /// output (`apply_output_transform` in `wlr_cursor.c`), and leaves one's that
-/// is not. A position past the extent, which the page sends for a drag past
-/// the tab's edge, is held at the far edge, and the extent is spread over the
-/// output as it is, which a resize makes another size until the framebuffer
-/// follows. The output's pixels are spread over its box, as wlroots spreads a
-/// pointer's mapped to the output, and held within it as wlroots holds a point
-/// it puts on an output: [`EDGE`] short of the far edges, since a point on the
-/// edge two outputs share is the next one's. At a whole scale that is the
-/// pixel's own place; a fractional one, whose pixels run past the box they
-/// truncate to, lands a motion short of its pixel by up to two, as the
-/// pointer mapped to the output did. The numerator is the least whose place,
-/// as wlroots computes it in the same arithmetic, is not short of the pixel's:
-/// a client is sent the place to 1/256 of a unit and Chromium floors it, so
-/// one a hair under the integer is a pixel back, where one a hair over is the
-/// pixel itself; and it is moved a part back where that put the place outside
-/// the box.
-fn aim(x: u16, y: u16, extent: (u16, u16), placement: &Placement) -> Option<(u32, u32)> {
-    let (w, h) = (u64::from(extent.0.max(1)), u64::from(extent.1.max(1)));
-    let (x, y) = (u64::from(x).min(w), u64::from(y).min(h));
+/// is not. The extent is spread over the output as it is, which a resize makes
+/// another size until the framebuffer follows, and the output's pixels are
+/// spread over its box, as wlroots spreads a pointer's mapped to the output.
+/// A position past the extent, which the page sends for a drag past the tab's
+/// edge, is a place in the layout at the same pitch past the box, and it is
+/// held on a box: the output's own, or with `beyond`, the boxes of the outputs
+/// a drag may cross to, whichever of them is nearest it, the output's own
+/// where two are as near. So with none beyond it is held at the output's
+/// edge, and with one it lands on that output where it lies on it. A position
+/// on the framebuffer is never another output's. It is held
+/// within the box as wlroots holds a point it puts on an output: [`EDGE`]
+/// short of the far edges, since a point on the edge two outputs share is the
+/// next one's. At a whole scale that is the pixel's own place; a fractional
+/// one, whose pixels run past the box they truncate to, lands a motion short
+/// of its pixel by up to two, as the pointer mapped to the output did. The
+/// numerator is the least whose place, as wlroots computes it in the same
+/// arithmetic, is not short of the pixel's: a client is sent the place to
+/// 1/256 of a unit and Chromium floors it, so one a hair under the integer is
+/// a pixel back, where one a hair over is the pixel itself; and it is moved a
+/// part back where that put the place outside the box.
+fn aim(
+    x: i32,
+    y: i32,
+    extent: (u16, u16),
+    placement: &Placement,
+    beyond: &[Rect],
+) -> Option<(u32, u32)> {
+    let (w, h) = (i64::from(extent.0.max(1)), i64::from(extent.1.max(1)));
+    let (x, y) = (i64::from(x), i64::from(y));
     // Each upright axis as a fraction of the output: numerator, denominator.
     let (across, down) = match placement.transform {
         Transform::_90 => ((h - y, h), (x, w)),
@@ -348,17 +359,48 @@ fn aim(x: u16, y: u16, extent: (u16, u16), placement: &Placement) -> Option<(u32
         Transform::Flipped270 => ((h - y, h), (w - x, w)),
         _ => ((x, w), (y, h)),
     };
-    let axis = |(at, of): (u64, u64),
-                pixels: u16,
-                (box_at, units): (i32, i32),
-                (layout_at, layout_size): (i32, i32)|
-     -> Option<u32> {
-        if units <= 0 || layout_size <= 0 {
-            return None;
-        }
+    let (logical, layout) = (placement.logical, placement.layout);
+    if logical.width <= 0 || logical.height <= 0 || layout.width <= 0 || layout.height <= 0 {
+        return None;
+    }
+    // How far into the output's box the position is, in the layout's units.
+    let into = |(at, of): (i64, i64), pixels: u16, units: i32| {
         let pixel = at as f64 * f64::from(pixels) / of as f64;
+        pixel * f64::from(units) / f64::from(pixels.max(1))
+    };
+    let into = (
+        into(across, placement.size.0, logical.width),
+        into(down, placement.size.1, logical.height),
+    );
+    // The same from a box's own corner, and how far that is from the box.
+    let from = |held: &Rect| {
+        (
+            f64::from(logical.x - held.x) + into.0,
+            f64::from(logical.y - held.y) + into.1,
+        )
+    };
+    let away = |held: &Rect| {
+        let off = |at: f64, units: i32| at - at.clamp(0.0, f64::from(units) - EDGE);
+        let (x, y) = from(held);
+        off(x, held.width).powi(2) + off(y, held.height).powi(2)
+    };
+    // A position on the framebuffer is its own output's, whatever its place:
+    // an axis the transform reverses puts the first column or row at the far
+    // edge, which is the next output's.
+    let on_it = (0..w).contains(&x) && (0..h).contains(&y);
+    let held = beyond
+        .iter()
+        .filter(|held| !on_it && held.width > 0 && held.height > 0)
+        .fold(&logical, |nearest, held| {
+            if away(held) < away(nearest) {
+                held
+            } else {
+                nearest
+            }
+        });
+    let axis = |into: f64, (box_at, units): (i32, i32), (layout_at, layout_size): (i32, i32)| {
         let (box_at, far) = (f64::from(box_at), f64::from(units) - EDGE);
-        let place = box_at + (pixel * f64::from(units) / f64::from(pixels.max(1))).clamp(0.0, far);
+        let place = box_at + into.clamp(0.0, far);
         let (layout_at, layout_size) = (f64::from(layout_at), f64::from(layout_size));
         // What wlroots makes of a numerator, in its own arithmetic.
         let lands = |n: u32| layout_size * (f64::from(n) / f64::from(EXTENT)) + layout_at;
@@ -371,22 +413,12 @@ fn aim(x: u16, y: u16, extent: (u16, u16), placement: &Placement) -> Option<(u32
         while n > 0 && lands(n) > box_at + far {
             n -= 1;
         }
-        Some(n)
+        n
     };
-    let (logical, layout) = (placement.logical, placement.layout);
+    let into = from(held);
     Some((
-        axis(
-            across,
-            placement.size.0,
-            (logical.x, logical.width),
-            (layout.x, layout.width),
-        )?,
-        axis(
-            down,
-            placement.size.1,
-            (logical.y, logical.height),
-            (layout.y, layout.height),
-        )?,
+        axis(into.0, (held.x, held.width), (layout.x, layout.width)),
+        axis(into.1, (held.y, held.height), (layout.y, layout.height)),
     ))
 }
 
@@ -920,17 +952,21 @@ impl Input {
     }
 
     /// A PointerEvent: position in framebuffer pixels, upright, and the RFB
-    /// button mask, onto the desk's output as it is laid out now ([`aim`]).
+    /// button mask, onto the desk's output as it is laid out now ([`aim`]),
+    /// or, for the pointer message, whose position may lie past the
+    /// framebuffer, onto whichever of that output and those `beyond` it is
+    /// nearest, on the desk's own pointer, with what it holds still held: the
+    /// seat has one cursor, and the compositor's move or drag follows it.
     /// With nothing to aim at, before the layout is known, a press or a notch
     /// would land wherever the cursor is, so only the buttons let go go.
     pub fn pointer(
         &mut self,
         desk: usize,
         buttons: u8,
-        x: u16,
-        y: u16,
+        (x, y): (i32, i32),
         extent: (u16, u16),
         placement: Option<&Placement>,
+        beyond: &[Rect],
     ) {
         let time = self.time();
         let Some(Pointer {
@@ -941,7 +977,8 @@ impl Input {
         else {
             return;
         };
-        let Some((ax, ay)) = placement.and_then(|placement| aim(x, y, extent, placement)) else {
+        let Some((ax, ay)) = placement.and_then(|placement| aim(x, y, extent, placement, beyond))
+        else {
             debug!("desk {desk}: motion to {x},{y} with no layout to aim at: {placement:?}");
             let kept = *held & buttons;
             if kept & 7 != *held & 7 {
@@ -1170,8 +1207,19 @@ mod tests {
 
     /// Where wlroots puts the cursor for the motion `aim` sends, in the
     /// layout's units.
-    fn placed(x: u16, y: u16, extent: (u16, u16), placement: &Placement) -> (f64, f64) {
-        let (ax, ay) = aim(x, y, extent, placement).expect("a layout to aim at");
+    fn placed(x: i32, y: i32, extent: (u16, u16), placement: &Placement) -> (f64, f64) {
+        placed_past(x, y, extent, placement, &[])
+    }
+
+    /// The same for a position that may cross to the outputs `beyond`.
+    fn placed_past(
+        x: i32,
+        y: i32,
+        extent: (u16, u16),
+        placement: &Placement,
+        beyond: &[Rect],
+    ) -> (f64, f64) {
+        let (ax, ay) = aim(x, y, extent, placement, beyond).expect("a layout to aim at");
         (
             lands(ax, placement.layout.x, placement.layout.width),
             lands(ay, placement.layout.y, placement.layout.height),
@@ -1251,7 +1299,7 @@ mod tests {
     #[test]
     fn the_far_edge_is_the_outputs_own_and_not_the_neighbours() {
         let placement = upright((1280, 720));
-        let (ax, _) = aim(1280, 360, (1280, 720), &placement).unwrap();
+        let (ax, _) = aim(1280, 360, (1280, 720), &placement, &[]).unwrap();
         let x = lands(ax, 0, 2560);
         assert!(x <= 1280.0 - EDGE && x > 1280.0 - EDGE - 1e-5, "{x}");
         // One part more would be past what wlroots keeps on the output.
@@ -1309,6 +1357,216 @@ mod tests {
             placed(640, 360, (1280, 720), &shifted),
             (-640.0, 260.0)
         ));
+    }
+
+    #[test]
+    fn a_position_past_the_edge_lands_on_the_output_beyond_it() {
+        // The desk's 1920x1080 output at the origin, a 1280x720 one to its
+        // right, which the other display's client is on.
+        let placement = Placement {
+            logical: Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            size: (1920, 1080),
+            transform: Transform::Normal,
+            layout: Rect {
+                x: 0,
+                y: 0,
+                width: 3200,
+                height: 1080,
+            },
+        };
+        let right = [Rect {
+            x: 1920,
+            y: 0,
+            width: 1280,
+            height: 720,
+        }];
+        let lands = |x, y| placed_past(x, y, (1920, 1080), &placement, &right);
+        // On its own output, as with none beyond.
+        assert!(near(lands(700, 300), (700.0, 300.0)));
+        assert!(near(lands(1919, 300), (1919.0, 300.0)));
+        // The pixel past the last is the next output's first.
+        assert!(near(lands(1920, 300), (1920.0, 300.0)));
+        assert!(near(lands(2500, 300), (2500.0, 300.0)));
+        assert!(near(lands(3199, 719), (3199.0, 719.0)));
+        // Past the far edges of the output beyond, held on it.
+        assert!(near(lands(5000, 300), (3200.0 - EDGE, 300.0)));
+        assert!(near(lands(2400, 730), (2400.0, 720.0 - EDGE)));
+        // Below the output beyond, which is the shorter, and nearer the
+        // desk's own: held there.
+        assert!(near(lands(1930, 900), (1920.0 - EDGE, 900.0)));
+        // Where no output is, at the desk's own edge.
+        assert!(near(lands(-50, -20), (0.0, 0.0)));
+        assert!(near(lands(700, 4000), (700.0, 1080.0 - EDGE)));
+        // And with none beyond, as a PointerEvent has it, at the edge.
+        assert!(near(
+            placed(2500, 300, (1920, 1080), &placement),
+            (1920.0 - EDGE, 300.0)
+        ));
+        // An output that has no box yet is none to land on.
+        assert!(near(
+            placed_past(2500, 300, (1920, 1080), &placement, &[Rect::default()]),
+            (1920.0 - EDGE, 300.0)
+        ));
+    }
+
+    #[test]
+    fn a_position_left_of_the_second_output_lands_on_the_first() {
+        // The desk's 1280x720 output right of a 1920x1080 one at the origin.
+        let placement = Placement {
+            logical: Rect {
+                x: 1920,
+                y: 0,
+                width: 1280,
+                height: 720,
+            },
+            size: (1280, 720),
+            transform: Transform::Normal,
+            layout: Rect {
+                x: 0,
+                y: 0,
+                width: 3200,
+                height: 1080,
+            },
+        };
+        let left = [Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }];
+        let lands = |x, y| placed_past(x, y, (1280, 720), &placement, &left);
+        assert!(near(lands(0, 300), (1920.0, 300.0)));
+        assert!(near(lands(-1, 300), (1919.0, 300.0)));
+        assert!(near(lands(-700, 300), (1220.0, 300.0)));
+        assert!(near(lands(-3000, 300), (0.0, 300.0)));
+        // Below its own output and left of it, where the taller one is.
+        assert!(near(lands(-10, 900), (1910.0, 900.0)));
+        // Below its own output alone: held on it.
+        assert!(near(lands(400, 900), (2320.0, 720.0 - EDGE)));
+    }
+
+    #[test]
+    fn a_position_past_the_edge_is_at_the_pitch_of_the_outputs_own_pixels() {
+        // The desk's 2560x1440 pixels at scale 2, 1280x720 of the layout, and
+        // a 1280x720 output at scale 1 to its right: two pixels past the edge
+        // are one unit onto it.
+        let scaled = beside((2560, 1440), 2.0, Transform::Normal);
+        let right = [Rect {
+            x: 1280,
+            y: 0,
+            width: 1280,
+            height: 720,
+        }];
+        let lands = |x, y| placed_past(x, y, (2560, 1440), &scaled, &right);
+        assert!(near(lands(2558, 400), (1279.0, 200.0)));
+        assert!(near(lands(2560, 400), (1280.0, 200.0)));
+        assert!(near(lands(3000, 400), (1500.0, 200.0)));
+        // The framebuffer still 1280x720 while the output is twice that: the
+        // extent is spread over the output, and past it at the same pitch.
+        assert!(near(
+            placed_past(1500, 200, (1280, 720), &scaled, &right),
+            (1500.0, 200.0)
+        ));
+        // Turned a quarter, as Sway's `transform 90` turns it: the bottom of
+        // the 1280x720 framebuffer is the right of the upright 720x1280
+        // output, so a position below it is on the output to the right.
+        let turned = beside((720, 1280), 1.0, Transform::_270);
+        let right = [Rect {
+            x: 720,
+            y: 0,
+            width: 1280,
+            height: 720,
+        }];
+        assert!(near(
+            placed_past(640, 800, (1280, 720), &turned, &right),
+            (800.0, 640.0)
+        ));
+        assert!(near(
+            placed_past(640, 719, (1280, 720), &turned, &right),
+            (719.0, 640.0)
+        ));
+    }
+
+    #[test]
+    fn a_position_on_the_framebuffer_stays_on_its_own_output_however_it_is_turned() {
+        // A transform that reverses an axis puts the framebuffer's first
+        // column or row at the far edge of the box, which is the next
+        // output's: a click there is this output's all the same, with an
+        // output the drag may cross to on every side.
+        for transform in [
+            Transform::Normal,
+            Transform::_90,
+            Transform::_180,
+            Transform::_270,
+            Transform::Flipped,
+            Transform::Flipped90,
+            Transform::Flipped180,
+            Transform::Flipped270,
+        ] {
+            let quarter = matches!(
+                transform,
+                Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
+            );
+            let size: (u16, u16) = if quarter { (720, 1280) } else { (1280, 720) };
+            let (width, height) = (i32::from(size.0), i32::from(size.1));
+            let own = Rect {
+                x: 2000,
+                y: 2000,
+                width,
+                height,
+            };
+            let placement = Placement {
+                logical: own,
+                size,
+                transform,
+                layout: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 6000,
+                    height: 6000,
+                },
+            };
+            let around = [
+                Rect {
+                    x: 1000,
+                    width: 1000,
+                    ..own
+                },
+                Rect {
+                    x: 2000 + width,
+                    width: 1000,
+                    ..own
+                },
+                Rect {
+                    y: 1000,
+                    height: 1000,
+                    ..own
+                },
+                Rect {
+                    y: 2000 + height,
+                    height: 1000,
+                    ..own
+                },
+            ];
+            let on_own = |(x, y): (f64, f64)| {
+                (2000.0..2000.0 + f64::from(width)).contains(&x)
+                    && (2000.0..2000.0 + f64::from(height)).contains(&y)
+            };
+            for at in [(0, 0), (1279, 0), (0, 719), (1279, 719), (640, 0), (0, 360)] {
+                let placed = placed_past(at.0, at.1, (1280, 720), &placement, &around);
+                assert!(on_own(placed), "{transform:?} {at:?}: {placed:?}");
+            }
+            // And past the framebuffer it is on the output beyond that edge.
+            for at in [(-10, 360), (1290, 360), (640, -10), (640, 730)] {
+                let placed = placed_past(at.0, at.1, (1280, 720), &placement, &around);
+                assert!(!on_own(placed), "{transform:?} {at:?}: {placed:?}");
+            }
+        }
     }
 
     #[test]
@@ -1416,7 +1674,7 @@ mod tests {
             },
         };
         for x in 0..1400u16 {
-            let (lx, ly) = placed(x, x % 900, (1400, 900), &placement);
+            let (lx, ly) = placed(x.into(), (x % 900).into(), (1400, 900), &placement);
             assert!(lx >= f64::from(x) && lx - f64::from(x) < 1e-6, "{x}: {lx}");
             assert!(
                 ly >= f64::from(x % 900) && ly - f64::from(x % 900) < 1e-6,
@@ -1436,7 +1694,7 @@ mod tests {
             ..placement
         };
         for x in 0..1280u16 {
-            let (lx, _) = placed(x, 0, (1280, 720), &beside);
+            let (lx, _) = placed(x.into(), 0, (1280, 720), &beside);
             assert!(
                 lx >= 1400.0 + f64::from(x) && lx - 1400.0 - f64::from(x) < 1e-6,
                 "{x}: {lx}"
@@ -1448,10 +1706,10 @@ mod tests {
     fn a_layout_or_an_output_of_no_size_gives_nothing_to_aim_at() {
         let mut placement = upright((1280, 720));
         placement.layout.width = 0;
-        assert_eq!(aim(640, 360, (1280, 720), &placement), None);
+        assert_eq!(aim(640, 360, (1280, 720), &placement, &[]), None);
         let mut placement = upright((1280, 720));
         placement.logical.height = 0;
-        assert_eq!(aim(640, 360, (1280, 720), &placement), None);
+        assert_eq!(aim(640, 360, (1280, 720), &placement, &[]), None);
     }
 
     #[test]

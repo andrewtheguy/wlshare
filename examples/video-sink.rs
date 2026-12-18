@@ -36,7 +36,9 @@
 //! desktop that has gone still never sends them. With `--keys` the sink types:
 //! every line of its standard input is a keysym in hexadecimal, pressed and
 //! let go as a KeyEvent each, or `@X,Y,BUTTONS`, a PointerEvent at that pixel
-//! with that button mask, so that what plays the desktop types through
+//! with that button mask, or `^X,Y,BUTTONS`, the pointer message
+//! (`wlshare_proto::pointer`), whose pixel may lie past the framebuffer, on
+//! the other display's output, so that what plays the desktop types through
 //! the daemon as a person at a client does, on the daemon's own keyboard.
 //! With `--beside` the sink is the display beside the client on the desktop,
 //! as a zDesk second display's tab is: its ClientInit byte is
@@ -110,15 +112,27 @@ impl Out {
     }
 }
 
-/// A line of `--keys` that is a pointer's: `@X,Y,BUTTONS`.
-fn pointer(line: &str) -> Option<(u16, u16, u8)> {
-    let mut fields = line.strip_prefix('@')?.split(',');
-    let at = (
+/// A line of `--keys` that is a pointer's, as the message to send:
+/// `@X,Y,BUTTONS`, a PointerEvent, or `^X,Y,BUTTONS`, the pointer message,
+/// whose position is signed.
+fn pointer(line: &str) -> Option<Vec<u8>> {
+    let (across, at) = match line.strip_prefix('@') {
+        Some(at) => (false, at),
+        None => (true, line.strip_prefix('^')?),
+    };
+    let mut fields = at.split(',');
+    let (x, y, buttons): (i32, i32, u8) = (
         fields.next()?.parse().ok()?,
         fields.next()?.parse().ok()?,
         fields.next()?.parse().ok()?,
     );
-    fields.next().is_none().then_some(at)
+    if fields.next().is_some() {
+        return None;
+    }
+    Some(match across {
+        true => wlshare_proto::pointer::pointer(buttons, x, y).to_vec(),
+        false => client::pointer_event(buttons, x.try_into().ok()?, y.try_into().ok()?).to_vec(),
+    })
 }
 
 /// Whether an Annex B access unit holds an IDR slice, NAL unit type 5.
@@ -429,8 +443,8 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             line = typed => {
                 match line? {
                     Some(line) => {
-                        if let Some((x, y, buttons)) = pointer(line.trim()) {
-                            out.send(&client::pointer_event(buttons, x, y)).await?;
+                        if let Some(msg) = pointer(line.trim()) {
+                            out.send(&msg).await?;
                             continue;
                         }
                         let keysym = u32::from_str_radix(line.trim(), 16).map_err(|_| format!("{line}: not a keysym in hexadecimal"))?;

@@ -15,7 +15,7 @@ wlroots compositor ── Wayland socket ──▶ compositor thread ──▶ F
 - `crates/wlshare-proto` is the bytes of wlshare's private extensions, both
   directions: the video and tiles encodings' framing and what a client lists
   for them, the density, outputs, audio, camera and microphone extensions, the
-  scroll message, the beat and the beside ClientInit byte, and the protocol
+  scroll and pointer messages, the beat and the beside ClientInit byte, and the protocol
   version that names them all. It is the one crate the zDesk gateway depends on,
   pinned by its `proto-v<N>` tag behind its `wlshare` feature, so the daemon
   and the gateway build and parse every private byte with the same code
@@ -2050,7 +2050,8 @@ included.
 
 It is a whole RFB session over that output: its own framebuffer and capture,
 its own cursor session, a virtual pointer of its own, bound to no output and
-aimed over the layout ([Input and clipboard](#input-and-clipboard)), its own
+aimed over the layout, which a drag held past its output's edge takes onto
+the other's ([Input and clipboard](#input-and-clipboard)), its own
 encoding — the video paced to its own link, where it lists it — and its own
 resize and density, under the rules of the output it is on. Its ServerInit
 names that output's size, so it is sent only once the output is its own. The
@@ -2500,8 +2501,8 @@ of the pixel by up to two, as the pointer mapped to the output had it (exact at
 any fractional scale is on the [roadmap](roadmap.md)). The framebuffer is the output's buffer as screencopy gives it, so a
 client's positions are in its untransformed orientation, which wlroots turns by
 the output's transform for a pointer mapped to an output and leaves alone for
-one that is not, so the daemon turns them. A position past the extent, which the
-page sends for a drag past the tab's edge, is held at the far edge, and the
+one that is not, so the daemon turns them. A PointerEvent's position past the
+extent is held at the far edge, and the
 extent is spread over the output as it is, which a resize makes another size
 until the framebuffer follows. The place is held within the output's box as
 wlroots holds a point it puts on an output, 1/256 of a unit short of the far
@@ -2514,6 +2515,32 @@ hair under the integer is a pixel back where one a hair over is the pixel itself
 (measured in a kiosk Chromium on Sway: a landing at 108.99999992 read as 108,
 one at 984.0000001 as 984); and it is moved a part back where that put the place
 outside the box.
+
+A drag from one display onto the other is a position past the extent that is
+not held there. A client shown two outputs has each on a connection of its own
+([A display beside](#a-display-beside)), and a browser keeps delivering a held
+drag's positions to the window it began in, past that window's edge. RFB's
+PointerEvent is unsigned, so the position goes in a private message of its
+own, `0xE8`, twelve bytes: the type, the button mask as PointerEvent has it,
+two bytes of padding, and x and y as S32 framebuffer pixels, negative left of
+the framebuffer and above it. It has no pseudo-encoding, the server having no
+state to hold for it and nothing to answer, and the zDesk gateway sends it in
+place of every PointerEvent, on both connections, for as long as the second
+is open. The position is a place in the layout like any other: past the
+output's box at the pitch of the output's own pixels, turned as the output is
+turned. One on the framebuffer stays on its own output; one past it is held
+on whichever of the two outputs the client is shown is
+nearest it, its own where both are as near, so it lands on the other output
+where it lies on that one, at that one's nearest edge where it lies past it or
+beside an output shorter or narrower than its own, and at its own output's
+edge where that is the nearer, as a position with nothing beyond the edge is.
+No other output is landed on, since the client sees none. It is aimed on the
+connection's own pointer, with the buttons that connection holds still held:
+the seat has one cursor, which the compositor's move or drag follows, so a
+window dragged over the edge arrives on the other output and is let go there
+by the connection that pressed. The layout is what xdg-output last said, so a
+motion made while the outputs are being laid out anew is aimed over the
+layout as it was, and the next over the new one.
 
 A pointer bound to nothing has no binding for the compositor to lose. labwc,
 whenever the outputs are laid out anew and whenever it reloads its
@@ -2530,8 +2557,9 @@ the cursor is, and lets go of what the client let go of. `scripts/pointer-e2e.sh
 headless labwc or Sway with two outputs, the client on the desktop and the
 display beside it as two `video-sink`s and `examples/cursor-watch` the witness,
 which says where the compositor put the cursor after every motion: edges, a
-drag past one, resizes, a whole and a fractional scale, a turned output, and
-reloads.
+drag past one, a drag carried from each display onto the other, side by side,
+one lower than the other and at two scales, resizes, a whole and a fractional
+scale, a turned output, and reloads.
 Wheel "buttons" become discrete axis events, a notch apiece.
 
 A notch is all RFB can say, so a touchpad glide or two fingers on a phone would

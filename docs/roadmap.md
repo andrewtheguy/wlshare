@@ -125,32 +125,6 @@ without shared memory alone. What holds it back is what comes back with it:
 It is taken up if 3840×2160 over a guest's bridge without shared memory
 turns out to matter.
 
-## A drag from one display onto the other
-
-On *All Displays* each display is a connection of its own, with a pointer of
-its own aimed at its output ([A display beside](architecture.md#a-display-beside)),
-so a window dragged in the first display's tab stops at its output's edge. The zDesk
-page already lets a drag past the edge through while a second display's tab is
-listed, as a position past the tab's own (negative, or beyond its width), and
-an RDP host or a Mac, one desktop spanning both displays, takes it onto the
-second. For wlshare the gateway clamps it to RFB's unsigned 16 bits, and the
-daemon holds whatever is left at the edge.
-
-- **A position past the edge, carried signed.** A private message carries the
-  pointer's position signed, so a drag left or up is carried as well as one
-  right or down: a new message in `wlshare-proto`, and the protocol's version
-  with it. The daemon aims every motion over the whole layout from the outputs'
-  boxes ([Input and clipboard](architecture.md#input-and-clipboard)), so a
-  position past a desk's output is a place in the layout like any other: on
-  the output that holds it, it is aimed there on the same pointer, with the
-  press held, and the compositor's move or drag follows the seat's one cursor;
-  on no output, it is held at the edge, as now. The gateway sends the message,
-  for a wlshare target with a second display's tab, in place of the clamped
-  PointerEvent; released in order, the protocol's tag first. What it costs is
-  a layout the daemon has otherwise than the compositor does (a `done` not yet
-  arrived), held to the one motion past an edge; tried on labwc and Sway with
-  two outputs side by side, a drag each way, before it is released.
-
 ## The pointer exact at any fractional scale
 
 The pointer is aimed over the layout from the outputs' boxes, each output's
