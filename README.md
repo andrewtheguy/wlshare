@@ -45,7 +45,8 @@ compositor exposing the required protocols is the same kind of peer.
 `wlr-screencopy` version 2 or later is required, and so are `ext-image-copy-capture`
 with output capture sources, which the cursor image comes from, and `xdg-output`
 version 3, which says where each output lies in the layout, where the pointer is
-aimed. Output resizing
+aimed, and `wl_output` version 4, which gives each output its name: an output
+with no name cannot be shared. Output resizing
 and rescaling additionally need `wlr-output-management`; input and clipboard use
 the virtual keyboard, virtual pointer, and `wlr-data-control` protocols when the
 compositor offers them. Keeping the cursor separate on a headless output, and
@@ -238,7 +239,10 @@ agent, `wlshare-enc-agent`, a package of its own, which codes every picture
 wlshare would have — H.264, and its three planes at 4:4:4 — with the same
 encoders, chosen by the same `video_encoder`: its hardware where it has
 some, else libx264. A Mac with Apple silicon and macOS 15 or later runs it too, for a Linux
-guest on it, network only, its hardware VideoToolbox's. With the agent
+guest on it, network only, its hardware VideoToolbox's, and can code the
+video at 4:4:4 as one HEVC stream instead, for a client that takes it, the
+three planes being the fallback
+([On a Mac](docs/enc-agent.md#on-a-mac) says when). With the agent
 enabled everything is coded there, and with it not enabled nothing is. It is
 not for Wi-Fi or a link between sites: the pictures cross unencrypted,
 megabytes each before they are packed.
