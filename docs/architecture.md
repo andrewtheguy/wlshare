@@ -1340,8 +1340,8 @@ daemon's settings. What differs:
 Its tests decode VideoToolbox's frames with libavcodec, through the
 `ffmpeg` on the path, H.264's and HEVC's, each IDR of HEVC's held to
 hevc-wasm's shape besides, and hold the agent's libx264 byte for byte to
-libx264 without it; on a Mac with no hardware encoder (a virtual machine) the
-hardware's pass with a word, or fail with `WLSHARE_REQUIRE_VIDEOTOOLBOX`
+libx264 without it; on a Mac with no hardware encoder, as a virtual machine may
+have none, the hardware's pass with a word, or fail with `WLSHARE_REQUIRE_VIDEOTOOLBOX`
 set. Two of the agent's tests of whom it lets in need loopback's 127.0.0.2,
 which a Mac has not, and run on Linux alone.
 

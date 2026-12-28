@@ -124,8 +124,8 @@
   libavcodec through the `ffmpeg` on the path, alone and behind the agent's
   link, H.264 and HEVC at 4:4:4 both, HEVC's parameter sets held to
   hevc-wasm's shape besides, passing with a word where the Mac has no
-  hardware encoder (a
-  virtual machine's, a CI runner's), or failing there with
+  hardware encoder, as a virtual machine or a CI runner may have none, or
+  failing there with
   `WLSHARE_REQUIRE_VIDEOTOOLBOX` set, as a run on a Mac with Apple silicon
   sets it.
 - Of all the daemon's pictures, the video at H.264 4:2:0 (`WLSV` without
