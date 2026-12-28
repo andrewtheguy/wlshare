@@ -1013,10 +1013,14 @@ pub(crate) mod tests {
         }
     }
 
-    /// `ffmpeg` run as `command` says, its output; `None` where there is no
+    /// `ffmpeg` run as `command` says, its log uncoloured whatever the
+    /// environment asks, since it is read; its output; `None` where there is no
     /// `ffmpeg` on the path, and a failure where it cannot be run for
     /// another reason.
     fn ffmpeg(command: &mut Command) -> Option<std::process::Output> {
+        command
+            .env_remove("AV_LOG_FORCE_COLOR")
+            .env("AV_LOG_FORCE_NOCOLOR", "1");
         match command.output() {
             Ok(output) => Some(output),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,

@@ -383,6 +383,9 @@ mod tests {
         // `-copyinkf`, or the P frame is dropped as coming before a keyframe
         // the copy can start from.
         let run = std::process::Command::new("ffmpeg")
+            // Its log is read, and is not to be coloured.
+            .env_remove("AV_LOG_FORCE_COLOR")
+            .env("AV_LOG_FORCE_NOCOLOR", "1")
             .args(["-hide_banner", "-loglevel", "trace", "-f", "h264", "-i"])
             .arg(&path)
             .args([
