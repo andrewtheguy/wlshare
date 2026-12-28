@@ -19,10 +19,11 @@
 //!
 //! **The mock** ([`Mock`]) is the tests': an encoder behind the agent's
 //! stream at 4:4:4 ([`crate::agent::link::Codec::Hevc`]) on Linux, where
-//! there is none, so that the link at 4:4:4 is tested there as that encoder
-//! uses it, and a daemon's choice of it with it. No agent's binary codes by
-//! it.
-//! It takes a stream's picture as that encoder does, three planes at the
+//! there is none, so that what the link at 4:4:4 tells that encoder is
+//! tested there, and a daemon's choice of it with it. No agent's binary
+//! codes by it. A stream a decoder takes is libx265's in the daemon's tests
+//! (its `h264/x265.rs`), which hold the video's whole way to it.
+//! The mock takes a stream's picture as that encoder does, three planes at the
 //! picture's own size ([`Format::I444`]), and makes of every frame a record
 //! of what it was handed ([`Frame`]): what was asked of it, which of its
 //! stream's frames it is, how many of the picture's blocks changed, and a

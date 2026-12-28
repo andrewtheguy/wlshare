@@ -12,6 +12,7 @@
   (`hevc/`, its parameter sets checked against that shape in `shape.rs`),
   which only a Mac's hardware codes, a mock standing in for it in the tests
   on Linux (its frames records of what it was handed and no stream), and
+  libx265 in the daemon's own (below), and
   both ends of the agent's link, its bytes built
   and parsed there and nowhere else), Linux, and on a Mac with Apple silicon (arm64 alone, which the crate holds
   it to) for the agent alone: there its hardware encoder is VideoToolbox's (`videotoolbox/`,
@@ -96,7 +97,8 @@
   Its Opus coding is the `sound-opus` repository, shared and pinned the same
   way, with libopus linked from a prebuilt static archive: nothing is needed
   to build or to run, and `ffmpeg` on the path to run the daemon's Opus
-  tests, which decode with it.
+  tests, which decode with it, as its HEVC test does, which links
+  `libx265-dev`'s libx265 into the daemon's tests and nothing else.
 - Every protocol byte comes from the daemon's `rfb` module or, for a private
   extension, from `wlshare-proto`; the rest of the daemon writes none itself.
   The encoding agent's link is not RFB and no extension: its bytes are
@@ -112,14 +114,18 @@
   none, or failing there with `WLSHARE_REQUIRE_VAAPI` set, as a run on a
   machine that is to have one sets it; the agent's link with libx264 behind
   it on every machine, held byte for byte to it without it, and with the
-  mock behind it at 4:4:4 on Linux, held to the mock without it; testdesktop2
+  mock behind it at 4:4:4 on Linux, held to the mock without it, and with
+  libx265 behind it (`src/h264/x265.rs`, in the test build alone: no binary
+  shipped links it), the video's whole way at 4:4:4 in HEVC, from the
+  desktop's pixels to what the `ffmpeg` on the path decodes, for finding
+  what is wrong with it without a Mac; testdesktop2
   (`../andrewserver`, the Proxmox host's Intel iGPU passed into it) is where
   VA-API's is run for real. A Mac's VideoToolbox encoder is tested against
   libavcodec through the `ffmpeg` on the path, alone and behind the agent's
   link, H.264 and HEVC at 4:4:4 both, HEVC's parameter sets held to
   hevc-wasm's shape besides, passing with a word where the Mac has no
-  hardware encoder (a
-  virtual machine's, a CI runner's), or failing there with
+  hardware encoder, as a virtual machine or a CI runner may have none, or
+  failing there with
   `WLSHARE_REQUIRE_VIDEOTOOLBOX` set, as a run on a Mac with Apple silicon
   sets it.
 - Of all the daemon's pictures, the video at H.264 4:2:0 (`WLSV` without

@@ -752,7 +752,12 @@ or PPS. A stream of another shape decodes in libavcodec and is refused in
 the page, so the encoder's tests hold every IDR's parameter sets to it
 (`wlshare-core`'s `hevc/shape.rs`) beside decoding its frames with
 libavcodec, and the daemon's tests hold its choice to an agent that says
-it codes HEVC, by the mock, and to one that does not.
+it codes HEVC, by the mock, and to one that does not. They run the picture's
+whole way on Linux too, with libx265 behind the agent in the hardware's
+place (`src/h264/x265.rs`, in the test build alone): the desktop converted,
+sent over the link packed, copied and shared, coded in the shape, framed,
+and decoded by libavcodec to the desktop it was, each slice at its dial's
+quantizer. What VideoToolbox itself makes of a picture is a Mac's to test.
 
 ### Capturing what the encoder is handed
 
@@ -1245,7 +1250,9 @@ shared memory, and hold its frames, byte for byte, to libx264's on the
 daemon's own side of the link, its three planes' with each plane's setting,
 through damage, frames of none, refinements and keyframes, and decode them
 with libavcodec, and the mock standing in for HEVC behind it the same, at
-4:4:4, held to the mock's on the daemon's own side; they hold every stream of a daemon set to an agent to the agent,
+4:4:4, held to the mock's on the daemon's own side, and libx265 behind it,
+its frames held to libx265's there and decoded
+([As HEVC at 4:4:4](#as-hevc-at-444-from-a-macs-agent)); they hold every stream of a daemon set to an agent to the agent,
 told the daemon's `video_encoder`; the hardware behind an agent both ways,
 where the machine has one.
 `wlshare-core` holds the pictures at 4:4:4 too, of odd sizes and
@@ -1333,8 +1340,8 @@ daemon's settings. What differs:
 Its tests decode VideoToolbox's frames with libavcodec, through the
 `ffmpeg` on the path, H.264's and HEVC's, each IDR of HEVC's held to
 hevc-wasm's shape besides, and hold the agent's libx264 byte for byte to
-libx264 without it; on a Mac with no hardware encoder (a virtual machine) the
-hardware's pass with a word, or fail with `WLSHARE_REQUIRE_VIDEOTOOLBOX`
+libx264 without it; on a Mac with no hardware encoder, as a virtual machine may
+have none, the hardware's pass with a word, or fail with `WLSHARE_REQUIRE_VIDEOTOOLBOX`
 set. Two of the agent's tests of whom it lets in need loopback's 127.0.0.2,
 which a Mac has not, and run on Linux alone.
 

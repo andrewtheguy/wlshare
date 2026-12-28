@@ -277,7 +277,9 @@ test` covers them all; elsewhere `cargo test -p wlshare-proto` covers the
 second, and on a Mac `cargo test -p wlshare-proto -p wlshare-core -p
 wlshare-enc-agent` the agent and what it is built on, with Homebrew's
 `x264` and `ffmpeg`, which reads VideoToolbox's frames back. Its H.264 tests decode with libavcodec, libx264's frames on every
-machine and the hardware's where there is a VA-API encoder. Build the
+machine and the hardware's where there is a VA-API encoder. The daemon's
+tests need `libx265-dev` and `ffmpeg` too, for HEVC at 4:4:4, which only a
+Mac's hardware codes outside them. Build the
 daemon with `cargo build --release` on a Linux host with
 `libxkbcommon-dev`, `libpam0g-dev`, `libpipewire-0.3-dev`, `libspa-0.2-dev`,
 `libavcodec-dev`, `libx264-dev`, `libva-dev`, `libclang-dev` and
