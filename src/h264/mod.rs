@@ -79,10 +79,14 @@
 //! is not, since the machines that build this seldom have one, or failing
 //! there where the machine is said to have one ([`vaapi::required`]). An agent's
 //! stream with libx264 behind the agent, on loopback, on every machine: held
-//! byte for byte to libx264's own, so the link adds and loses nothing.
+//! byte for byte to libx264's own, so the link adds and loses nothing. HEVC
+//! at 4:4:4, which only a Mac's hardware codes, by libx265 in the tests alone
+//! (`x265`), behind an agent, and read back by libavcodec.
 
 pub(crate) mod picture;
 mod three_planes;
+#[cfg(test)]
+mod x265;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -842,7 +846,7 @@ pub(crate) mod tests {
     /// `B, G, R` as BT.601 at studio swing, `Y, Cb, Cr`, worked out here from
     /// the standard's coefficients and not by the conversion the encoder is
     /// handed.
-    fn bt601([b, g, r]: [u8; 3]) -> [f64; 3] {
+    pub(crate) fn bt601([b, g, r]: [u8; 3]) -> [f64; 3] {
         let (b, g, r) = (f64::from(b), f64::from(g), f64::from(r));
         let luma = 0.299 * r + 0.587 * g + 0.114 * b;
         [
