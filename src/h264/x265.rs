@@ -12,29 +12,32 @@
 //!
 //! The bindings are what of `x265.h` this calls, through the table of its
 //! functions `x265_api_query` hands out, whose name, unlike the encoder's
-//! own, is not each build's. The picture's fields are read back as libx265
-//! sets them before any is written, so a libx265 that lays it out otherwise
-//! fails the tests with a word.
+//! own, is not each build's. libx265 moves what is in that table and in its
+//! picture from build to build under one major version, and hands its table
+//! to whoever asks, so a build other than the bindings' is refused before
+//! either is read.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr;
 
 use wlshare_core::h264::{Backend, Format, Planes};
 
-/// The build of `x265.h` the bindings are written from, 4.1's.
+/// The build of `x265.h` the bindings are written from, 4.1's, and the one
+/// they are used with.
 const BUILD: c_int = 215;
 
 const TYPE_AUTO: c_int = 0;
 const TYPE_IDR: c_int = 1;
-const CSP_I444: c_int = 3;
 
 /// The start of `x265_api`, as far as this calls it; what it does not is
 /// named for its place alone.
 #[repr(C)]
 struct Api {
-    _numbers: [c_int; 7],
+    _major_version: c_int,
+    _build: c_int,
+    _sizes: [c_int; 5],
     _bit_depth: c_int,
-    version: *const c_char,
+    _version: *const c_char,
     _build_info: *const c_char,
     param_alloc: unsafe extern "C" fn() -> *mut c_void,
     param_free: unsafe extern "C" fn(*mut c_void),
@@ -73,10 +76,10 @@ struct Picture {
     _user_data: *mut c_void,
     planes: [*mut c_void; 4],
     stride: [c_int; 4],
-    bit_depth: c_int,
+    _bit_depth: c_int,
     slice_type: c_int,
     _poc: c_int,
-    colour_space: c_int,
+    _colour_space: c_int,
     force_qp: c_int,
 }
 
@@ -141,9 +144,19 @@ impl Stream {
         // failure is freed by `Drop`. The strings are read in the call.
         unsafe {
             let mut error = 0;
-            let api = x265_api_query(8, BUILD, &mut error)
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("libx265 has no 8-bit encoder ({error})"))?;
+            let api = x265_api_query(8, BUILD, &mut error);
+            anyhow::ensure!(
+                !api.is_null(),
+                "libx265 has no 8-bit encoder of build {BUILD} ({error})"
+            );
+            // The table's first two numbers, its major version and its build,
+            // which every build has there.
+            let [_, build] = *api.cast::<[c_int; 2]>();
+            anyhow::ensure!(
+                build == BUILD,
+                "libx265 is build {build}, and these bindings are of {BUILD} (4.1) alone"
+            );
+            let api = &*api;
             let mut stream = Self {
                 api,
                 param: (api.param_alloc)(),
@@ -176,17 +189,6 @@ impl Stream {
                 );
             }
             (api.picture_init)(stream.param, stream.picture);
-            let laid_out = &*stream.picture;
-            anyhow::ensure!(
-                (
-                    laid_out.bit_depth,
-                    laid_out.slice_type,
-                    laid_out.colour_space,
-                    laid_out.force_qp
-                ) == (8, TYPE_AUTO, CSP_I444, 0),
-                "libx265 {:?} lays its picture out otherwise than 4.1, which these bindings are of",
-                CStr::from_ptr(api.version)
-            );
             stream.encoder = (api.encoder_open)(stream.param);
             anyhow::ensure!(
                 !stream.encoder.is_null(),
@@ -295,6 +297,9 @@ mod tests {
     /// `ffmpeg` on the path, run with `args` over an Annex B stream of HEVC.
     fn ffmpeg(loglevel: &str, args: &[&str], stream: &[u8]) -> Output {
         let mut ffmpeg = Command::new("ffmpeg")
+            // Its log is read, and is not to be coloured.
+            .env_remove("AV_LOG_FORCE_COLOR")
+            .env("AV_LOG_FORCE_NOCOLOR", "1")
             .args(["-hide_banner", "-loglevel", loglevel])
             .args(["-f", "hevc", "-i", "pipe:0"])
             .args(args)
