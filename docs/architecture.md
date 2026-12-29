@@ -705,7 +705,7 @@ A client that lists `WLH4` beside `WLS4` and the encoding says it decodes
 HEVC at 4:4:4 in the one shape hevc-wasm decodes, the shape a High
 Performance Mac's Screen Sharing sends; zDesk lists it where its page runs
 the gateway's hevc-wasm, or where the browser's own decoder takes HEVC at
-4:4:4, on any browser but Safari (below). A daemon set to an encoding agent
+4:4:4 and keeps its colour (below). A daemon set to an encoding agent
 then asks the agent for a stream of it as the video's stream opens, and the
 agent says, before it is asked, whether it codes it
 ([The encoding agent](#the-encoding-agent)): one on a Mac whose
@@ -727,15 +727,14 @@ running session: each frame says its codec, and the first in another is a
 keyframe of it.
 
 It is best effort, a picture for the clients it is known to work on, and
-nothing is added to make it work on more. Safari is out of scope, and every
-browser on an iPhone or an iPad with it, all of them WebKit: its WebCodecs
-decoder takes HEVC at 4:4:4 and hands each picture back at 4:2:0, the colour
-the stream is for lost
-([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)),
-so zDesk lists no `WLH4` for it, and it is sent the three planes of H.264,
-which keep the colour. That stays so until a Safari in general use decodes
-HEVC at 4:4:4 whole
-([HEVC 4:4:4 on Safari](roadmap.md#hevc-444-on-safari)).
+nothing is added to make it work on more. A browser's own decoder may take
+HEVC at 4:4:4 and hand each picture back at 4:2:0, the colour the stream is
+for lost, as Safari 27.2's does on a Mac and on an iPhone, and 27.3.1's on a
+Mac
+([HEVC at 4:4:4 in software](video-performance.md#hevc-at-444-in-software)).
+zDesk looks at what the decoder hands back of one picture as its page loads,
+and lists no `WLH4` for a browser that halves it, which is sent the three
+planes of H.264, which keep the colour.
 
 Each frame is one access unit, Annex B: Main 4:4:4 at eight bits
 (`general_profile_idc` 4, `chroma_format_idc` 3) of the desktop's size

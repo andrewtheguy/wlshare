@@ -521,11 +521,14 @@ it, where a 4:2:0 copy of the frame is 34.1, its `<video>` element 55.5 and
 Chrome's WebCodecs 49.9. WebKit asked VideoToolbox for a 4:2:0 buffer
 whatever the stream's chroma until
 [327385@main](https://commits.webkit.org/327385@main) of 2026-11-20
-([bug 331764](https://bugs.webkit.org/show_bug.cgi?id=331764)), which no
-Safari measured here has: one that has it should keep the colour. Until
-then a page that decodes frame by frame has 4:4:4's colour on Safari only
-from hevc-wasm, which decodes the shape in the page whatever the browser,
-and was not timed here. No browser decodes the screen-content extension.
+([bug 331764](https://bugs.webkit.org/show_bug.cgi?id=331764)), which
+Safari Technology Preview 259 has: on 2026-12-29, on macOS 26.7.1, its
+WebCodecs decoder gives I444 frames and keeps the stripes on a 2D canvas, and
+every frame of ten from a Mac's VideoToolbox and of ten from NVIDIA's NVENC is
+FFmpeg's sample for sample. The WebKit of Safari 27.3.1 has it not: NV12, the
+stripes gone. There a page that decodes frame by frame has 4:4:4's colour
+only from hevc-wasm, which decodes the shape in the page whatever the
+browser, and was not timed here. No browser decodes the screen-content extension.
 
 **Beside it**, the same day, samples and measures: libvpx 1.15's VP9 and
 libaom 3.12's AV1 at 4:4:4, realtime with their screen tuning, two threads,
