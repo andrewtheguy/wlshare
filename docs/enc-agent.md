@@ -179,7 +179,8 @@ VideoToolbox codes it in the shape the page's hevc-wasm decodes, which the
 agent tries as it starts and logs: one stream of the whole picture in
 place of three planes of H.264, for a client that takes it (zDesk on
 Chrome, Edge or Firefox on a desktop, decoding it natively or through
-hevc-wasm; never Safari, whose decoder hands HEVC at 4:4:4 back at 4:2:0).
+hevc-wasm; not a browser whose decoder hands HEVC at 4:4:4 back at 4:2:0, as
+Safari 27.3.1's does).
 A daemon that prefers software asks for none, the Mac's HEVC being its
 hardware's alone, nor does one whose desktop has more luma samples than
 HEVC's level 6.2 allows: those, and every other client, are sent the
