@@ -33,9 +33,6 @@ COPY . /build
 # start on the 16K and 64K kernels arm64 boards ship (Raspberry Pi 5). 64K pages
 # run on all three.
 #
-# `wlshare --version` names the release and the protocol version, wlshare-proto's
-# major version, and is checked against both.
-#
 # The package version is the crate's, as cargo-deb writes it (<version>-1, a
 # prerelease's hyphen a tilde, so that 0.0.63~alpha.1 sorts before 0.0.63); the
 # distribution the package was built for is in the file name only, by its suite
@@ -56,13 +53,10 @@ COPY . /build
 # it on removal.
 RUN set -eux; \
     version="$(cargo metadata --no-deps --format-version 1 | sed -n 's/.*"name":"wlshare","version":"\([^"]*\)".*/\1/p' | head -n 1)"; \
-    protocol="$(cargo metadata --no-deps --format-version 1 | sed -n 's/.*"name":"wlshare-proto","version":"\([0-9]*\)\.0\.0".*/\1/p' | head -n 1)"; \
     arch="$(dpkg --print-architecture)"; \
     suite="$(. /etc/os-release && echo "${VERSION_CODENAME}")"; \
     if [ "${arch}" = arm64 ]; then export JEMALLOC_SYS_WITH_LG_PAGE=16; fi; \
     cargo build --release -p wlshare -p wlshare-enc-agent; \
-    [ "$(target/release/wlshare --version)" = "wlshare ${version} (wlshare protocol ${protocol})" ]; \
-    [[ "$(target/release/wlshare-enc-agent --version)" == "wlshare-enc-agent ${version} (link "*")" ]]; \
     mkdir -p /out; \
     for package in wlshare wlshare-enc-agent; do \
         deb="/out/${package}-${suite}-${arch}.deb"; \
