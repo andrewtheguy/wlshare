@@ -1,0 +1,51 @@
+name: macOS tests (Manual)
+
+# The encoding agent's tests and clippy on a Mac, with what it is built on, which
+# a release does not run. The hardware's pass with a word on a runner whose
+# virtual machine has no VideoToolbox encoder. Run by hand (Actions, or
+# `gh workflow run macos-tests.yml --ref <branch>`), never on a push.
+on:
+  workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: "Runner for the macOS tests: the self-hosted macvm runner, or GitHub's macos-latest when it is down or for a run from a branch other than main"
+        type: choice
+        options:
+          - macvm
+          - macos-latest
+        default: macvm
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ inputs.mac_runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install libx264 and ffmpeg (the tests' decoder)
+        # Only what is missing: a self-hosted runner's Homebrew is shared by its
+        # jobs, which must not upgrade a tool under each other.
+        run: |
+          for tool in x264 ffmpeg; do
+            brew --prefix --installed $tool >/dev/null 2>&1 || brew install $tool
+          done
+      - name: Install Rust
+        if: runner.environment == 'github-hosted'
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
+      - name: Restore the cargo target dir (self-hosted runner, restic)
+        # GitHub's cache is unreliable on a self-hosted runner, and GitHub's
+        # runners cannot reach the LAN restic repository: devtools'
+        # claude/github-runners.md, "Build cache".
+        if: runner.environment == 'self-hosted'
+        run: gha-cargo-cache restore tests-macos-arm64
+      - name: Test the agent and what it is built on
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix x264)/lib/pkgconfig"
+          cargo test --locked -p wlshare-proto -p wlshare-core -p wlshare-enc-agent
+          cargo clippy --locked -p wlshare-proto -p wlshare-core -p wlshare-enc-agent --all-targets -- -D warnings
+      - name: Save the cargo target dir (self-hosted runner, restic)
+        if: success() && runner.environment == 'self-hosted'
+        run: gha-cargo-cache save tests-macos-arm64
