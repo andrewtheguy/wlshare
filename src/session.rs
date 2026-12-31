@@ -182,7 +182,7 @@ use crate::auth::Login;
 use crate::camera::{Camera, Signal as CameraSignal};
 use crate::framebuffer::{Rect, ResizeOrigin};
 use crate::microphone::{Microphone, Signal as MicrophoneSignal};
-use crate::rfb::clipboard::{self, Caps, Message as ClipboardMessage};
+use crate::rfb::clipboard::{self, Caps, ClipboardError, Message as ClipboardMessage};
 use crate::rfb::cursor::{alpha_cursor_rect, cursor_rect};
 use crate::rfb::msg::{self, ClientMsg, Screen};
 use crate::rfb::pixel::PixelFormat;
@@ -1697,17 +1697,33 @@ impl Session {
     /// One of the client's Extended Clipboard messages. One that cannot be read
     /// is dropped rather than the connection: it was framed, and is consumed.
     async fn handle_clipboard(&mut self, body: &[u8], writer: &mut Writer) -> anyhow::Result<()> {
+        let parsed = clipboard::parse(body);
+        // A provide is answered even where it is not taken for being unreadable,
+        // or sent without listing the extension: an answer is owed for every one.
+        let provide = matches!(
+            parsed,
+            Ok(ClipboardMessage::Provide { .. })
+                | Err(ClipboardError::Inflate(_)
+                    | ClipboardError::ShortProvide
+                    | ClipboardError::TooLong(_))
+        );
         let Some(caps) = self.clipboard else {
             debug!(
                 "client {}: an extended cut text without listing the extension; ignored",
                 self.id.0
             );
+            if provide {
+                self.refuse_provide();
+            }
             return Ok(());
         };
-        let message = match clipboard::parse(body) {
+        let message = match parsed {
             Ok(message) => message,
             Err(e) => {
                 warn!("client {}: {e}; ignored", self.id.0);
+                if provide {
+                    self.refuse_provide();
+                }
                 return Ok(());
             }
         };
@@ -1741,10 +1757,7 @@ impl Session {
             }
             ClipboardMessage::Provide { text: None } => {
                 debug!("client {}: a clipboard with no text; ignored", self.id.0);
-                // Not taken, but behind any provide still waiting on the compositor.
-                let (answer, answered) = oneshot::channel();
-                let _ = answer.send(false);
-                self.clipboard_answers.push_back(answered);
+                self.refuse_provide();
             }
             ClipboardMessage::Request { formats } => {
                 if formats & clipboard::FORMAT_TEXT != 0 && caps.takes(clipboard::ACTION_PROVIDE) {
@@ -1765,6 +1778,14 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// Owe the client a provide's answer, not taken, behind any provide still
+    /// waiting on the compositor.
+    fn refuse_provide(&mut self) {
+        let (answer, answered) = oneshot::channel();
+        let _ = answer.send(false);
+        self.clipboard_answers.push_back(answered);
     }
 
     /// Answer the client's oldest unanswered provide, where it speaks the
@@ -3125,8 +3146,9 @@ mod pacing_tests {
 
     /// A provide is answered, to a client that listed the protocol version, in
     /// the order the provides came: one waiting on the compositor first, and one
-    /// with no text after it, though that one's answer, not taken, was known at
-    /// once. A client of standard RFB is answered nothing.
+    /// with no text and one that cannot be read after it, though their answers,
+    /// not taken, were known at once. A client of standard RFB is answered
+    /// nothing.
     #[tokio::test]
     async fn a_versioned_clients_provides_are_answered_in_order() {
         use tokio::io::AsyncReadExt as _;
@@ -3156,6 +3178,15 @@ mod pacing_tests {
             let no_text = (clipboard::ACTION_PROVIDE).to_be_bytes().to_vec();
             session
                 .handle(ClientMsg::ExtendedCutText(no_text), &mut writer)
+                .await
+                .unwrap();
+            // And one whose text does not inflate: unreadable, and still answered.
+            let mut unreadable = (clipboard::ACTION_PROVIDE | clipboard::FORMAT_TEXT)
+                .to_be_bytes()
+                .to_vec();
+            unreadable.extend_from_slice(&[0xFF; 8]);
+            session
+                .handle(ClientMsg::ExtendedCutText(unreadable), &mut writer)
                 .await
                 .unwrap();
             compositor.send(true).unwrap();
@@ -3193,7 +3224,7 @@ mod pacing_tests {
                 })
                 .collect()
         };
-        assert_eq!(answers(heard(true).await), [true, false]);
+        assert_eq!(answers(heard(true).await), [true, false, false]);
         assert_eq!(answers(heard(false).await), Vec::<bool>::new());
     }
 

@@ -2609,7 +2609,8 @@ answered every provide, in order, with the private message `0xE9`
 
 A provide is taken when the compositor announces the selection it set back,
 each announcement of our own selection the oldest set waiting, requests being
-taken in order. It is not taken where it carries no text, where its client is
+taken in order. It is not taken where it carries no text or cannot be read, or
+was sent without listing the extension, where its client is
 not the desktop's, where the compositor offers no data-control, or where the
 source is cancelled, or the device withdrawn, before the announcement came.
 Like the beat it has no pseudo-encoding, and a client of standard RFB is sent
