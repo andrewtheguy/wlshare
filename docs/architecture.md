@@ -2613,7 +2613,10 @@ taken in order. It is not taken where it carries no text, where its client is
 not the desktop's, where the compositor offers no data-control, or where the
 source is cancelled, or the device withdrawn, before the announcement came.
 Like the beat it has no pseudo-encoding, and a client of standard RFB is sent
-none.
+none. Answers are sent strictly in provide order, so a set the compositor never
+announces back or cancels holds every answer after it, and the queue of them is
+not bounded: the one client sends a provide only when asked for one, once for each
+clipboard change in its browser.
 
 ## Security
 
