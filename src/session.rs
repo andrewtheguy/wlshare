@@ -150,6 +150,7 @@
 //! a [`Reader`] and a [`Writer`] either way; the writer takes whole messages,
 //! which is what a frame is cut from.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
@@ -163,7 +164,7 @@ use log::{debug, info, warn};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, oneshot, watch};
 use wlshare_proto::audio::{AudioFormat, Codec, audio_begin, audio_end, audio_rect};
 use wlshare_proto::camera::{
     CameraFormat, camera_available, camera_keyframe, camera_start, camera_stop,
@@ -704,6 +705,10 @@ struct Session {
     /// What the client takes of the clipboard, once it listed Extended
     /// Clipboard: its caps, or the extension's default until it sends them.
     clipboard: Option<Caps>,
+    /// The answers owed to the client's provides, oldest first, each resolved
+    /// when the compositor decides or at once where there is nothing to decide.
+    /// Sent strictly in this order, which is the protocol's.
+    clipboard_answers: VecDeque<oneshot::Receiver<bool>>,
     /// The client enabled continuous updates.
     continuous: bool,
     /// An update request not yet answered: `true` for incremental.
@@ -857,6 +862,7 @@ impl Session {
             microphone_supported: false,
             microphone: None,
             clipboard: None,
+            clipboard_answers: VecDeque::new(),
             continuous: false,
             pending: None,
             seen: 0,
@@ -911,6 +917,11 @@ impl Session {
                     }
                     Err(broadcast::error::RecvError::Closed) => anyhow::bail!("the compositor thread is gone"),
                 },
+                // The oldest provide's answer, once the compositor has decided it.
+                taken = next_clipboard_answer(&mut self.clipboard_answers) => {
+                    self.clipboard_answers.pop_front();
+                    self.answer_clipboard(&mut writer, taken).await?;
+                }
                 // The slowed frame's turn: the top of the loop sends it.
                 () = until(frame_at) => {}
                 // The tiles picture's tick: the top of the loop sends what it owes.
@@ -1673,11 +1684,6 @@ impl Session {
                 }
             }
             Event::Clipboard => self.announce_clipboard(writer).await?,
-            Event::ClipboardAnswer { client, taken } => {
-                if client == self.id {
-                    self.answer_clipboard(writer, taken).await?;
-                }
-            }
             Event::Cursor { desk } => {
                 // Not before SetEncodings: that is when it is owed anyway.
                 if desk == self.desk && self.cursor_supported {
@@ -1725,14 +1731,20 @@ impl Session {
                     self.id.0,
                     text.len()
                 );
+                let (answer, answered) = oneshot::channel();
+                self.clipboard_answers.push_back(answered);
                 self.shared.command(Command::SetClipboard {
                     client: self.id,
                     text,
+                    answer,
                 });
             }
             ClipboardMessage::Provide { text: None } => {
                 debug!("client {}: a clipboard with no text; ignored", self.id.0);
-                self.answer_clipboard(writer, false).await?;
+                // Not taken, but behind any provide still waiting on the compositor.
+                let (answer, answered) = oneshot::channel();
+                let _ = answer.send(false);
+                self.clipboard_answers.push_back(answered);
             }
             ClipboardMessage::Request { formats } => {
                 if formats & clipboard::FORMAT_TEXT != 0 && caps.takes(clipboard::ACTION_PROVIDE) {
@@ -2503,6 +2515,16 @@ async fn until(at: Option<Instant>) {
     }
 }
 
+/// Resolves with the oldest provide's answer once it is decided, not taken where
+/// the compositor went before deciding it; never, while none is owed. The caller
+/// takes it off the queue.
+async fn next_clipboard_answer(answers: &mut VecDeque<oneshot::Receiver<bool>>) -> bool {
+    match answers.front_mut() {
+        Some(answer) => answer.await.unwrap_or(false),
+        None => std::future::pending().await,
+    }
+}
+
 /// Resolves with the desktop's next decision about the camera; never, while
 /// none is plugged.
 async fn camera_signal(camera: &mut Option<Camera>) -> CameraSignal {
@@ -3101,12 +3123,12 @@ mod pacing_tests {
         assert_eq!(session.beat_at(&writer), Some(writer.sent + beat::INTERVAL));
     }
 
-    /// A provide is answered, to a client that listed the protocol version: one
-    /// with no text at once, as not taken, and one the compositor answers when
-    /// its answer for this client arrives; another client's answer is not this
-    /// one's. A client of standard RFB is answered nothing.
+    /// A provide is answered, to a client that listed the protocol version, in
+    /// the order the provides came: one waiting on the compositor first, and one
+    /// with no text after it, though that one's answer, not taken, was known at
+    /// once. A client of standard RFB is answered nothing.
     #[tokio::test]
-    async fn a_versioned_clients_provides_are_answered() {
+    async fn a_versioned_clients_provides_are_answered_in_order() {
         use tokio::io::AsyncReadExt as _;
         async fn heard(versioned: bool) -> Vec<crate::rfb::client::ServerMsg> {
             let mut session =
@@ -3127,17 +3149,20 @@ mod pacing_tests {
                 .handle(ClientMsg::SetEncodings(list), &mut writer)
                 .await
                 .unwrap();
-            // A provide that carries no format: no text.
+            // A provide the compositor has yet to decide, as a text provide is,
+            // and after it a provide that carries no format: no text.
+            let (compositor, waiting) = oneshot::channel();
+            session.clipboard_answers.push_back(waiting);
             let no_text = (clipboard::ACTION_PROVIDE).to_be_bytes().to_vec();
             session
                 .handle(ClientMsg::ExtendedCutText(no_text), &mut writer)
                 .await
                 .unwrap();
-            for (client, taken) in [(ClientId(2), false), (ClientId(1), true)] {
-                session
-                    .handle_event(Event::ClipboardAnswer { client, taken }, &mut writer)
-                    .await
-                    .unwrap();
+            compositor.send(true).unwrap();
+            while !session.clipboard_answers.is_empty() {
+                let taken = next_clipboard_answer(&mut session.clipboard_answers).await;
+                session.clipboard_answers.pop_front();
+                session.answer_clipboard(&mut writer, taken).await.unwrap();
             }
             drop(writer);
             let mut wire = Vec::new();
@@ -3168,7 +3193,7 @@ mod pacing_tests {
                 })
                 .collect()
         };
-        assert_eq!(answers(heard(true).await), [false, true]);
+        assert_eq!(answers(heard(true).await), [true, false]);
         assert_eq!(answers(heard(false).await), Vec::<bool>::new());
     }
 

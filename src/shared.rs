@@ -84,8 +84,13 @@ pub enum Command {
     /// VirtualDisplays: the client wants this many headless outputs, which the
     /// compositor is asked to make or unplug where it can ([`crate::sway`]).
     VirtualDisplays { client: ClientId, count: u32 },
-    /// Text for the compositor's clipboard.
-    SetClipboard { client: ClientId, text: String },
+    /// Text for the compositor's clipboard, and where to say whether the
+    /// compositor made it the selection (`wlshare_proto::clipboard`).
+    SetClipboard {
+        client: ClientId,
+        text: String,
+        answer: tokio::sync::oneshot::Sender<bool>,
+    },
 }
 
 /// What the compositor thread tells the sessions, beyond the framebuffer.
@@ -107,10 +112,6 @@ pub enum Event {
     /// [`Shared::clipboard`]. The text is read when a client asks for it rather
     /// than carried here, so it is the latest when it goes.
     Clipboard,
-    /// The answer to one of a client's clipboard provides: whether the
-    /// compositor made its text the selection (`wlshare_proto::clipboard`).
-    /// Answers go in the order the provides came.
-    ClipboardAnswer { client: ClientId, taken: bool },
     /// A desk's cursor image changed: send [`Desk::cursor`] to the client on it.
     /// The image is read when it is sent rather than carried here, so a client
     /// behind on a cursor that changes quickly is sent the latest shape once.
