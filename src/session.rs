@@ -1673,6 +1673,11 @@ impl Session {
                 }
             }
             Event::Clipboard => self.announce_clipboard(writer).await?,
+            Event::ClipboardAnswer { client, taken } => {
+                if client == self.id {
+                    self.answer_clipboard(writer, taken).await?;
+                }
+            }
             Event::Cursor { desk } => {
                 // Not before SetEncodings: that is when it is owed anyway.
                 if desk == self.desk && self.cursor_supported {
@@ -1726,7 +1731,8 @@ impl Session {
                 });
             }
             ClipboardMessage::Provide { text: None } => {
-                debug!("client {}: a clipboard with no text; ignored", self.id.0)
+                debug!("client {}: a clipboard with no text; ignored", self.id.0);
+                self.answer_clipboard(writer, false).await?;
             }
             ClipboardMessage::Request { formats } => {
                 if formats & clipboard::FORMAT_TEXT != 0 && caps.takes(clipboard::ACTION_PROVIDE) {
@@ -1745,6 +1751,18 @@ impl Session {
                         .await?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Answer the client's oldest unanswered provide, where it speaks the
+    /// protocol version: a client of standard RFB reads the type as an error.
+    async fn answer_clipboard(&mut self, writer: &mut Writer, taken: bool) -> anyhow::Result<()> {
+        if self.version_answered {
+            debug!("client {}: clipboard taken: {taken}", self.id.0);
+            writer
+                .send(&wlshare_proto::clipboard::answer(taken))
+                .await?;
         }
         Ok(())
     }
@@ -3081,6 +3099,77 @@ mod pacing_tests {
             .unwrap();
         assert!(writer.sent > made, "the version's answer went out");
         assert_eq!(session.beat_at(&writer), Some(writer.sent + beat::INTERVAL));
+    }
+
+    /// A provide is answered, to a client that listed the protocol version: one
+    /// with no text at once, as not taken, and one the compositor answers when
+    /// its answer for this client arrives; another client's answer is not this
+    /// one's. A client of standard RFB is answered nothing.
+    #[tokio::test]
+    async fn a_versioned_clients_provides_are_answered() {
+        use tokio::io::AsyncReadExt as _;
+        async fn heard(versioned: bool) -> Vec<crate::rfb::client::ServerMsg> {
+            let mut session =
+                session_with(Arc::new(crate::h264::Encoder::find(false, None).unwrap()));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let (client, served) = tokio::join!(
+                TcpStream::connect(listener.local_addr().unwrap()),
+                listener.accept()
+            );
+            let (mut client, (served, _)) = (client.unwrap(), served.unwrap());
+            let (_, inner) = served.into_split();
+            let mut writer = Writer::new(inner, None);
+            let mut list = vec![ENCODING_CURSOR, clipboard::ENCODING];
+            if versioned {
+                list.push(version::encoding(PROTOCOL_VERSION));
+            }
+            session
+                .handle(ClientMsg::SetEncodings(list), &mut writer)
+                .await
+                .unwrap();
+            // A provide that carries no format: no text.
+            let no_text = (clipboard::ACTION_PROVIDE).to_be_bytes().to_vec();
+            session
+                .handle(ClientMsg::ExtendedCutText(no_text), &mut writer)
+                .await
+                .unwrap();
+            for (client, taken) in [(ClientId(2), false), (ClientId(1), true)] {
+                session
+                    .handle_event(Event::ClipboardAnswer { client, taken }, &mut writer)
+                    .await
+                    .unwrap();
+            }
+            drop(writer);
+            let mut wire = Vec::new();
+            client.read_to_end(&mut wire).await.unwrap();
+            let mut messages = Vec::new();
+            // The version's answer first, which the test client does not read.
+            let mut at = if versioned {
+                let answer: [u8; version::ANSWER_LEN] =
+                    wire[..version::ANSWER_LEN].try_into().unwrap();
+                assert_eq!(version::parse_answer(&answer), Ok(PROTOCOL_VERSION));
+                version::ANSWER_LEN
+            } else {
+                0
+            };
+            while let Some((message, used)) = crate::rfb::client::parse(&wire[at..]).unwrap() {
+                at += used;
+                messages.push(message);
+            }
+            assert_eq!(at, wire.len(), "every byte a message");
+            messages
+        }
+        let answers = |messages: Vec<crate::rfb::client::ServerMsg>| -> Vec<bool> {
+            messages
+                .into_iter()
+                .filter_map(|message| match message {
+                    crate::rfb::client::ServerMsg::ClipboardAnswer { taken } => Some(taken),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(answers(heard(true).await), [false, true]);
+        assert_eq!(answers(heard(false).await), Vec::<bool>::new());
     }
 
     /// The session's loop sends the beat when it is due, and the next an

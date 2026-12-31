@@ -6,9 +6,12 @@
 //! never handed what the compositor no longer has. Text from a client is kept
 //! there too, and offered as a data source that becomes the selection; the
 //! compositor then announces that selection back, which is ignored while the
-//! source is ours, so a paste never echoes.
+//! source is ours, so a paste never echoes. That announcement is also how the
+//! client learns its text was taken: each set waits for one, and is answered
+//! taken when it comes and not taken where the source is cancelled first
+//! (`wlshare_proto::clipboard`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::Arc;
@@ -25,7 +28,7 @@ use wayland_protocols_wlr::data_control::v1::client::{
 };
 
 use crate::compositor::Compositor;
-use crate::shared::Shared;
+use crate::shared::{ClientId, Event, Shared};
 
 /// Text MIME types, most specific first.
 const TEXT_MIMES: [&str; 5] = [
@@ -44,6 +47,10 @@ pub struct Clipboard {
     /// The source this server currently owns the selection through.
     source: Option<ZwlrDataControlSourceV1>,
     text: Arc<str>,
+    /// The clients whose sets the compositor has not announced back yet, oldest
+    /// first: requests are taken in order, so each announcement of our own
+    /// selection is the oldest one's.
+    unanswered: VecDeque<ClientId>,
 }
 
 impl Clipboard {
@@ -53,10 +60,12 @@ impl Clipboard {
         }
     }
 
-    /// Put `text` on the compositor's clipboard.
-    pub fn set(&mut self, qh: &QueueHandle<Compositor>, text: Arc<str>) {
+    /// Put `text` on the compositor's clipboard for `client`, who is answered
+    /// once the compositor announces it back. False where there is no clipboard
+    /// to put it on, which the caller answers.
+    pub fn set(&mut self, qh: &QueueHandle<Compositor>, client: ClientId, text: Arc<str>) -> bool {
         let (Some(manager), Some(device)) = (&self.manager, &self.device) else {
-            return;
+            return false;
         };
         if let Some(old) = self.source.take() {
             old.destroy();
@@ -68,6 +77,19 @@ impl Clipboard {
         device.set_selection(Some(&source));
         self.text = text;
         self.source = Some(source);
+        self.unanswered.push_back(client);
+        true
+    }
+
+    /// Answer every set still waiting, as not taken: the selection went
+    /// elsewhere, or the device did, before the compositor announced them.
+    fn refuse_unanswered(&mut self, shared: &Shared) {
+        for client in self.unanswered.drain(..) {
+            shared.emit(Event::ClipboardAnswer {
+                client,
+                taken: false,
+            });
+        }
     }
 }
 
@@ -86,10 +108,18 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Compositor {
             }
             zwlr_data_control_device_v1::Event::Selection { id } => {
                 if state.clipboard.source.is_some() {
-                    // Our own selection coming back.
+                    // Our own selection coming back: the oldest set waiting is
+                    // taken. A cleared selection is the source replaced, which
+                    // takes nothing.
                     if let Some(offer) = id {
                         state.clipboard.offers.remove(&offer.id());
                         offer.destroy();
+                        if let Some(client) = state.clipboard.unanswered.pop_front() {
+                            state.shared().emit(Event::ClipboardAnswer {
+                                client,
+                                taken: true,
+                            });
+                        }
                     }
                     return;
                 }
@@ -129,6 +159,8 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Compositor {
             zwlr_data_control_device_v1::Event::Finished => {
                 warn!("the compositor withdrew the clipboard device");
                 state.clipboard.device = None;
+                let shared = state.shared().clone();
+                state.clipboard.refuse_unanswered(&shared);
             }
             _ => {}
         }
@@ -199,6 +231,8 @@ impl Dispatch<ZwlrDataControlSourceV1, ()> for Compositor {
             zwlr_data_control_source_v1::Event::Cancelled => {
                 if state.clipboard.source.as_ref() == Some(source) {
                     state.clipboard.source = None;
+                    let shared = state.shared().clone();
+                    state.clipboard.refuse_unanswered(&shared);
                 }
                 source.destroy();
             }

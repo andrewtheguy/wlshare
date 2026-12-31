@@ -19,6 +19,7 @@ fn the_beats_type_is_no_other_messages() {
         crate::audio::MSG_QEMU,
         crate::scroll::MSG_SCROLL,
         crate::tiles::MSG_CACHE_EMPTY,
+        crate::clipboard::MSG_CLIPBOARD_ANSWER,
     ] {
         assert_ne!(MSG_BEAT, other);
     }

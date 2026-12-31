@@ -367,6 +367,11 @@ pub enum ServerMsg {
     /// The daemon's beat ([`wlshare_proto::beat`]): it is there, with nothing
     /// else to send.
     Beat,
+    /// The daemon's answer to a provide ([`wlshare_proto::clipboard`]):
+    /// whether its text is the desktop's clipboard.
+    ClipboardAnswer {
+        taken: bool,
+    },
 }
 
 /// Why a server's bytes could not be a message.
@@ -465,6 +470,12 @@ pub fn parse(buf: &[u8]) -> Result<Option<(ServerMsg, usize)>, ParseError> {
             )
         }
         wlshare_proto::beat::MSG_BEAT => (ServerMsg::Beat, wlshare_proto::beat::parse(buf)),
+        wlshare_proto::clipboard::MSG_CLIPBOARD_ANSWER => {
+            let Some((taken, used)) = wlshare_proto::clipboard::parse(buf) else {
+                return Ok(None);
+            };
+            (ServerMsg::ClipboardAnswer { taken }, used)
+        }
         MSG_DENSITY => {
             let Some((
                 Density {
