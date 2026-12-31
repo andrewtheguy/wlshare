@@ -32,6 +32,8 @@
 //!   output beyond it ([`pointer`]).
 //! - **The beat**, the server's word on a connection it has nothing else to
 //!   send on ([`beat`]).
+//! - **The clipboard answer**, whether the text a client provided is the
+//!   desktop's clipboard ([`clipboard`]).
 //! - **The beside ClientInit byte** ([`CLIENT_INIT_BESIDE`]), a second
 //!   connection shown another output.
 //! - **The protocol version** ([`PROTOCOL_VERSION`]), which revision of all of
@@ -46,6 +48,7 @@
 pub mod audio;
 pub mod beat;
 pub mod camera;
+pub mod clipboard;
 pub mod density;
 pub mod microphone;
 pub mod outputs;

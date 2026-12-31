@@ -6,14 +6,18 @@
 //! never handed what the compositor no longer has. Text from a client is kept
 //! there too, and offered as a data source that becomes the selection; the
 //! compositor then announces that selection back, which is ignored while the
-//! source is ours, so a paste never echoes.
+//! source is ours, so a paste never echoes. That announcement is also how the
+//! client learns its text was taken: each set waits for one, and is answered
+//! taken when it comes and not taken where the source is cancelled first
+//! (`wlshare_proto::clipboard`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::Arc;
 
 use log::{debug, warn};
+use tokio::sync::oneshot;
 use wayland_client::backend::ObjectId;
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
@@ -44,6 +48,10 @@ pub struct Clipboard {
     /// The source this server currently owns the selection through.
     source: Option<ZwlrDataControlSourceV1>,
     text: Arc<str>,
+    /// The answers owed to sets the compositor has not announced back yet,
+    /// oldest first: requests are taken in order, so each announcement of our
+    /// own selection is the oldest one's.
+    unanswered: VecDeque<oneshot::Sender<bool>>,
 }
 
 impl Clipboard {
@@ -53,9 +61,17 @@ impl Clipboard {
         }
     }
 
-    /// Put `text` on the compositor's clipboard.
-    pub fn set(&mut self, qh: &QueueHandle<Compositor>, text: Arc<str>) {
+    /// Put `text` on the compositor's clipboard, and `answer` once the
+    /// compositor announces it back, or at once, as not taken, where there is
+    /// no clipboard to put it on.
+    pub fn set(
+        &mut self,
+        qh: &QueueHandle<Compositor>,
+        answer: oneshot::Sender<bool>,
+        text: Arc<str>,
+    ) {
         let (Some(manager), Some(device)) = (&self.manager, &self.device) else {
+            let _ = answer.send(false);
             return;
         };
         if let Some(old) = self.source.take() {
@@ -68,6 +84,15 @@ impl Clipboard {
         device.set_selection(Some(&source));
         self.text = text;
         self.source = Some(source);
+        self.unanswered.push_back(answer);
+    }
+
+    /// Answer every set still waiting, as not taken: the selection went
+    /// elsewhere, or the device did, before the compositor announced them.
+    fn refuse_unanswered(&mut self) {
+        for answer in self.unanswered.drain(..) {
+            let _ = answer.send(false);
+        }
     }
 }
 
@@ -86,10 +111,15 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Compositor {
             }
             zwlr_data_control_device_v1::Event::Selection { id } => {
                 if state.clipboard.source.is_some() {
-                    // Our own selection coming back.
+                    // Our own selection coming back: the oldest set waiting is
+                    // taken. A cleared selection is the source replaced, which
+                    // takes nothing.
                     if let Some(offer) = id {
                         state.clipboard.offers.remove(&offer.id());
                         offer.destroy();
+                        if let Some(answer) = state.clipboard.unanswered.pop_front() {
+                            let _ = answer.send(true);
+                        }
                     }
                     return;
                 }
@@ -129,6 +159,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Compositor {
             zwlr_data_control_device_v1::Event::Finished => {
                 warn!("the compositor withdrew the clipboard device");
                 state.clipboard.device = None;
+                state.clipboard.refuse_unanswered();
             }
             _ => {}
         }
@@ -199,6 +230,7 @@ impl Dispatch<ZwlrDataControlSourceV1, ()> for Compositor {
             zwlr_data_control_source_v1::Event::Cancelled => {
                 if state.clipboard.source.as_ref() == Some(source) {
                     state.clipboard.source = None;
+                    state.clipboard.refuse_unanswered();
                 }
                 source.destroy();
             }

@@ -542,12 +542,20 @@ impl Compositor {
                 Some(_) => self.answer_outputs(),
                 None => {}
             },
-            // The clipboard is the desktop's, and so its one client's.
-            Command::SetClipboard { client, text } => {
+            // The clipboard is the desktop's, and so its one client's. Any other's
+            // is answered at once as not taken; the desktop's once the compositor
+            // takes it or gives the selection to another first.
+            Command::SetClipboard {
+                client,
+                text,
+                answer,
+            } => {
                 if self.desks[FIRST].client == Some(client) {
                     let text: Arc<str> = Arc::from(text);
                     self.shared().set_clipboard(text.clone(), false);
-                    self.clipboard.set(&self.qh.clone(), text);
+                    self.clipboard.set(&self.qh.clone(), answer, text);
+                } else {
+                    let _ = answer.send(false);
                 }
             }
         }

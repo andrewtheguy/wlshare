@@ -15,7 +15,7 @@ wlroots compositor ── Wayland socket ──▶ compositor thread ──▶ F
 - `crates/wlshare-proto` is the bytes of wlshare's private extensions, both
   directions: the video and tiles encodings' framing and what a client lists
   for them, the density, outputs, audio, camera and microphone extensions, the
-  scroll and pointer messages, the beat and the beside ClientInit byte, and the protocol
+  scroll and pointer messages, the beat, the clipboard answer and the beside ClientInit byte, and the protocol
   version that names them all. It is the one crate the zDesk gateway depends on,
   pinned by its `proto-v<N>` tag behind its `wlshare` feature, so the daemon
   and the gateway build and parse every private byte with the same code
@@ -2597,6 +2597,27 @@ provides becomes the shared clipboard and a data source that takes the
 selection; the compositor announcing that selection back is ignored while the
 source is ours. A clipboard message that cannot be read is dropped, not the
 connection.
+
+Extended Clipboard acknowledges nothing, so a client of the protocol version is
+answered every provide, in order, with the private message `0xE9`
+(`ClipboardAnswer` in `wlshare-proto`'s `clipboard`):
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | U8 | `0xE9` |
+| 1 | U8 | `1` taken, `0` not taken |
+
+A provide is taken when the compositor announces the selection it set back,
+each announcement of our own selection the oldest set waiting, requests being
+taken in order. It is not taken where it carries no text or cannot be read, or
+was sent without listing the extension, where its client is
+not the desktop's, where the compositor offers no data-control, or where the
+source is cancelled, or the device withdrawn, before the announcement came.
+Like the beat it has no pseudo-encoding, and a client of standard RFB is sent
+none. Answers are sent strictly in provide order, so a set the compositor never
+announces back or cancels holds every answer after it, and the queue of them is
+not bounded: the one client sends a provide only when asked for one, once for each
+clipboard change in its browser.
 
 ## Security
 

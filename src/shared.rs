@@ -84,8 +84,13 @@ pub enum Command {
     /// VirtualDisplays: the client wants this many headless outputs, which the
     /// compositor is asked to make or unplug where it can ([`crate::sway`]).
     VirtualDisplays { client: ClientId, count: u32 },
-    /// Text for the compositor's clipboard.
-    SetClipboard { client: ClientId, text: String },
+    /// Text for the compositor's clipboard, and where to say whether the
+    /// compositor made it the selection (`wlshare_proto::clipboard`).
+    SetClipboard {
+        client: ClientId,
+        text: String,
+        answer: tokio::sync::oneshot::Sender<bool>,
+    },
 }
 
 /// What the compositor thread tells the sessions, beyond the framebuffer.

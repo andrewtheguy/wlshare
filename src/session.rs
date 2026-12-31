@@ -150,6 +150,7 @@
 //! a [`Reader`] and a [`Writer`] either way; the writer takes whole messages,
 //! which is what a frame is cut from.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
@@ -163,7 +164,7 @@ use log::{debug, info, warn};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, oneshot, watch};
 use wlshare_proto::audio::{AudioFormat, Codec, audio_begin, audio_end, audio_rect};
 use wlshare_proto::camera::{
     CameraFormat, camera_available, camera_keyframe, camera_start, camera_stop,
@@ -181,7 +182,7 @@ use crate::auth::Login;
 use crate::camera::{Camera, Signal as CameraSignal};
 use crate::framebuffer::{Rect, ResizeOrigin};
 use crate::microphone::{Microphone, Signal as MicrophoneSignal};
-use crate::rfb::clipboard::{self, Caps, Message as ClipboardMessage};
+use crate::rfb::clipboard::{self, Caps, ClipboardError, Message as ClipboardMessage};
 use crate::rfb::cursor::{alpha_cursor_rect, cursor_rect};
 use crate::rfb::msg::{self, ClientMsg, Screen};
 use crate::rfb::pixel::PixelFormat;
@@ -704,6 +705,10 @@ struct Session {
     /// What the client takes of the clipboard, once it listed Extended
     /// Clipboard: its caps, or the extension's default until it sends them.
     clipboard: Option<Caps>,
+    /// The answers owed to the client's provides, oldest first, each resolved
+    /// when the compositor decides or at once where there is nothing to decide.
+    /// Sent strictly in this order, which is the protocol's.
+    clipboard_answers: VecDeque<oneshot::Receiver<bool>>,
     /// The client enabled continuous updates.
     continuous: bool,
     /// An update request not yet answered: `true` for incremental.
@@ -857,6 +862,7 @@ impl Session {
             microphone_supported: false,
             microphone: None,
             clipboard: None,
+            clipboard_answers: VecDeque::new(),
             continuous: false,
             pending: None,
             seen: 0,
@@ -911,6 +917,11 @@ impl Session {
                     }
                     Err(broadcast::error::RecvError::Closed) => anyhow::bail!("the compositor thread is gone"),
                 },
+                // The oldest provide's answer, once the compositor has decided it.
+                taken = next_clipboard_answer(&mut self.clipboard_answers) => {
+                    self.clipboard_answers.pop_front();
+                    self.answer_clipboard(&mut writer, taken).await?;
+                }
                 // The slowed frame's turn: the top of the loop sends it.
                 () = until(frame_at) => {}
                 // The tiles picture's tick: the top of the loop sends what it owes.
@@ -1686,17 +1697,33 @@ impl Session {
     /// One of the client's Extended Clipboard messages. One that cannot be read
     /// is dropped rather than the connection: it was framed, and is consumed.
     async fn handle_clipboard(&mut self, body: &[u8], writer: &mut Writer) -> anyhow::Result<()> {
+        let parsed = clipboard::parse(body);
+        // A provide is answered even where it is not taken for being unreadable,
+        // or sent without listing the extension: an answer is owed for every one.
+        let provide = matches!(
+            parsed,
+            Ok(ClipboardMessage::Provide { .. })
+                | Err(ClipboardError::Inflate(_)
+                    | ClipboardError::ShortProvide
+                    | ClipboardError::TooLong(_))
+        );
         let Some(caps) = self.clipboard else {
             debug!(
                 "client {}: an extended cut text without listing the extension; ignored",
                 self.id.0
             );
+            if provide {
+                self.refuse_provide();
+            }
             return Ok(());
         };
-        let message = match clipboard::parse(body) {
+        let message = match parsed {
             Ok(message) => message,
             Err(e) => {
                 warn!("client {}: {e}; ignored", self.id.0);
+                if provide {
+                    self.refuse_provide();
+                }
                 return Ok(());
             }
         };
@@ -1720,13 +1747,17 @@ impl Session {
                     self.id.0,
                     text.len()
                 );
+                let (answer, answered) = oneshot::channel();
+                self.clipboard_answers.push_back(answered);
                 self.shared.command(Command::SetClipboard {
                     client: self.id,
                     text,
+                    answer,
                 });
             }
             ClipboardMessage::Provide { text: None } => {
-                debug!("client {}: a clipboard with no text; ignored", self.id.0)
+                debug!("client {}: a clipboard with no text; ignored", self.id.0);
+                self.refuse_provide();
             }
             ClipboardMessage::Request { formats } => {
                 if formats & clipboard::FORMAT_TEXT != 0 && caps.takes(clipboard::ACTION_PROVIDE) {
@@ -1745,6 +1776,26 @@ impl Session {
                         .await?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Owe the client a provide's answer, not taken, behind any provide still
+    /// waiting on the compositor.
+    fn refuse_provide(&mut self) {
+        let (answer, answered) = oneshot::channel();
+        let _ = answer.send(false);
+        self.clipboard_answers.push_back(answered);
+    }
+
+    /// Answer the client's oldest unanswered provide, where it speaks the
+    /// protocol version: a client of standard RFB reads the type as an error.
+    async fn answer_clipboard(&mut self, writer: &mut Writer, taken: bool) -> anyhow::Result<()> {
+        if self.version_answered {
+            debug!("client {}: clipboard taken: {taken}", self.id.0);
+            writer
+                .send(&wlshare_proto::clipboard::answer(taken))
+                .await?;
         }
         Ok(())
     }
@@ -2485,6 +2536,16 @@ async fn until(at: Option<Instant>) {
     }
 }
 
+/// Resolves with the oldest provide's answer once it is decided, not taken where
+/// the compositor went before deciding it; never, while none is owed. The caller
+/// takes it off the queue.
+async fn next_clipboard_answer(answers: &mut VecDeque<oneshot::Receiver<bool>>) -> bool {
+    match answers.front_mut() {
+        Some(answer) => answer.await.unwrap_or(false),
+        None => std::future::pending().await,
+    }
+}
+
 /// Resolves with the desktop's next decision about the camera; never, while
 /// none is plugged.
 async fn camera_signal(camera: &mut Option<Camera>) -> CameraSignal {
@@ -3081,6 +3142,90 @@ mod pacing_tests {
             .unwrap();
         assert!(writer.sent > made, "the version's answer went out");
         assert_eq!(session.beat_at(&writer), Some(writer.sent + beat::INTERVAL));
+    }
+
+    /// A provide is answered, to a client that listed the protocol version, in
+    /// the order the provides came: one waiting on the compositor first, and one
+    /// with no text and one that cannot be read after it, though their answers,
+    /// not taken, were known at once. A client of standard RFB is answered
+    /// nothing.
+    #[tokio::test]
+    async fn a_versioned_clients_provides_are_answered_in_order() {
+        use tokio::io::AsyncReadExt as _;
+        async fn heard(versioned: bool) -> Vec<crate::rfb::client::ServerMsg> {
+            let mut session =
+                session_with(Arc::new(crate::h264::Encoder::find(false, None).unwrap()));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let (client, served) = tokio::join!(
+                TcpStream::connect(listener.local_addr().unwrap()),
+                listener.accept()
+            );
+            let (mut client, (served, _)) = (client.unwrap(), served.unwrap());
+            let (_, inner) = served.into_split();
+            let mut writer = Writer::new(inner, None);
+            let mut list = vec![ENCODING_CURSOR, clipboard::ENCODING];
+            if versioned {
+                list.push(version::encoding(PROTOCOL_VERSION));
+            }
+            session
+                .handle(ClientMsg::SetEncodings(list), &mut writer)
+                .await
+                .unwrap();
+            // A provide the compositor has yet to decide, as a text provide is,
+            // and after it a provide that carries no format: no text.
+            let (compositor, waiting) = oneshot::channel();
+            session.clipboard_answers.push_back(waiting);
+            let no_text = (clipboard::ACTION_PROVIDE).to_be_bytes().to_vec();
+            session
+                .handle(ClientMsg::ExtendedCutText(no_text), &mut writer)
+                .await
+                .unwrap();
+            // And one whose text does not inflate: unreadable, and still answered.
+            let mut unreadable = (clipboard::ACTION_PROVIDE | clipboard::FORMAT_TEXT)
+                .to_be_bytes()
+                .to_vec();
+            unreadable.extend_from_slice(&[0xFF; 8]);
+            session
+                .handle(ClientMsg::ExtendedCutText(unreadable), &mut writer)
+                .await
+                .unwrap();
+            compositor.send(true).unwrap();
+            while !session.clipboard_answers.is_empty() {
+                let taken = next_clipboard_answer(&mut session.clipboard_answers).await;
+                session.clipboard_answers.pop_front();
+                session.answer_clipboard(&mut writer, taken).await.unwrap();
+            }
+            drop(writer);
+            let mut wire = Vec::new();
+            client.read_to_end(&mut wire).await.unwrap();
+            let mut messages = Vec::new();
+            // The version's answer first, which the test client does not read.
+            let mut at = if versioned {
+                let answer: [u8; version::ANSWER_LEN] =
+                    wire[..version::ANSWER_LEN].try_into().unwrap();
+                assert_eq!(version::parse_answer(&answer), Ok(PROTOCOL_VERSION));
+                version::ANSWER_LEN
+            } else {
+                0
+            };
+            while let Some((message, used)) = crate::rfb::client::parse(&wire[at..]).unwrap() {
+                at += used;
+                messages.push(message);
+            }
+            assert_eq!(at, wire.len(), "every byte a message");
+            messages
+        }
+        let answers = |messages: Vec<crate::rfb::client::ServerMsg>| -> Vec<bool> {
+            messages
+                .into_iter()
+                .filter_map(|message| match message {
+                    crate::rfb::client::ServerMsg::ClipboardAnswer { taken } => Some(taken),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(answers(heard(true).await), [true, false, false]);
+        assert_eq!(answers(heard(false).await), Vec::<bool>::new());
     }
 
     /// The session's loop sends the beat when it is due, and the next an
